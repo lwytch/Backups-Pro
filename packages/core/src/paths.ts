@@ -1,0 +1,201 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { PlatformOS } from './types.js';
+
+export interface AppDirectories {
+  configDir: string;
+  stateDir: string;
+  logsDir: string;
+  stagingDir: string;
+  outboxDir: string;
+  configRepoDir: string;
+  catalogDbPath: string;
+  liveStatePath: string;
+  lockDir: string;
+  profilePath: string;
+  machinePath: string;
+}
+
+export function getPlatformOS(): PlatformOS {
+  if (process.platform === 'win32') return 'windows';
+  if (process.platform === 'darwin') return 'darwin';
+  return 'linux';
+}
+
+/**
+ * Returns OS-native directories strictly OUTSIDE any Git repository.
+ * Can be overridden with `BACKUP_BRIDGE_HOME` (primarily for isolated tests).
+ */
+export function resolveAppDirectories(customStagingPath?: string): AppDirectories {
+  const overrideHome = process.env.BACKUP_BRIDGE_HOME;
+  let configDir: string;
+  let stateDir: string;
+
+  if (overrideHome) {
+    configDir = path.join(path.resolve(overrideHome), 'config');
+    stateDir = path.join(path.resolve(overrideHome), 'state');
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    configDir = path.join(appData, 'BackupBridge');
+    stateDir = path.join(localAppData, 'BackupBridge');
+  } else {
+    const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+    const xdgState = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+    configDir = path.join(xdgConfig, 'backup-bridge');
+    stateDir = path.join(xdgState, 'backup-bridge');
+  }
+
+  const stagingDir = customStagingPath?.trim()
+    ? expandUserPath(customStagingPath.trim())
+    : path.join(stateDir, 'staging');
+
+  return {
+    configDir,
+    stateDir,
+    logsDir: path.join(stateDir, 'logs'),
+    stagingDir,
+    outboxDir: path.join(stateDir, 'outbox'),
+    configRepoDir: path.join(stateDir, 'config-repo'),
+    catalogDbPath: path.join(stateDir, 'catalog.db'),
+    liveStatePath: path.join(stateDir, 'run-state.json'),
+    lockDir: path.join(stateDir, 'lock.d'),
+    profilePath: path.join(configDir, 'profile.json'),
+    machinePath: path.join(configDir, 'machine.json'),
+  };
+}
+
+export async function ensureAppDirectories(dirs: AppDirectories): Promise<void> {
+  const targets = [dirs.configDir, dirs.stateDir, dirs.logsDir, dirs.stagingDir, dirs.outboxDir];
+  for (const dir of targets) {
+    await fsp.mkdir(dir, { recursive: true });
+    if (process.platform !== 'win32') {
+      await fsp.chmod(dir, 0o700).catch(() => {});
+    }
+  }
+}
+
+export function expandUserPath(raw: string): string {
+  if (!raw) return '';
+  if (raw === '~') return os.homedir();
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    return path.join(os.homedir(), raw.slice(2));
+  }
+  return path.resolve(raw);
+}
+
+/**
+ * Adds Windows `\\?\` extended-length prefix when path approaches MAX_PATH (260).
+ */
+export function toLongPath(targetPath: string): string {
+  if (!targetPath || process.platform !== 'win32') return targetPath;
+  if (targetPath.startsWith('\\\\?\\')) return targetPath;
+  const full = path.resolve(targetPath);
+  if (full.length < 240) return full;
+  if (full.startsWith('\\\\')) {
+    return `\\\\?\\UNC\\${full.slice(2)}`;
+  }
+  return `\\\\?\\${full}`;
+}
+
+export function stripLongPathPrefix(targetPath: string): string {
+  if (targetPath.startsWith('\\\\?\\UNC\\')) return `\\\\${targetPath.slice(8)}`;
+  if (targetPath.startsWith('\\\\?\\')) return targetPath.slice(4);
+  return targetPath;
+}
+
+export function isPathInside(child: string, parent: string): boolean {
+  const c = path.resolve(stripLongPathPrefix(child)).replace(/[\\/]+$/, '');
+  const p = path.resolve(stripLongPathPrefix(parent)).replace(/[\\/]+$/, '');
+  if (process.platform === 'win32') {
+    const cl = c.toLowerCase();
+    const pl = p.toLowerCase();
+    return cl === pl || cl.startsWith(`${pl}${path.sep}`);
+  }
+  return c === p || c.startsWith(`${p}${path.sep}`);
+}
+
+export function sanitizeSlug(raw: string, fallback = 'item', maxLen = 40): string {
+  const clean = raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[-_.]+|[-_.]+$/g, '')
+    .slice(0, maxLen);
+  return clean || fallback;
+}
+
+export function getDesktopDirectory(): string {
+  if (process.env.BACKUP_BRIDGE_DESKTOP) return process.env.BACKUP_BRIDGE_DESKTOP;
+  return path.join(os.homedir(), 'Desktop');
+}
+
+export async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Retries rename / move operations against transient Windows Defender / cloud sync EBUSY/EPERM locks.
+ */
+export async function atomicMoveWithRetry(src: string, dst: string, maxAttempts = 6): Promise<void> {
+  await fsp.mkdir(path.dirname(dst), { recursive: true });
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await fsp.rename(toLongPath(src), toLongPath(dst));
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EXDEV') {
+        await fsp.copyFile(toLongPath(src), toLongPath(dst));
+        await fsp.unlink(toLongPath(src));
+        return;
+      }
+      lastError = err;
+      if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
+        await sleep(250 * attempt);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+export async function writeFileAtomic(filePath: string, content: string | Buffer, mode?: number): Promise<void> {
+  await fsp.mkdir(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fsp.writeFile(tmp, content);
+  if (mode !== undefined && process.platform !== 'win32') {
+    await fsp.chmod(tmp, mode).catch(() => {});
+  }
+  await atomicMoveWithRetry(tmp, filePath);
+}
+
+export async function getAvailableDiskBytes(targetDir: string): Promise<number | null> {
+  try {
+    let probe = path.resolve(targetDir);
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    const stat = await fsp.statfs(probe);
+    return Number(stat.bavail) * Number(stat.bsize);
+  } catch {
+    return null;
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}

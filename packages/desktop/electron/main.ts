@@ -1,0 +1,550 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  Tray,
+} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BackupCatalog,
+  collectFleetStatusesFromDestinations,
+  detectAvailableDestinations,
+  discoverGitRepos,
+  evaluatePassphraseStrength,
+  executeBackupRun,
+  executeSafeRestore,
+  expandUserPath,
+  findGitExecutable,
+  findRcloneExecutable,
+  findResticExecutable,
+  findSevenZipExecutable,
+  generateEmergencyRecoveryKit,
+  getAvailableDiskBytes,
+  getCloudPullProviderGuidance,
+  getPassphraseStatus,
+  inspectExternalSchedules,
+  inspectGitRepoHealth,
+  listConfigVaultRevisions,
+  listEncryptedArchiveContents,
+  listMountedVolumes,
+  listRcloneRemotes,
+  listRecentLogs,
+  loadAppConfig,
+  loadMasterPassphrase,
+  pullConfigFromPrivateGitRepo,
+  pushConfigToPrivateGitRepo,
+  readLiveRunState,
+  readLogTail,
+  registerExternalDrive,
+  removeLegacySchedules,
+  resolveAppDirectories,
+  resolveRegisteredExternalDrives,
+  restoreConfigFromBbcfgFile,
+  runCloudPullJob,
+  saveAppConfig,
+  saveMasterPassphrase,
+  syncSchedulesToOs,
+  triggerOsScheduleNow,
+  validateAppConfig,
+  verifyEncryptedArchiveStream,
+  type AppConfig,
+  type LiveRunState,
+} from '@backup-bridge/core';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let lastObservedRunId: string | undefined;
+let lastObservedActive = false;
+let connectedDriveIds = new Set<string>();
+
+function createTrayIcon(): Electron.NativeImage {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <rect width="32" height="32" rx="7" fill="#0f172a"/>
+    <path d="M5 20 C9 12, 23 12, 27 20" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M9 20 L9 24 M16 14 L16 24 M23 20 L23 24" stroke="#34d399" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="16" cy="10" r="2.2" fill="#38bdf8"/>
+  </svg>`;
+  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+  return nativeImage.createFromDataURL(dataUrl);
+}
+
+function getCliEntryPath(): string {
+  return path.resolve(import.meta.dirname, '..', '..', 'cli', 'dist', 'index.js');
+}
+
+function showDesktopToast(title: string, body: string, severity: 'success' | 'warning' | 'error' | 'info' = 'info'): void {
+  if (Notification.isSupported()) {
+    const n = new Notification({ title, body });
+    n.on('click', () => {
+      mainWindow?.show();
+      mainWindow?.focus();
+    });
+    n.show();
+  }
+  mainWindow?.webContents.send('bb:toast', { title, body, severity, ts: new Date().toISOString() });
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1040,
+    minHeight: 680,
+    backgroundColor: '#0a0c10',
+    title: 'Backup Bridge',
+    icon: createTrayIcon(),
+    webPreferences: {
+      preload: path.join(import.meta.dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
+  const prodHtml = path.resolve(import.meta.dirname, '..', 'dist', 'index.html');
+
+  if (!app.isPackaged && !fs.existsSync(prodHtml)) {
+    void mainWindow.loadURL(devUrl);
+  } else if (process.env.NODE_ENV === 'development') {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    void mainWindow.loadFile(prodHtml);
+  }
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+}
+
+function setupTray(): void {
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip('Backup Bridge — Encrypted Backup Engine');
+  const rebuildMenu = (): void => {
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Open Backup Bridge',
+        click: () => {
+          mainWindow?.show();
+          mainWindow?.focus();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Back Up Now',
+        click: () => {
+          mainWindow?.show();
+          void triggerBackupFromMain({ trigger: 'manual-gui' });
+        },
+      },
+      {
+        label: 'Run Dry Run',
+        click: () => {
+          mainWindow?.show();
+          mainWindow?.webContents.send('bb:trigger-dry-run');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Backup Bridge',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray?.setContextMenu(menu);
+  };
+  rebuildMenu();
+  tray.on('double-click', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
+}
+
+async function triggerBackupFromMain(opts: {
+  trigger?: 'manual-gui' | 'usb-attach' | 'tray-watchdog';
+  sourceGroupIds?: string[];
+  force?: boolean;
+  dryRun?: boolean;
+}) {
+  return executeBackupRun({
+    trigger: opts.trigger ?? 'manual-gui',
+    sourceGroupIds: opts.sourceGroupIds,
+    force: opts.force,
+    dryRun: opts.dryRun,
+    onProgress: (state: LiveRunState) => {
+      mainWindow?.webContents.send('bb:live-state', state);
+      tray?.setToolTip(
+        state.active ? `Backup Bridge — ${state.percent}% ${state.message}` : 'Backup Bridge — Idle'
+      );
+    },
+  });
+}
+
+/**
+ * Watches live run-state.json written by headless scheduled CLI runs AND watches for
+ * registered USB External Hard Drives being plugged in!
+ */
+function startBackgroundMonitors(): void {
+  // Poll live headless run state every 2.5s
+  setInterval(async () => {
+    try {
+      const state = await readLiveRunState();
+      mainWindow?.webContents.send('bb:live-state', state);
+
+      // Detect headless background backup completion and alert user right inside GUI + OS toast!
+      if (lastObservedActive && !state.active && state.runId && state.runId === lastObservedRunId) {
+        const isErr = state.stage === 'error';
+        const hasWarn = state.warnings.length > 0;
+        showDesktopToast(
+          isErr
+            ? 'Backup Bridge — Scheduled Run Failed'
+            : hasWarn
+              ? 'Backup Bridge — Run Complete (Warnings)'
+              : 'Backup Bridge — Backup Complete ✓',
+          state.message,
+          isErr ? 'error' : hasWarn ? 'warning' : 'success'
+        );
+        mainWindow?.webContents.send('bb:catalog-updated');
+      }
+      lastObservedActive = state.active;
+      lastObservedRunId = state.runId;
+    } catch {
+      // ignore poll errors
+    }
+  }, 2500);
+
+  // Watch for registered external USB drives transitioning detached -> connected every 15s
+  setInterval(async () => {
+    try {
+      const config = await loadAppConfig();
+      if (config.profile.externalDrives.length === 0) return;
+      const resolved = await resolveRegisteredExternalDrives(config.profile.externalDrives);
+      const nextConnected = new Set(resolved.filter((r) => r.connected).map((r) => r.registry.driveId));
+
+      for (const item of resolved) {
+        if (item.connected && !connectedDriveIds.has(item.registry.driveId)) {
+          if (connectedDriveIds.size > 0 || app.isReady()) {
+            const matchingDest = config.profile.destinations.find((d) => d.driveId === item.registry.driveId);
+            if (matchingDest) {
+              showDesktopToast(
+                `External Drive Connected — ${item.registry.friendlyName}`,
+                `Mounted at ${item.currentRootPath}. ${matchingDest.autoCatchUpOnAttach ? 'Ready for catch-up sync.' : 'Available for backup.'}`,
+                'info'
+              );
+              mainWindow?.webContents.send('bb:drive-attached', item);
+            }
+          }
+        }
+      }
+      connectedDriveIds = nextConnected;
+    } catch {
+      // ignore drive poll errors
+    }
+  }, 15_000);
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('bb:get-bootstrap', async () => {
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const catalog = new BackupCatalog(dirs.catalogDbPath);
+    try {
+      const [
+        passStatus,
+        liveState,
+        freeStaging,
+        mountedVolumes,
+        schedules,
+        logs,
+        gitBin,
+        sevenZipBin,
+        resticBin,
+        rcloneBin,
+      ] = await Promise.all([
+        getPassphraseStatus(),
+        readLiveRunState(),
+        getAvailableDiskBytes(dirs.stagingDir),
+        listMountedVolumes(),
+        inspectExternalSchedules(getCliEntryPath()),
+        listRecentLogs(20),
+        findGitExecutable(config.machine.gitPath),
+        findSevenZipExecutable(config.machine.sevenZipPath),
+        findResticExecutable(config.machine.resticPath),
+        findRcloneExecutable(config.machine.rclonePath),
+      ]);
+
+      const cred = await loadMasterPassphrase();
+      const [externalDrives, fleet] = await Promise.all([
+        resolveRegisteredExternalDrives(config.profile.externalDrives, mountedVolumes),
+        collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase),
+      ]);
+
+      const snapshots = catalog.listSnapshots({ limit: 150 });
+      const runs = catalog.listRuns(40);
+      const compliance = catalog.evaluate321Compliance();
+
+      return {
+        config,
+        dirs,
+        passStatus,
+        liveState,
+        freeStagingBytes: freeStaging,
+        snapshots,
+        runs,
+        compliance,
+        externalDrives,
+        fleet,
+        externalSchedules: schedules,
+        recentLogs: logs,
+        tools: { gitBin, sevenZipBin, resticBin, rcloneBin, nodeVersion: process.version },
+      };
+    } finally {
+      catalog.close();
+    }
+  });
+
+  ipcMain.handle('bb:save-config', async (_ev, nextConfig: AppConfig) => {
+    const issues = validateAppConfig(nextConfig);
+    if (issues.length > 0) {
+      throw new Error(issues.join(' '));
+    }
+    await saveAppConfig(nextConfig);
+    if (nextConfig.profile.configSync.gitRepo.enabled && nextConfig.profile.configSync.gitRepo.autoPushOnConfigChange) {
+      const cred = await loadMasterPassphrase();
+      if (cred) {
+        await pushConfigToPrivateGitRepo(nextConfig, cred.passphrase).catch(() => {});
+      }
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('bb:run-backup', async (_ev, opts: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) => {
+    const res = await triggerBackupFromMain({
+      trigger: 'manual-gui',
+      sourceGroupIds: opts?.sourceGroupIds,
+      force: opts?.force,
+      dryRun: opts?.dryRun,
+    });
+    if (!opts?.dryRun) {
+      showDesktopToast(
+        res.run.status === 'warning' ? 'Backup Complete (With Warnings)' : 'Backup Complete ✓',
+        res.run.summary,
+        res.run.status === 'warning' ? 'warning' : 'success'
+      );
+      mainWindow?.webContents.send('bb:catalog-updated');
+    }
+    return res;
+  });
+
+  ipcMain.handle('bb:detect-destinations', async () => {
+    return detectAvailableDestinations();
+  });
+
+  ipcMain.handle('bb:register-drive', async (_ev, payload: { mountPoint: string; friendlyName: string }) => {
+    const entry = await registerExternalDrive(payload.mountPoint, payload.friendlyName);
+    const config = await loadAppConfig();
+    config.profile.externalDrives = [
+      ...config.profile.externalDrives.filter((d) => d.driveId !== entry.driveId),
+      entry,
+    ];
+    if (!config.profile.destinations.some((d) => d.driveId === entry.driveId)) {
+      config.profile.destinations.push({
+        id: `dest-ext-${entry.driveId.slice(0, 8)}`,
+        name: entry.friendlyName,
+        type: 'external-drive',
+        enabled: true,
+        required: false,
+        subpath: 'Backup-Bridge',
+        driveId: entry.driveId,
+        retention: { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 },
+        splitVolumeMb: (entry.filesystem ?? '').toUpperCase().includes('FAT') ? 3500 : 0,
+        encryptionOverride: 'inherit',
+        autoCatchUpOnAttach: true,
+      });
+    }
+    await saveAppConfig(config);
+    return entry;
+  });
+
+  ipcMain.handle('bb:scan-repos-health', async (_ev, runFsck: boolean) => {
+    const config = await loadAppConfig();
+    const gitBin = await findGitExecutable(config.machine.gitPath);
+    if (!gitBin) return { gitFound: false, repos: [] };
+    const roots = Object.values(config.machine.sourceBindings).flat().map(expandUserPath);
+    const repoPaths = await discoverGitRepos(roots);
+    const repos = [];
+    for (const r of repoPaths) {
+      repos.push(await inspectGitRepoHealth(r, gitBin, { runFsck }));
+    }
+    return { gitFound: true, repos };
+  });
+
+  ipcMain.handle('bb:list-subfolders', async (_ev, rootDir: string) => {
+    const abs = expandUserPath(rootDir);
+    if (!fs.existsSync(abs)) return [];
+    const entries = fs.readdirSync(abs, { withFileTypes: true });
+    return entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+      .map((e) => ({ name: e.name, fullPath: path.join(abs, e.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  ipcMain.handle('bb:pick-directory', async (_ev, title?: string) => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: title || 'Select Folder',
+      properties: ['openDirectory'],
+    });
+    return res.canceled ? null : res.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle('bb:pick-file', async (_ev, title?: string) => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: title || 'Select Archive or Config File',
+      properties: ['openFile'],
+    });
+    return res.canceled ? null : res.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle('bb:set-passphrase', async (_ev, passphrase: string) => {
+    return saveMasterPassphrase(passphrase);
+  });
+
+  ipcMain.handle('bb:evaluate-passphrase', async (_ev, passphrase: string) => {
+    return evaluatePassphraseStrength(passphrase);
+  });
+
+  ipcMain.handle('bb:generate-recovery-kit', async () => {
+    const st = await getPassphraseStatus();
+    if (!st.configured || !st.keyIdHex) throw new Error('Configure a master passphrase first.');
+    const config = await loadAppConfig();
+    return generateEmergencyRecoveryKit({ keyIdHex: st.keyIdHex, machineName: config.machine.machineName });
+  });
+
+  ipcMain.handle('bb:verify-archive', async (_ev, archivePath: string) => {
+    const cred = await loadMasterPassphrase();
+    if (!cred) throw new Error('Master passphrase not configured.');
+    const config = await loadAppConfig();
+    return verifyEncryptedArchiveStream(expandUserPath(archivePath), cred.passphrase, config.machine.sevenZipPath);
+  });
+
+  ipcMain.handle('bb:list-archive-contents', async (_ev, archivePath: string) => {
+    const cred = await loadMasterPassphrase();
+    if (!cred) throw new Error('Master passphrase not configured.');
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const work = path.join(dirs.stagingDir, `toc-${Date.now()}`);
+    try {
+      return await listEncryptedArchiveContents(expandUserPath(archivePath), cred.passphrase, work);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  ipcMain.handle(
+    'bb:restore-archive',
+    async (_ev, payload: { archivePath: string; destinationDir: string; onlyPrefix?: string; forceNonEmpty?: boolean }) => {
+      return executeSafeRestore(payload);
+    }
+  );
+
+  ipcMain.handle('bb:sync-schedules', async () => {
+    const config = await loadAppConfig();
+    return syncSchedulesToOs(config.profile.schedules, getCliEntryPath());
+  });
+
+  ipcMain.handle('bb:inspect-schedules', async () => {
+    return inspectExternalSchedules(getCliEntryPath());
+  });
+
+  ipcMain.handle('bb:test-schedule', async (_ev, scheduleId: string) => {
+    return triggerOsScheduleNow(scheduleId);
+  });
+
+  ipcMain.handle('bb:remove-legacy-schedules', async () => {
+    return removeLegacySchedules();
+  });
+
+  ipcMain.handle('bb:config-git-sync', async (_ev, direction: 'push' | 'pull', applyProfile?: boolean) => {
+    const config = await loadAppConfig();
+    const cred = await loadMasterPassphrase();
+    if (!cred) throw new Error('Configure a master passphrase before syncing encrypted config.');
+    if (direction === 'push') {
+      return pushConfigToPrivateGitRepo(config, cred.passphrase, undefined, { force: true });
+    }
+    return pullConfigFromPrivateGitRepo(config, cred.passphrase, { applyFleetProfile: Boolean(applyProfile) });
+  });
+
+  ipcMain.handle('bb:list-vault-revisions', async (_ev, dirPath: string) => {
+    return listConfigVaultRevisions(expandUserPath(dirPath));
+  });
+
+  ipcMain.handle('bb:restore-vault-config', async (_ev, payload: { filePath: string; applyToDisk: boolean }) => {
+    const cred = await loadMasterPassphrase();
+    if (!cred) throw new Error('Master passphrase required to decrypt .bbcfg.');
+    return restoreConfigFromBbcfgFile(payload.filePath, cred.passphrase, { applyToDisk: payload.applyToDisk });
+  });
+
+  ipcMain.handle('bb:cloud-pull-remotes', async () => {
+    const config = await loadAppConfig();
+    return listRcloneRemotes(config.machine.rclonePath);
+  });
+
+  ipcMain.handle('bb:cloud-pull-guidance', async (_ev, provider: 'google-drive' | 'onedrive-personal' | 'onedrive-business' | 'icloud' | 'nordlocker') => {
+    return getCloudPullProviderGuidance(provider);
+  });
+
+  ipcMain.handle('bb:cloud-pull-run', async (_ev, payload: { jobId: string; dryRun?: boolean }) => {
+    const config = await loadAppConfig();
+    const job = config.profile.cloudPullJobs.find((j) => j.id === payload.jobId);
+    if (!job) throw new Error('Cloud pull job not found.');
+    const res = await runCloudPullJob(job, config, { dryRun: payload.dryRun });
+    showDesktopToast(
+      res.success ? `Cloud Pull Complete — ${job.name}` : `Cloud Pull Failed — ${job.name}`,
+      res.success ? `Synced to ${res.targetPath}` : res.error ?? 'Unknown error',
+      res.success ? 'success' : 'error'
+    );
+    return res;
+  });
+
+  ipcMain.handle('bb:read-log', async (_ev, logPath: string) => {
+    return readLogTail(logPath, 250);
+  });
+
+  ipcMain.handle('bb:open-path', async (_ev, targetPath: string) => {
+    if (targetPath && fs.existsSync(targetPath)) {
+      await shell.openPath(targetPath);
+    }
+  });
+}
+
+app.whenReady().then(() => {
+  registerIpcHandlers();
+  setupTray();
+  createWindow();
+  startBackgroundMonitors();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' && isQuitting) {
+    app.quit();
+  }
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  else mainWindow?.show();
+});

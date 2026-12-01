@@ -1,0 +1,53 @@
+# Backup Bridge — Canonical Agent Instructions
+
+This file is the **single source of truth** for all AI coding agents working in this repository (**Claude**, **OpenAI Codex**, **Cursor / Grok Build**, and **Gemini / Antigravity**).
+
+## 1. Project Overview
+
+**Backup Bridge** is a cross-platform (Windows & Linux) encrypted backup engine, headless CLI, and developer-styled Electron/React desktop application for Git repositories, local folders, cloud sync drives, and external USB drives.
+
+### Monorepo Structure
+- `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/Restic/Bundle format drivers, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`), 3-tier USB drive identity registry, cloud sync adapters, `rclone` cloud-to-local pull engine, conflict-free multi-machine fleet state, OS scheduler inspector/manager, and notification dispatcher.
+- `packages/cli`: Lightweight headless Node.js CLI invoked by terminals, Windows Task Scheduler, Linux `systemd --user` timers, or `cron` (never requires Electron/GUI).
+- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app reading the same OS AppData/XDG state and SQLite catalog as the CLI.
+- `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
+
+## 2. Non-Negotiable Security & Privacy Invariants
+
+1. **Zero Personal Data in Git**: NEVER commit `config.json`, `profile.json`, `machine.json`, `.bbcfg`, `.bbx`, `.7z`, `.db`, `.log`, real user paths (`C:\Users\<real>`, `/home/<real>`), personal emails, drive serials, cloud tenant IDs, or OAuth tokens. All runtime state lives strictly outside this repo in OS AppData (`%APPDATA%\BackupBridge`, `%LOCALAPPDATA%\BackupBridge`) or XDG (`~/.config/backup-bridge`, `~/.local/state/backup-bridge`).
+2. **Never Pass Passphrases on CLI Arguments**: Prefer native AEAD `.tar.zst.bbx` / `.7z.bbx` (memory-hard `scrypt` / `argon2id` + `AES-256-GCM`). Never log passphrases or write plaintext secrets into temp files inside cloud/sync folders.
+3. **Never Hydrate Cloud Placeholders**: Never read/hash historical archive files residing in OneDrive Files On-Demand or iCloud Drive; read history from local `catalog.db` and tiny `.manifest.json` files.
+4. **Cloud-Sync Format Guardrail**: NEVER allow mutable chunk repositories (`restic`) or live `.git` mirrors inside OneDrive, Google Drive, or iCloud desktop sync folders. Only immutable encrypted archives (`.tar.zst.bbx`, `.7z.bbx`, `.7z`) belong in desktop cloud sync folders.
+5. **Read-Only on Source Repositories**: Backup Bridge MUST NEVER mutate, commit, clean, reset, or push user Git repositories.
+6. **Never Delete User Data on External or Cloud Drives**: Automated tests MUST run strictly inside isolated temporary directories (`os.tmpdir()`).
+7. **Zero Paid GitHub Features**: Keep CI lightweight (`ubuntu-latest` only or manual dispatch) and rely on local pre-commit hygiene checks so private GitHub hosting remains \$0.00 on GitHub Free.
+
+## 3. Standard Commands
+
+```bash
+npm install                  # Install workspace dependencies
+npm run setup:hooks          # Configure local git pre-commit hygiene hook
+npm run verify:hygiene       # Secret, PII, binary & agent-doc parity audit
+npm run typecheck            # TypeScript check across core, cli, desktop
+npm run test                 # Run unit & integration test suites
+npm run build                # Build core, cli, and desktop bundles
+npm run verify:all           # Run hygiene + typecheck + test + build
+npm run dev:desktop          # Launch desktop GUI in development mode
+npm run cli -- --help        # Run headless CLI directly
+npm run release:public       # Audit & export clean open-source release snapshot
+```
+
+## 4. Mandatory Agent Workflows & Skills
+
+All agents MUST follow the shared skills in `.agents/skills/` (mirrored in `.claude/skills/`):
+
+1. **`feature-commit`** (`.agents/skills/feature-commit/SKILL.md`): After implementing ANY feature, fix, or refactor, ALWAYS run `npm run verify:all`, update `README.md` / `CHANGELOG.md` / `AGENTS.md` as needed, verify `git status` and `git diff --staged`, and create a clean Conventional Commit (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
+2. **`docs-and-agents-sync`** (`.agents/skills/docs-and-agents-sync/SKILL.md`): Whenever commands, architecture, config schema, or agent workflows change, update `README.md`, `AGENTS.md`, `config.example.json`, and verify pointer parity in `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/backup-bridge.mdc`.
+3. **`security-audit`** (`.agents/skills/security-audit/SKILL.md`): Audit every crypto, credential, path, or destination change for secret leaks, PII leaks, CLI password exposure, path traversal, and cloud-sync guardrails.
+
+## 5. Coding Conventions
+
+- Strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`), ESM (`NodeNext`) in `core`/`cli`.
+- Windows & Linux cross-platform parity: always use `path.join` / `path.resolve`, handle Windows `\\?\` long paths where appropriate, avoid OS-specific shell assumptions without platform guards.
+- Atomic file writes (`write temp -> verify -> rename with EBUSY/EPERM retry`) for all config, state, and archive copies.
+- Prefer Node built-ins (`node:crypto`, `node:sqlite`, `node:zlib`, `node:fs/promises`) to avoid fragile native C++ build dependencies across Windows and Linux.

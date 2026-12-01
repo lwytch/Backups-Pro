@@ -1,0 +1,33 @@
+{
+  "name": "backup-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cross-platform encrypted Git & local folder backup bridge for Windows and Linux with multi-cloud sync, USB drive identity tracking, fleet visibility, and developer GUI.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/cli",
+    "packages/desktop"
+  ],
+  "scripts": {
+    "build": "npm run build -w @backup-bridge/core && npm run build -w @backup-bridge/cli && npm run build -w @backup-bridge/desktop",
+    "build:core": "npm run build -w @backup-bridge/core",
+    "build:cli": "npm run build -w @backup-bridge/cli",
+    "build:desktop": "npm run build -w @backup-bridge/desktop",
+    "dev:desktop": "npm run dev -w @backup-bridge/desktop",
+    "test": "npm run test -w @backup-bridge/core && npm run test -w @backup-bridge/cli",
+    "typecheck": "npm run typecheck -w @backup-bridge/core && npm run typecheck -w @backup-bridge/cli && npm run typecheck -w @backup-bridge/desktop",
+    "verify:hygiene": "node scripts/check-repo-hygiene.mjs",
+    "verify:all": "npm run verify:hygiene && npm run typecheck && npm run build && npm run test",
+    "setup:hooks": "node scripts/setup-hooks.mjs",
+    "release:public": "node scripts/release-public.mjs",
+    "cli": "node packages/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2"
+  }
+}

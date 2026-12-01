@@ -1,0 +1,416 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { getPlatformOS, sanitizeSlug, writeFileAtomic } from './paths.js';
+import type { ExternalScheduleInfo, ScheduleConfig } from './types.js';
+
+const execFileAsync = promisify(execFile);
+
+export const LEGACY_WINDOWS_TASK_NAME = 'GitProjectsSnapshotBackup';
+export const LEGACY_LINUX_UNIT_NAME = 'git-projects-backup.timer';
+
+function getWindowsTaskName(scheduleId: string): string {
+  return `BackupBridge-${sanitizeSlug(scheduleId, 'default', 32)}`;
+}
+
+function getLinuxUnitStem(scheduleId: string): string {
+  return `backup-bridge-${sanitizeSlug(scheduleId, 'default', 32)}`;
+}
+
+/**
+ * Live External OS Schedule Inspector.
+ * Reads ACTUAL tasks/timers directly from Windows Task Scheduler or Linux systemd/cron,
+ * flags drift, broken binary paths, exit errors, and legacy `GitProjectsSnapshotBackup` tasks.
+ */
+export async function inspectExternalSchedules(expectedCliPath?: string): Promise<ExternalScheduleInfo[]> {
+  const platform = getPlatformOS();
+  const out: ExternalScheduleInfo[] = [];
+
+  if (platform === 'windows') {
+    const psScript = `
+      $tasks = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+        $_.TaskName -like 'BackupBridge*' -or $_.TaskName -eq '${LEGACY_WINDOWS_TASK_NAME}'
+      }
+      $res = foreach ($t in $tasks) {
+        $info = $null
+        try { $info = Get-ScheduledTaskInfo -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue } catch {}
+        $act = $t.Actions | Select-Object -First 1
+        [PSCustomObject]@{
+          taskName = [string]$t.TaskName
+          state = [string]$t.State
+          enabled = [bool]($t.Settings.Enabled)
+          execute = if ($act) { [string]$act.Execute } else { '' }
+          arguments = if ($act) { [string]$act.Arguments } else { '' }
+          nextRun = if ($info -and $info.NextRunTime -and $info.NextRunTime.Year -gt 1999) { $info.NextRunTime.ToString('o') } else { '' }
+          lastRun = if ($info -and $info.LastRunTime -and $info.LastRunTime.Year -gt 1999) { $info.LastRunTime.ToString('o') } else { '' }
+          lastResult = if ($info) { ('0x{0:X}' -f ([uint32]$info.LastTaskResult)) } else { '' }
+        }
+      }
+      $res | ConvertTo-Json -Compress
+    `;
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', psScript],
+        { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }
+      );
+      const trimmed = stdout.trim();
+      if (trimmed) {
+        const parsed = JSON.parse(trimmed) as Array<Record<string, unknown>> | Record<string, unknown>;
+        const rows = Array.isArray(parsed) ? parsed : [parsed];
+        for (const row of rows) {
+          const taskName = String(row.taskName ?? '');
+          const isLegacy = taskName === LEGACY_WINDOWS_TASK_NAME;
+          const isManaged = taskName.startsWith('BackupBridge-');
+          const enabled = Boolean(row.enabled);
+          const cmd = `${String(row.execute ?? '')} ${String(row.arguments ?? '')}`.trim();
+          const lastResult = String(row.lastResult ?? '');
+          const issues: string[] = [];
+
+          if (isLegacy) {
+            issues.push('Legacy backup-scripts scheduled task detected — migrate/remove to avoid duplicate backups.');
+          }
+          if (!enabled) {
+            issues.push('Scheduled task is disabled in Windows Task Scheduler.');
+          }
+          if (lastResult && lastResult !== '0x0' && lastResult !== '0x41303' && lastResult !== '0x41301') {
+            issues.push(`Last Windows Task Scheduler run exited with code ${lastResult}.`);
+          }
+          if (expectedCliPath && isManaged && !cmd.toLowerCase().includes(path.resolve(expectedCliPath).toLowerCase())) {
+            issues.push('Task command path differs from current Backup Bridge CLI path (click Repair Schedule).');
+          }
+
+          out.push({
+            id: taskName,
+            os: 'windows',
+            engine: 'windows-task-scheduler',
+            taskName,
+            isManagedByBackupBridge: isManaged,
+            isLegacyTask: isLegacy,
+            enabled,
+            state: String(row.state ?? 'Unknown'),
+            nextRunAt: row.nextRun ? String(row.nextRun) : undefined,
+            lastRunAt: row.lastRun ? String(row.lastRun) : undefined,
+            lastResult: lastResult || undefined,
+            commandLine: cmd,
+            healthy: issues.length === 0,
+            issues,
+          });
+        }
+      }
+    } catch {
+      // Sandbox or restricted Task Scheduler environment; return empty gracefully
+    }
+    return out;
+  }
+
+  // Linux: inspect systemd --user timers first, then crontab
+  try {
+    const { stdout } = await execFileAsync(
+      'systemctl',
+      ['--user', 'list-timers', '--all', '--no-pager', '--output=json'],
+      { timeout: 6000 }
+    );
+    const timers = JSON.parse(stdout) as Array<Record<string, unknown>>;
+    for (const t of timers) {
+      const unit = String(t.unit ?? '');
+      if (!unit.startsWith('backup-bridge-') && unit !== LEGACY_LINUX_UNIT_NAME) continue;
+      const isLegacy = unit === LEGACY_LINUX_UNIT_NAME;
+      const issues: string[] = isLegacy
+        ? ['Legacy git-projects-backup.timer detected — remove to prevent duplicate backups.']
+        : [];
+      out.push({
+        id: unit,
+        os: 'linux',
+        engine: 'systemd-user',
+        taskName: unit,
+        isManagedByBackupBridge: unit.startsWith('backup-bridge-'),
+        isLegacyTask: isLegacy,
+        enabled: true,
+        state: 'Active',
+        nextRunAt: typeof t.next === 'number' && t.next > 0 ? new Date(t.next / 1000).toISOString() : undefined,
+        lastRunAt: typeof t.last === 'number' && t.last > 0 ? new Date(t.last / 1000).toISOString() : undefined,
+        healthy: issues.length === 0,
+        issues,
+      });
+    }
+  } catch {
+    // systemd user session unavailable
+  }
+
+  // Also check user crontab
+  try {
+    const { stdout } = await execFileAsync('crontab', ['-l'], { timeout: 5000 });
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      if (trimmed.includes('backup-bridge') || trimmed.includes('git-projects-backup')) {
+        const isLegacy = trimmed.includes('git-projects-backup');
+        out.push({
+          id: `cron:${trimmed.slice(0, 32)}`,
+          os: 'linux',
+          engine: 'cron',
+          taskName: isLegacy ? 'cron (legacy git-projects-backup)' : 'cron (backup-bridge)',
+          isManagedByBackupBridge: !isLegacy,
+          isLegacyTask: isLegacy,
+          enabled: true,
+          state: 'Scheduled',
+          commandLine: trimmed,
+          healthy: !isLegacy,
+          issues: isLegacy ? ['Legacy cron entry found — clean up to avoid duplicate runs.'] : [],
+        });
+      }
+    }
+  } catch {
+    // no crontab
+  }
+
+  return out;
+}
+
+/**
+ * Installs / synchronizes Backup Bridge schedules into the OS scheduler:
+ * - Windows: Task Scheduler with Daily/Weekly + AtLogOn (+2m) + OnWorkstationUnlock (StateChange=8) + RestartOnFailure!
+ * - Linux: `systemd --user` timers with `Persistent=true` + `OnBootSec=2min` (or `cron` + `@reboot` fallback).
+ */
+export async function syncSchedulesToOs(
+  schedules: ScheduleConfig[],
+  cliEntryScriptPath: string
+): Promise<{ synced: string[]; engine: string; notes: string[] }> {
+  const platform = getPlatformOS();
+  const nodeBin = process.execPath;
+  const resolvedCli = path.resolve(cliEntryScriptPath);
+  const synced: string[] = [];
+  const notes: string[] = [];
+
+  if (platform === 'windows') {
+    for (const sched of schedules) {
+      const taskName = getWindowsTaskName(sched.id);
+      if (!sched.enabled) {
+        await execFileAsync(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', `Unregister-ScheduledTask -TaskName '${taskName}' -Confirm:$false -ErrorAction SilentlyContinue`],
+          { timeout: 10_000 }
+        ).catch(() => {});
+        continue;
+      }
+
+      const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
+      const args = `"${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
+      const daysMap = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayName = daysMap[sched.dayOfWeek ?? 0] ?? 'Sunday';
+      const primaryTrigger =
+        sched.cadence === 'weekly'
+          ? `New-ScheduledTaskTrigger -Weekly -DaysOfWeek ${dayName} -At '${sched.time}'`
+          : `New-ScheduledTaskTrigger -Daily -At '${sched.time}'`;
+
+      const psScript = `
+        $ErrorActionPreference = 'Stop'
+        $action = New-ScheduledTaskAction -Execute $env:BB_NODE -Argument $env:BB_ARGS
+        $triggers = @()
+        $triggers += (${primaryTrigger})
+        if ($env:BB_LOGON -eq '1') {
+          $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+          $logon.Delay = 'PT2M'
+          $triggers += $logon
+        }
+        if ($env:BB_UNLOCK -eq '1') {
+          try {
+            $cim = Get-CimClass -ClassName MSFT_TaskSessionStateChangeTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+            $unlock = New-CimInstance -CimClass $cim -ClientOnly
+            $unlock.StateChange = 8
+            $unlock.UserId = $env:USERNAME
+            $unlock.Delay = 'PT1M'
+            $triggers += $unlock
+          } catch {}
+        }
+        $settings = New-ScheduledTaskSettingsSet \`
+          -StartWhenAvailable \`
+          -AllowStartIfOnBatteries \`
+          -DontStopIfGoingOnBatteries \`
+          -MultipleInstances IgnoreNew \`
+          -RestartCount 3 \`
+          -RestartInterval (New-TimeSpan -Minutes 15) \`
+          -ExecutionTimeLimit (New-TimeSpan -Hours ${Math.max(1, sched.maxRuntimeHours || 6)})
+        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backup Bridge encrypted snapshot schedule (miss-proof logon & unlock catch-up)' -Force | Out-Null
+      `;
+      await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        {
+          timeout: 15_000,
+          env: {
+            ...process.env,
+            BB_NODE: nodeBin,
+            BB_ARGS: args,
+            BB_TASK: taskName,
+            BB_LOGON: sched.catchUpOnLogon ? '1' : '0',
+            BB_UNLOCK: sched.catchUpOnUnlock ? '1' : '0',
+          },
+        }
+      );
+      synced.push(taskName);
+    }
+    notes.push('Registered Windows Task Scheduler tasks with Daily/Weekly + Logon + Workstation Unlock catch-up + 3x retry.');
+    return { synced, engine: 'windows-task-scheduler', notes };
+  }
+
+  // Linux systemd --user (with cron fallback)
+  let hasSystemd = false;
+  try {
+    await execFileAsync('systemctl', ['--user', 'show-environment'], { timeout: 5000 });
+    hasSystemd = true;
+  } catch {
+    hasSystemd = false;
+  }
+
+  if (hasSystemd) {
+    const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user');
+    await fsp.mkdir(unitDir, { recursive: true });
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    for (const sched of schedules) {
+      const stem = getLinuxUnitStem(sched.id);
+      if (!sched.enabled) {
+        await execFileAsync('systemctl', ['--user', 'disable', '--now', `${stem}.timer`]).catch(() => {});
+        continue;
+      }
+      const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
+      const onCal =
+        sched.cadence === 'weekly'
+          ? `${days[sched.dayOfWeek ?? 0]} *-*-* ${sched.time}:00`
+          : `*-*-* ${sched.time}:00`;
+
+      const serviceContent = [
+        '[Unit]',
+        `Description=Backup Bridge (${sched.name})`,
+        'After=default.target network-online.target',
+        '',
+        '[Service]',
+        'Type=oneshot',
+        `ExecStart="${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`,
+        `WorkingDirectory=${os.homedir()}`,
+        'Nice=10',
+        `TimeoutStartSec=${Math.max(1, sched.maxRuntimeHours || 6)}h`,
+        'Restart=on-failure',
+        'RestartSec=900',
+        '',
+      ].join('\n');
+
+      const timerContent = [
+        '[Unit]',
+        `Description=Backup Bridge Timer (${sched.name})`,
+        '',
+        '[Timer]',
+        `OnCalendar=${onCal}`,
+        'Persistent=true',
+        ...(sched.catchUpOnLogon ? ['OnBootSec=2min'] : []),
+        `Unit=${stem}.service`,
+        '',
+        '[Install]',
+        'WantedBy=timers.target',
+        '',
+      ].join('\n');
+
+      await writeFileAtomic(path.join(unitDir, `${stem}.service`), serviceContent);
+      await writeFileAtomic(path.join(unitDir, `${stem}.timer`), timerContent);
+      await execFileAsync('systemctl', ['--user', 'daemon-reload']);
+      await execFileAsync('systemctl', ['--user', 'enable', '--now', `${stem}.timer`]);
+      synced.push(`${stem}.timer`);
+    }
+    notes.push('Registered Linux systemd --user timers with Persistent=true and OnBootSec=2min catch-up.');
+    return { synced, engine: 'systemd-user', notes };
+  }
+
+  // Cron fallback
+  let existing = '';
+  try {
+    const { stdout } = await execFileAsync('crontab', ['-l']);
+    existing = stdout;
+  } catch {
+    existing = '';
+  }
+  const cleanedLines: string[] = [];
+  let skipping = false;
+  for (const line of existing.split(/\r?\n/)) {
+    if (line.trim() === '# backup-bridge begin') {
+      skipping = true;
+      continue;
+    }
+    if (line.trim() === '# backup-bridge end') {
+      skipping = false;
+      continue;
+    }
+    if (!skipping && line.trim()) cleanedLines.push(line);
+  }
+  const block = ['# backup-bridge begin'];
+  for (const sched of schedules.filter((s) => s.enabled)) {
+    const [hh, mm] = sched.time.split(':');
+    const dow = sched.cadence === 'weekly' ? String(sched.dayOfWeek ?? 0) : '*';
+    const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups '${sched.sourceGroupIds.join(',')}'` : '';
+    const cmd = `'${nodeBin}' '${resolvedCli}' run --scheduled --schedule-id '${sched.id}'${groupArg}`;
+    block.push(`${Number(mm)} ${Number(hh)} * * ${dow} ${cmd}`);
+    if (sched.catchUpOnLogon) block.push(`@reboot sleep 90 && ${cmd}`);
+    synced.push(`cron:${sched.id}`);
+  }
+  block.push('# backup-bridge end');
+  const nextCrontab = `${[...cleanedLines, ...block].join('\n')}\n`;
+
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile('crontab', ['-'], (err) => (err ? reject(err) : resolve()));
+    child.stdin?.write(nextCrontab, 'utf8');
+    child.stdin?.end();
+  });
+  notes.push('Installed user crontab entries with @reboot catch-up.');
+  return { synced, engine: 'cron', notes };
+}
+
+/**
+ * Triggers the ACTUAL OS scheduled task end-to-end to prove permissions, PATH, credentials, and toasts work headlessly.
+ */
+export async function triggerOsScheduleNow(scheduleId: string): Promise<{ started: boolean; taskName: string }> {
+  if (getPlatformOS() === 'windows') {
+    const taskName = getWindowsTaskName(scheduleId);
+    await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', `Start-ScheduledTask -TaskName '${taskName}'`],
+      { timeout: 10_000 }
+    );
+    return { started: true, taskName };
+  }
+  const stem = getLinuxUnitStem(scheduleId);
+  await execFileAsync('systemctl', ['--user', 'start', `${stem}.service`], { timeout: 10_000 });
+  return { started: true, taskName: `${stem}.service` };
+}
+
+export async function removeLegacySchedules(): Promise<{ removed: string[] }> {
+  const removed: string[] = [];
+  if (getPlatformOS() === 'windows') {
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Unregister-ScheduledTask -TaskName '${LEGACY_WINDOWS_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue`,
+      ],
+      { timeout: 10_000 }
+    ).catch(() => {});
+    removed.push(LEGACY_WINDOWS_TASK_NAME);
+  } else {
+    const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user');
+    await execFileAsync('systemctl', ['--user', 'disable', '--now', LEGACY_LINUX_UNIT_NAME]).catch(() => {});
+    for (const f of ['git-projects-backup.timer', 'git-projects-backup.service']) {
+      const full = path.join(unitDir, f);
+      if (fs.existsSync(full)) {
+        await fsp.rm(full, { force: true }).catch(() => {});
+        removed.push(f);
+      }
+    }
+  }
+  return { removed };
+}

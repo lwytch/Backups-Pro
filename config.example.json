@@ -1,0 +1,168 @@
+{
+  "_comment": "Generic example template for Backup Bridge. Real runtime configs live OUTSIDE this repository in OS AppData (%APPDATA%/BackupBridge) or XDG (~/.config/backup-bridge). Never store passphrases in config files.",
+  "profile": {
+    "schemaVersion": 2,
+    "defaultFormat": "tar-zst-bbx",
+    "compressionLevel": 5,
+    "verificationMode": "balanced",
+    "fullVerifyIntervalDays": 7,
+    "skipIfUnchanged": true,
+    "requireGitFsck": true,
+    "failOnUnreadable": true,
+    "gitLockWaitSeconds": 60,
+    "gitLockBehavior": "retry-then-warn",
+    "staleAfterHours": 36,
+    "externalDriveStaleDays": 14,
+    "cpuPriority": "below-normal",
+    "maxThreads": 4,
+    "notifications": {
+      "toastOnSuccess": true,
+      "toastOnWarning": true,
+      "toastOnFailure": true,
+      "desktopNoteOnFailure": true,
+      "desktopNoteOnOverdue": true
+    },
+    "defaultExcludeDirectories": [
+      "node_modules",
+      ".venv",
+      "venv",
+      "__pycache__",
+      ".pytest_cache",
+      ".mypy_cache",
+      ".ruff_cache",
+      ".tox",
+      ".next",
+      ".nuxt",
+      ".turbo",
+      ".cache",
+      ".parcel-cache",
+      "dist",
+      "build",
+      "target",
+      ".gradle",
+      ".vs",
+      "coverage",
+      "htmlcov",
+      "bin",
+      "obj",
+      ".eggs",
+      ".svelte-kit",
+      ".angular",
+      "DerivedData",
+      ".terraform"
+    ],
+    "defaultExcludeFileNames": [
+      ".DS_Store",
+      "Thumbs.db",
+      "desktop.ini",
+      "*.pyc",
+      "*.pyo"
+    ],
+    "sourceGroups": [
+      {
+        "id": "git-projects",
+        "name": "Git Projects",
+        "description": "Primary active Git repositories",
+        "enabled": true,
+        "format": "tar-zst-bbx",
+        "includeGitHealth": true,
+        "excludeDirectories": [],
+        "excludeFileNames": [],
+        "destinationIds": ["dest-gdrive", "dest-ext-1"]
+      }
+    ],
+    "destinations": [
+      {
+        "id": "dest-gdrive",
+        "name": "Google Drive",
+        "type": "google-drive",
+        "enabled": true,
+        "required": false,
+        "subpath": "Backup-Bridge",
+        "retention": {
+          "mode": "count",
+          "keepCount": 7
+        },
+        "splitVolumeMb": 0,
+        "encryptionOverride": "inherit"
+      },
+      {
+        "id": "dest-icloud",
+        "name": "iCloud Drive",
+        "type": "icloud",
+        "enabled": false,
+        "required": false,
+        "subpath": "Backup-Bridge",
+        "retention": {
+          "mode": "count",
+          "keepCount": 5
+        },
+        "splitVolumeMb": 500,
+        "encryptionOverride": "inherit"
+      },
+      {
+        "id": "dest-ext-1",
+        "name": "External USB Drive 1",
+        "type": "external-drive",
+        "enabled": true,
+        "required": false,
+        "subpath": "Backup-Bridge",
+        "driveId": "00000000-0000-0000-0000-000000000000",
+        "retention": {
+          "mode": "gfs",
+          "daily": 7,
+          "weekly": 4,
+          "monthly": 6
+        },
+        "splitVolumeMb": 0,
+        "encryptionOverride": "inherit",
+        "autoCatchUpOnAttach": true
+      }
+    ],
+    "schedules": [
+      {
+        "id": "sched-nightly",
+        "name": "Nightly Encrypted Snapshot",
+        "enabled": true,
+        "cadence": "daily",
+        "time": "01:30",
+        "catchUpOnLogon": true,
+        "catchUpOnUnlock": true,
+        "skipIfAlreadyBackedUpToday": true,
+        "sourceGroupIds": ["git-projects"],
+        "maxRuntimeHours": 6
+      }
+    ],
+    "configSync": {
+      "syncToDestinations": true,
+      "keepRevisions": 5,
+      "gitRepo": {
+        "enabled": false,
+        "encryptFleetStatus": true,
+        "autoPushOnConfigChange": true,
+        "autoPushAfterBackup": true,
+        "autoPullOnStart": true
+      }
+    },
+    "cloudPullJobs": []
+  },
+  "machine": {
+    "schemaVersion": 2,
+    "machineId": "00000000-0000-0000-0000-000000000001",
+    "machineName": "DEV-WORKSTATION",
+    "os": "windows",
+    "stagingPath": "",
+    "outboxMaxGb": 10,
+    "sevenZipPath": "",
+    "gitPath": "",
+    "rclonePath": "",
+    "resticPath": "",
+    "sourceBindings": {
+      "git-projects": ["C:\\Path\\To\\Git\\Projects"]
+    },
+    "destinationBindings": {
+      "dest-gdrive": "G:\\My Drive"
+    },
+    "configGitRemoteUrl": ""
+  }
+}

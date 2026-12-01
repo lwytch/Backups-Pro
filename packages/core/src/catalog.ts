@@ -1,0 +1,507 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { ensureAppDirectories, resolveAppDirectories, writeFileAtomic } from './paths.js';
+import type {
+  BackupRunRecord,
+  Compliance321Summary,
+  DestinationCopyRecord,
+  FleetMachineStatus,
+  LiveRunState,
+  SnapshotRecord,
+} from './types.js';
+
+export class BackupCatalog {
+  private db: DatabaseSync;
+  public readonly dbPath: string;
+
+  constructor(dbPath?: string) {
+    const dirs = resolveAppDirectories();
+    this.dbPath = dbPath ?? dirs.catalogDbPath;
+    fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+    this.db = new DatabaseSync(this.dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.initSchema();
+  }
+
+  private initSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS runs (
+        id TEXT PRIMARY KEY,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        trigger TEXT NOT NULL,
+        status TEXT NOT NULL,
+        machine_id TEXT NOT NULL,
+        machine_name TEXT NOT NULL,
+        source_group_ids TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        warnings TEXT NOT NULL,
+        error TEXT,
+        log_file TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS snapshots (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        machine_id TEXT NOT NULL,
+        machine_name TEXT NOT NULL,
+        os TEXT NOT NULL,
+        origin_volume_id TEXT NOT NULL,
+        origin_volume_label TEXT,
+        origin_paths TEXT NOT NULL,
+        source_group_id TEXT NOT NULL,
+        source_group_name TEXT NOT NULL,
+        format TEXT NOT NULL,
+        encryption TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        archive_file TEXT NOT NULL,
+        split_parts TEXT NOT NULL,
+        archive_bytes INTEGER NOT NULL,
+        archive_sha256 TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        file_count INTEGER NOT NULL,
+        directory_count INTEGER NOT NULL,
+        symlink_count INTEGER NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        git_repo_count INTEGER NOT NULL,
+        git_fsck TEXT NOT NULL,
+        verification TEXT NOT NULL,
+        status TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS destination_copies (
+        id TEXT PRIMARY KEY,
+        snapshot_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        destination_name TEXT NOT NULL,
+        destination_type TEXT NOT NULL,
+        drive_id TEXT,
+        mount_path TEXT,
+        relative_path TEXT NOT NULL,
+        status TEXT NOT NULL,
+        verified_sha256 TEXT,
+        error_message TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS fleet_cache (
+        machine_id TEXT PRIMARY KEY,
+        machine_name TEXT NOT NULL,
+        os TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_snapshots_created ON snapshots(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_snapshots_group ON snapshots(source_group_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_copies_snapshot ON destination_copies(snapshot_id);
+      CREATE INDEX IF NOT EXISTS idx_copies_dest ON destination_copies(destination_id, status);
+    `);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  upsertRun(run: BackupRunRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO runs (id, started_at, finished_at, trigger, status, machine_id, machine_name, source_group_ids, summary, warnings, error, log_file)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        finished_at=excluded.finished_at,
+        status=excluded.status,
+        summary=excluded.summary,
+        warnings=excluded.warnings,
+        error=excluded.error,
+        log_file=excluded.log_file
+    `);
+    stmt.run(
+      run.id,
+      run.startedAt,
+      run.finishedAt ?? null,
+      run.trigger,
+      run.status,
+      run.machineId,
+      run.machineName,
+      JSON.stringify(run.sourceGroupIds),
+      run.summary,
+      JSON.stringify(run.warnings),
+      run.error ?? null,
+      run.logFile ?? null
+    );
+  }
+
+  listRuns(limit = 50): BackupRunRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?')
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      startedAt: String(r.started_at),
+      finishedAt: r.finished_at ? String(r.finished_at) : undefined,
+      trigger: String(r.trigger) as BackupRunRecord['trigger'],
+      status: String(r.status) as BackupRunRecord['status'],
+      machineId: String(r.machine_id),
+      machineName: String(r.machine_name),
+      sourceGroupIds: JSON.parse(String(r.source_group_ids)) as string[],
+      summary: String(r.summary),
+      warnings: JSON.parse(String(r.warnings)) as string[],
+      error: r.error ? String(r.error) : undefined,
+      logFile: r.log_file ? String(r.log_file) : undefined,
+    }));
+  }
+
+  insertSnapshot(snap: SnapshotRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT OR REPLACE INTO snapshots (
+        id, run_id, created_at, machine_id, machine_name, os, origin_volume_id, origin_volume_label,
+        origin_paths, source_group_id, source_group_name, format, encryption, key_id, archive_file,
+        split_parts, archive_bytes, archive_sha256, content_sha256, file_count, directory_count,
+        symlink_count, total_bytes, git_repo_count, git_fsck, verification, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    stmt.run(
+      snap.id,
+      snap.runId,
+      snap.createdAt,
+      snap.machineId,
+      snap.machineName,
+      snap.os,
+      snap.originVolumeId,
+      snap.originVolumeLabel ?? null,
+      JSON.stringify(snap.originPaths),
+      snap.sourceGroupId,
+      snap.sourceGroupName,
+      snap.format,
+      snap.encryption,
+      snap.keyId,
+      snap.archiveFile,
+      JSON.stringify(snap.splitParts),
+      snap.archiveBytes,
+      snap.archiveSha256,
+      snap.contentSha256,
+      snap.fileCount,
+      snap.directoryCount,
+      snap.symlinkCount,
+      snap.totalBytes,
+      snap.gitRepoCount,
+      snap.gitFsck,
+      snap.verification,
+      snap.status
+    );
+    for (const copy of snap.copies) {
+      this.upsertDestinationCopy(copy);
+    }
+  }
+
+  upsertDestinationCopy(copy: DestinationCopyRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO destination_copies (
+        id, snapshot_id, destination_id, destination_name, destination_type, drive_id,
+        mount_path, relative_path, status, verified_sha256, error_message, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        mount_path=excluded.mount_path,
+        relative_path=excluded.relative_path,
+        status=excluded.status,
+        verified_sha256=excluded.verified_sha256,
+        error_message=excluded.error_message,
+        updated_at=excluded.updated_at
+    `);
+    stmt.run(
+      copy.id,
+      copy.snapshotId,
+      copy.destinationId,
+      copy.destinationName,
+      copy.destinationType,
+      copy.driveId ?? null,
+      copy.mountPath ?? null,
+      copy.relativePath,
+      copy.status,
+      copy.verifiedSha256 ?? null,
+      copy.errorMessage ?? null,
+      copy.updatedAt
+    );
+  }
+
+  listSnapshots(filters?: {
+    machineName?: string;
+    sourceGroupId?: string;
+    destinationId?: string;
+    limit?: number;
+  }): SnapshotRecord[] {
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (filters?.machineName) {
+      clauses.push('machine_name = ?');
+      params.push(filters.machineName);
+    }
+    if (filters?.sourceGroupId) {
+      clauses.push('source_group_id = ?');
+      params.push(filters.sourceGroupId);
+    }
+    if (filters?.destinationId) {
+      clauses.push('id IN (SELECT snapshot_id FROM destination_copies WHERE destination_id = ?)');
+      params.push(filters.destinationId);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = filters?.limit ?? 100;
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(`SELECT * FROM snapshots ${where} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params) as Array<Record<string, unknown>>;
+
+    const copyStmt = this.db.prepare('SELECT * FROM destination_copies WHERE snapshot_id = ? ORDER BY destination_name ASC');
+
+    return rows.map((r) => {
+      const copies = (copyStmt.all(String(r.id)) as Array<Record<string, unknown>>).map((c) => ({
+        id: String(c.id),
+        snapshotId: String(c.snapshot_id),
+        destinationId: String(c.destination_id),
+        destinationName: String(c.destination_name),
+        destinationType: String(c.destination_type) as DestinationCopyRecord['destinationType'],
+        driveId: c.drive_id ? String(c.drive_id) : undefined,
+        mountPath: c.mount_path ? String(c.mount_path) : undefined,
+        relativePath: String(c.relative_path),
+        status: String(c.status) as DestinationCopyRecord['status'],
+        verifiedSha256: c.verified_sha256 ? String(c.verified_sha256) : undefined,
+        errorMessage: c.error_message ? String(c.error_message) : undefined,
+        updatedAt: String(c.updated_at),
+      }));
+      return {
+        id: String(r.id),
+        runId: String(r.run_id),
+        createdAt: String(r.created_at),
+        machineId: String(r.machine_id),
+        machineName: String(r.machine_name),
+        os: String(r.os) as SnapshotRecord['os'],
+        originVolumeId: String(r.origin_volume_id),
+        originVolumeLabel: r.origin_volume_label ? String(r.origin_volume_label) : undefined,
+        originPaths: JSON.parse(String(r.origin_paths)) as string[],
+        sourceGroupId: String(r.source_group_id),
+        sourceGroupName: String(r.source_group_name),
+        format: String(r.format) as SnapshotRecord['format'],
+        encryption: String(r.encryption),
+        keyId: String(r.key_id),
+        archiveFile: String(r.archive_file),
+        splitParts: JSON.parse(String(r.split_parts)) as string[],
+        archiveBytes: Number(r.archive_bytes),
+        archiveSha256: String(r.archive_sha256),
+        contentSha256: String(r.content_sha256),
+        fileCount: Number(r.file_count),
+        directoryCount: Number(r.directory_count),
+        symlinkCount: Number(r.symlink_count),
+        totalBytes: Number(r.total_bytes),
+        gitRepoCount: Number(r.git_repo_count),
+        gitFsck: String(r.git_fsck) as SnapshotRecord['gitFsck'],
+        verification: String(r.verification) as SnapshotRecord['verification'],
+        status: String(r.status) as SnapshotRecord['status'],
+        copies,
+      };
+    });
+  }
+
+  getLatestSnapshotForGroup(sourceGroupId: string, machineId?: string): SnapshotRecord | null {
+    const query = machineId
+      ? 'SELECT id FROM snapshots WHERE source_group_id = ? AND machine_id = ? ORDER BY created_at DESC LIMIT 1'
+      : 'SELECT id FROM snapshots WHERE source_group_id = ? ORDER BY created_at DESC LIMIT 1';
+    const row = (machineId
+      ? this.db.prepare(query).get(sourceGroupId, machineId)
+      : this.db.prepare(query).get(sourceGroupId)) as { id: string } | undefined;
+    if (!row) return null;
+    return this.listSnapshots({ sourceGroupId, limit: 20 }).find((s) => s.id === row.id) ?? null;
+  }
+
+  getLastFullVerificationDate(sourceGroupId: string): string | null {
+    const row = this.db
+      .prepare(
+        "SELECT created_at FROM snapshots WHERE source_group_id = ? AND verification = 'passed-full' ORDER BY created_at DESC LIMIT 1"
+      )
+      .get(sourceGroupId) as { created_at: string } | undefined;
+    return row ? row.created_at : null;
+  }
+
+  getDestinationStats(destinationId: string): { snapshotCount: number; lastSyncedAt?: string; pendingCount: number } {
+    const synced = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt, MAX(updated_at) AS last_at FROM destination_copies WHERE destination_id = ? AND status = 'synced'"
+      )
+      .get(destinationId) as { cnt: number; last_at: string | null };
+    const pending = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM destination_copies WHERE destination_id = ? AND status IN ('offline-pending', 'queued-outbox')"
+      )
+      .get(destinationId) as { cnt: number };
+    return {
+      snapshotCount: Number(synced.cnt ?? 0),
+      lastSyncedAt: synced.last_at ?? undefined,
+      pendingCount: Number(pending.cnt ?? 0),
+    };
+  }
+
+  upsertFleetStatus(status: FleetMachineStatus): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO fleet_cache (machine_id, machine_name, os, updated_at, payload_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(machine_id) DO UPDATE SET
+        machine_name=excluded.machine_name,
+        os=excluded.os,
+        updated_at=excluded.updated_at,
+        payload_json=excluded.payload_json
+    `);
+    stmt.run(status.machineId, status.machineName, status.os, status.updatedAt, JSON.stringify(status));
+  }
+
+  listFleetStatuses(): FleetMachineStatus[] {
+    const rows = this.db
+      .prepare('SELECT payload_json FROM fleet_cache ORDER BY machine_name ASC')
+      .all() as Array<{ payload_json: string }>;
+    return rows.map((r) => JSON.parse(r.payload_json) as FleetMachineStatus);
+  }
+
+  evaluate321Compliance(sourceGroupId?: string): Compliance321Summary {
+    const snaps = this.listSnapshots({ sourceGroupId, limit: 15 });
+    const latest = snaps[0];
+    if (!latest) {
+      return {
+        compliant: false,
+        totalCopies: 1,
+        mediaTypes: ['local-source'],
+        hasOffsiteCopy: false,
+        details: 'No verified backups recorded yet (only local working copy exists).',
+      };
+    }
+
+    const syncedCopies = latest.copies.filter((c) => c.status === 'synced');
+    const media = new Set<string>(['local-source']);
+    let hasOffsite = false;
+
+    for (const copy of syncedCopies) {
+      if (['google-drive', 'onedrive-personal', 'onedrive-business', 'icloud', 'nordlocker', 'dropbox'].includes(copy.destinationType)) {
+        media.add('cloud');
+        hasOffsite = true;
+      } else if (copy.destinationType === 'external-drive') {
+        media.add('external-usb');
+      } else if (copy.destinationType === 'nas') {
+        media.add('nas');
+      } else {
+        media.add('local-disk');
+      }
+    }
+
+    const totalCopies = 1 + syncedCopies.length; // 1 live copy + N synced backup destinations
+    const compliant = totalCopies >= 3 && media.size >= 2 && hasOffsite;
+    return {
+      compliant,
+      totalCopies,
+      mediaTypes: [...media],
+      hasOffsiteCopy: hasOffsite,
+      details: compliant
+        ? `3-2-1 compliant: ${totalCopies} copies across ${media.size} media types including offsite cloud.`
+        : `Needs attention: ${totalCopies}/3 copies, ${media.size}/2 media types, offsite=${hasOffsite ? 'yes' : 'no'}.`,
+    };
+  }
+}
+
+export async function writeLiveRunState(state: LiveRunState): Promise<void> {
+  const dirs = resolveAppDirectories();
+  await ensureAppDirectories(dirs);
+  await writeFileAtomic(dirs.liveStatePath, `${JSON.stringify(state, null, 2)}\n`);
+}
+
+export async function readLiveRunState(): Promise<LiveRunState> {
+  const dirs = resolveAppDirectories();
+  try {
+    const raw = await fsp.readFile(dirs.liveStatePath, 'utf8');
+    const parsed = JSON.parse(raw) as LiveRunState;
+    // Detect stale crashed PID so UI never gets stuck showing "Running"
+    if (parsed.active && parsed.pid) {
+      try {
+        process.kill(parsed.pid, 0);
+      } catch {
+        return { ...parsed, active: false, stage: 'idle', message: 'Idle' };
+      }
+    }
+    return parsed;
+  } catch {
+    return {
+      active: false,
+      stage: 'idle',
+      percent: 0,
+      message: 'Idle',
+      updatedAt: new Date().toISOString(),
+      warnings: [],
+    };
+  }
+}
+
+export class RunLogger {
+  public readonly logPath: string;
+  private redactSecrets: string[];
+
+  constructor(prefix = 'backup', secrets: string[] = []) {
+    const dirs = resolveAppDirectories();
+    fs.mkdirSync(dirs.logsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    this.logPath = path.join(dirs.logsDir, `${prefix}-${stamp}.jsonl`);
+    this.redactSecrets = secrets.filter(Boolean);
+  }
+
+  addSecretToRedact(secret: string): void {
+    if (secret && !this.redactSecrets.includes(secret)) {
+      this.redactSecrets.push(secret);
+    }
+  }
+
+  log(level: 'INFO' | 'WARN' | 'ERROR', message: string, data?: Record<string, unknown>): void {
+    let safeMsg = message;
+    for (const secret of this.redactSecrets) {
+      if (secret.length >= 4) {
+        safeMsg = safeMsg.split(secret).join('***');
+      }
+    }
+    const entry = {
+      ts: new Date().toISOString(),
+      level,
+      message: safeMsg,
+      ...(data ? { data } : {}),
+    };
+    fs.appendFileSync(this.logPath, `${JSON.stringify(entry)}\n`, 'utf8');
+  }
+}
+
+export async function listRecentLogs(limit = 20): Promise<Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>> {
+  const dirs = resolveAppDirectories();
+  if (!fs.existsSync(dirs.logsDir)) return [];
+  const out: Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }> = [];
+  for (const name of await fsp.readdir(dirs.logsDir)) {
+    if (!name.endsWith('.jsonl') && !name.endsWith('.log')) continue;
+    const full = path.join(dirs.logsDir, name);
+    const stat = await fsp.stat(full);
+    out.push({ fileName: name, filePath: full, modifiedAt: stat.mtime.toISOString(), sizeBytes: stat.size });
+  }
+  return out.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : -1)).slice(0, limit);
+}
+
+export async function readLogTail(logPath: string, maxLines = 200): Promise<Array<{ ts: string; level: string; message: string }>> {
+  if (!fs.existsSync(logPath)) return [];
+  const raw = await fsp.readFile(logPath, 'utf8');
+  const lines = raw.trim().split(/\r?\n/).slice(-maxLines);
+  return lines.map((line) => {
+    try {
+      const parsed = JSON.parse(line) as { ts?: string; level?: string; message?: string };
+      return {
+        ts: parsed.ts ?? '',
+        level: parsed.level ?? 'INFO',
+        message: parsed.message ?? line,
+      };
+    } catch {
+      return { ts: '', level: 'INFO', message: line };
+    }
+  });
+}

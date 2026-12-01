@@ -1,0 +1,268 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, CheckCircle2, FolderOpen, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import type { SnapshotRecord } from '@backup-bridge/core';
+import { OsLogo, ProviderLogo } from '../components/BrandLogos';
+import { StatusBadge } from '../components/StatusBadge';
+import { formatBytesUi, formatTimeAgo } from '../types/bridge';
+
+export const BackupsPage: React.FC<{
+  snapshots: SnapshotRecord[];
+  onVerifyArchive: (archivePath: string) => void;
+  onStartRestore: (archivePath: string) => void;
+}> = ({ snapshots, onVerifyArchive, onStartRestore }) => {
+  const [search, setSearch] = useState('');
+  const [machineFilter, setMachineFilter] = useState('ALL');
+  const [selected, setSelected] = useState<SnapshotRecord | null>(snapshots[0] ?? null);
+
+  const machines = useMemo(() => [...new Set(snapshots.map((s) => s.machineName))].sort(), [snapshots]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return snapshots.filter((s) => {
+      if (machineFilter !== 'ALL' && s.machineName !== machineFilter) return false;
+      if (!q) return true;
+      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${s.copies.map((c) => c.destinationName).join(' ')}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [snapshots, search, machineFilter]);
+
+  const resolveFirstMountedArchivePath = (snap: SnapshotRecord): string | null => {
+    const synced = snap.copies.find((c) => c.status === 'synced' && c.mountPath);
+    if (!synced?.mountPath) return null;
+    const sep = synced.mountPath.includes('\\') ? '\\' : '/';
+    const base = synced.mountPath.replace(/[\\/]+$/, '');
+    const rel = synced.relativePath.replace(/\//g, sep);
+    return base.endsWith('Backup-Bridge') ? `${base}${sep}${rel}` : `${base}${sep}Backup-Bridge${sep}${rel}`;
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Backups & Provenance Ledger</h1>
+          <p className="text-xs text-slate-400">
+            Exact visibility of Origin Machine + Origin Drive + Source Group → Stored Destinations across all machines
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter archive, group, destination..."
+              className="rounded-md border border-slate-700 bg-slate-900/80 pl-8 pr-3 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-64"
+            />
+          </div>
+          <select
+            value={machineFilter}
+            onChange={(e) => setMachineFilter(e.target.value)}
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono"
+          >
+            <option value="ALL">All Machines ({machines.length})</option>
+            {machines.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        {/* Table */}
+        <div className="xl:col-span-2 bb-card overflow-hidden">
+          {filtered.length === 0 ? (
+            <div className="p-10 text-center text-xs font-mono text-slate-500">
+              No snapshots match the current filter. Run a backup from the Dashboard to populate the ledger.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900/70 text-[11px] font-mono text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Origin (Machine · Drive · Source)</th>
+                    <th className="px-3.5 py-2.5">Stored On</th>
+                    <th className="px-3.5 py-2.5">Proofs</th>
+                    <th className="px-3.5 py-2.5 text-right">Size</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {filtered.map((s) => {
+                    const isSel = selected?.id === s.id;
+                    return (
+                      <tr
+                        key={s.id}
+                        onClick={() => setSelected(s)}
+                        className={`cursor-pointer transition-colors ${
+                          isSel ? 'bg-sky-500/12' : 'hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="px-3.5 py-3">
+                          <div className="flex items-center gap-2">
+                            <OsLogo os={s.os} className="h-4 w-4 shrink-0" />
+                            <span className="font-mono font-semibold">{s.machineName}</span>
+                            <ArrowRight className="h-3 w-3 text-slate-500" />
+                            <span className="font-medium text-sky-300">{s.sourceGroupName}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                            {s.originVolumeLabel ?? `vol:${s.originVolumeId}`} · {formatTimeAgo(s.createdAt)} · {s.gitRepoCount} repos
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {s.copies.map((c) => (
+                              <span
+                                key={c.id}
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono ${
+                                  c.status === 'synced'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    : c.status === 'offline-pending'
+                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                      : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                <ProviderLogo type={c.destinationType} className="h-3.5 w-3.5" connected={c.status === 'synced'} />
+                                {c.destinationName}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <StatusBadge label={s.verification === 'passed-full' ? 'FULL ✓' : 'AEAD ✓'} tone="emerald" dot={false} />
+                            {s.gitFsck === 'passed' && <StatusBadge label="fsck ✓" tone="sky" dot={false} />}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 text-right font-mono whitespace-nowrap">
+                          <div>{formatBytesUi(s.archiveBytes)}</div>
+                          <div className="text-[10px] text-slate-500">{s.format}</div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Selected Snapshot Inspector */}
+        <div className="bb-card p-4 space-y-4">
+          {!selected ? (
+            <div className="text-xs font-mono text-slate-500 py-8 text-center">Select a snapshot to inspect provenance & hashes.</div>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-mono text-sky-400">{selected.sourceGroupName}</div>
+                  <div className="text-sm font-mono font-semibold break-all mt-0.5">{selected.archiveFile}</div>
+                </div>
+                <StatusBadge label={`key:${selected.keyId}`} tone="violet" dot={false} />
+              </div>
+
+              <div className="bb-elevated rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Origin Machine</span>
+                  <span>
+                    {selected.machineName} ({selected.os})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Origin Drive</span>
+                  <span>{selected.originVolumeLabel ?? selected.originVolumeId}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Created</span>
+                  <span>{selected.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Encryption</span>
+                  <span>{selected.encryption}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Files / Repos</span>
+                  <span>
+                    {selected.fileCount.toLocaleString()} files · {selected.gitRepoCount} repos
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Raw → Compressed</span>
+                  <span>
+                    {formatBytesUi(selected.totalBytes)} → {formatBytesUi(selected.archiveBytes)}
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-800">
+                  <div className="text-slate-500">Archive SHA-256</div>
+                  <div className="text-[10px] text-emerald-400 break-all">{selected.archiveSha256}</div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold">Destination Copies ({selected.copies.length})</div>
+                {selected.copies.map((c) => (
+                  <div key={c.id} className="bb-elevated rounded-md p-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ProviderLogo type={c.destinationType} className="h-4 w-4 shrink-0" connected={c.status === 'synced'} />
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{c.destinationName}</div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">{c.relativePath}</div>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      label={c.status.toUpperCase()}
+                      tone={c.status === 'synced' ? 'emerald' : c.status === 'offline-pending' ? 'amber' : 'rose'}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+                {(() => {
+                  const archivePath = resolveFirstMountedArchivePath(selected);
+                  return (
+                    <>
+                      <button
+                        disabled={!archivePath}
+                        onClick={() => archivePath && onVerifyArchive(archivePath)}
+                        className="flex-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center justify-center gap-1.5"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Verify AEAD
+                      </button>
+                      <button
+                        disabled={!archivePath}
+                        onClick={() => archivePath && onStartRestore(archivePath)}
+                        className="flex-1 rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Restore...
+                      </button>
+                      {archivePath && window.backupBridge && (
+                        <button
+                          onClick={() => window.backupBridge?.openPath(archivePath.replace(/[\\/][^\\/]+$/, ''))}
+                          className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-800"
+                          title="Open destination folder"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+              {selected.splitParts.length > 1 && (
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-sky-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Split across {selected.splitParts.length} volume parts
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,629 @@
+#!/usr/bin/env node
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import readline from 'node:readline';
+import {
+  BackupCatalog,
+  collectFleetStatusesFromDestinations,
+  detectAvailableDestinations,
+  discoverGitRepos,
+  executeBackupRun,
+  executeSafeRestore,
+  expandUserPath,
+  findGitExecutable,
+  findRcloneExecutable,
+  findResticExecutable,
+  findSevenZipExecutable,
+  formatBytes,
+  generateEmergencyRecoveryKit,
+  getAvailableDiskBytes,
+  getPassphraseStatus,
+  inspectExternalSchedules,
+  inspectGitRepoHealth,
+  listConfigVaultRevisions,
+  listMountedVolumes,
+  listRcloneRemotes,
+  loadAppConfig,
+  loadMasterPassphrase,
+  pullConfigFromPrivateGitRepo,
+  pushConfigToPrivateGitRepo,
+  registerExternalDrive,
+  removeLegacySchedules,
+  resolveAppDirectories,
+  resolveRegisteredExternalDrives,
+  restoreConfigFromBbcfgFile,
+  runCloudPullJob,
+  saveAppConfig,
+  saveMasterPassphrase,
+  syncSchedulesToOs,
+  triggerOsScheduleNow,
+  verifyEncryptedArchiveStream,
+} from '@backup-bridge/core';
+import { formatRelativeAge, renderTable } from './format.js';
+
+function getFlag(args: string[], name: string): string | undefined {
+  const idx = args.indexOf(name);
+  if (idx !== -1 && args[idx + 1] && !args[idx + 1]!.startsWith('--')) {
+    return args[idx + 1];
+  }
+  return undefined;
+}
+
+function hasFlag(args: string[], name: string): boolean {
+  return args.includes(name);
+}
+
+async function promptHiddenLine(label: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    throw new Error('Interactive terminal required (or pass --from-file <path>).');
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+  return new Promise((resolve) => {
+    rl.question(label, (ans) => {
+      rl.close();
+      resolve(ans);
+    });
+  });
+}
+
+function printHelp(): void {
+  console.log(`
+Backup Bridge CLI (Headless Cross-Platform Engine)
+
+Usage:
+  backup-bridge run [--groups id1,id2] [--force] [--scheduled] [--schedule-id <id>]
+  backup-bridge dry-run [--groups id1,id2]
+  backup-bridge status [--json]
+  backup-bridge backups list [--machine <name>] [--limit <n>] [--json]
+  backup-bridge restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
+  backup-bridge verify --archive <path>
+  backup-bridge passphrase set [--from-file <path>] | status | recovery-kit [--out <file>]
+  backup-bridge drives list | register <mountRoot> --name "<Friendly Name>"
+  backup-bridge destinations detect | list
+  backup-bridge repos health [--fsck]
+  backup-bridge schedule inspect | sync | test <scheduleId> | remove-legacy
+  backup-bridge config show | sync --push | sync --pull [--apply] | restore --from <bbcfg> [--apply]
+  backup-bridge fleet [--json]
+  backup-bridge cloud-pull run [--job <id>] [--dry-run] | remotes
+  backup-bridge doctor
+`.trim());
+}
+
+export async function runCli(argv: string[]): Promise<number> {
+  const [cmd, sub, ...rest] = argv;
+  const allArgs = argv.slice(1);
+  const jsonMode = hasFlag(allArgs, '--json');
+
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    printHelp();
+    return 0;
+  }
+
+  switch (cmd) {
+    case 'run':
+    case 'dry-run': {
+      const dryRun = cmd === 'dry-run' || hasFlag(allArgs, '--dry-run');
+      const groupsRaw = getFlag(allArgs, '--groups') ?? getFlag(allArgs, '--group');
+      const sourceGroupIds = groupsRaw ? groupsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+      const scheduled = hasFlag(allArgs, '--scheduled');
+      const force = hasFlag(allArgs, '--force');
+      const scheduleId = getFlag(allArgs, '--schedule-id');
+
+      const result = await executeBackupRun({
+        trigger: scheduled ? 'scheduled-os' : 'manual-cli',
+        sourceGroupIds,
+        dryRun,
+        force,
+        scheduleId,
+        onProgress: (state) => {
+          if (!jsonMode) {
+            process.stderr.write(`[${String(state.percent).padStart(3, ' ')}%] [${state.stage}] ${state.message}\n`);
+          }
+        },
+      });
+
+      if (jsonMode) {
+        console.log(JSON.stringify(result, null, 2));
+        return 0;
+      }
+
+      if (dryRun && result.dryRunPreviews) {
+        console.log('\nDry Run Preview (no files written or deleted):');
+        for (const p of result.dryRunPreviews) {
+          console.log(`\n  Group: ${p.sourceGroupName} (${p.sourceGroupId})`);
+          console.log(`  Sources: ${p.sourcePaths.join(', ')}`);
+          console.log(
+            `  Files: ${p.fileCount} | Dirs: ${p.directoryCount} | Repos: ${p.gitRepoCount} | Size: ${formatBytes(p.totalBytes)}`
+          );
+          console.log(`  Unchanged since last verified: ${p.unchangedSinceLast ? 'YES (would skip)' : 'NO'}`);
+          if (p.runningIdes.length > 0) console.log(`  Running IDEs: ${p.runningIdes.join(', ')}`);
+          if (p.activeLockedRepos.length > 0) {
+            console.log(`  WARNING Active Git Locks: ${p.activeLockedRepos.map((r) => r.repoPath).join(', ')}`);
+          }
+          for (const d of p.destinations) {
+            console.log(`  -> ${d.name} (${d.type}): ${d.available ? `READY (${d.targetDir})` : `OFFLINE (${d.reason})`}`);
+          }
+        }
+        return 0;
+      }
+
+      console.log(`\nStatus:  ${result.run.status.toUpperCase()}`);
+      console.log(`Summary: ${result.run.summary}`);
+      if (result.run.warnings.length > 0) {
+        console.log('Warnings:');
+        for (const w of result.run.warnings) console.log(`  ! ${w}`);
+      }
+      return result.run.status === 'failed' ? 1 : 0;
+    }
+
+    case 'status': {
+      const config = await loadAppConfig();
+      const catalog = new BackupCatalog();
+      try {
+        const snaps = catalog.listSnapshots({ machineName: config.machine.machineName, limit: 10 });
+        const latest = snaps[0];
+        const compliance = catalog.evaluate321Compliance();
+        const passStatus = await getPassphraseStatus();
+        const payload = {
+          machine: config.machine.machineName,
+          os: config.machine.os,
+          passphrase: passStatus,
+          compliance321: compliance,
+          latestSnapshot: latest ?? null,
+        };
+        if (jsonMode) {
+          console.log(JSON.stringify(payload, null, 2));
+          return 0;
+        }
+        console.log(`Machine:       ${config.machine.machineName} (${config.machine.os})`);
+        console.log(`Passphrase:    ${passStatus.configured ? `Configured (${passStatus.backend}, keyId=${passStatus.keyIdShort})` : 'NOT CONFIGURED'}`);
+        console.log(`3-2-1 Health:  ${compliance.compliant ? 'COMPLIANT' : 'ATTENTION'} — ${compliance.details}`);
+        if (!latest) {
+          console.log('Last Backup:   None recorded yet. Run `backup-bridge run`.');
+          return 4;
+        }
+        const ageHours = (Date.now() - new Date(latest.createdAt).getTime()) / 3600_000;
+        console.log(`Last Backup:   ${latest.createdAt} (${formatRelativeAge(latest.createdAt)})`);
+        console.log(`Source Group:  ${latest.sourceGroupName} (${latest.fileCount} files, ${latest.gitRepoCount} repos, ${formatBytes(latest.archiveBytes)})`);
+        console.log(`Verification:  ${latest.verification} | git fsck: ${latest.gitFsck}`);
+        console.log(`Copies:        ${latest.copies.map((c) => `${c.destinationName}[${c.status}]`).join(', ') || 'none'}`);
+        if (ageHours > config.profile.staleAfterHours) {
+          console.log(`WARNING: Last backup is older than ${config.profile.staleAfterHours} hours!`);
+          return 4;
+        }
+        return 0;
+      } finally {
+        catalog.close();
+      }
+    }
+
+    case 'backups': {
+      const catalog = new BackupCatalog();
+      try {
+        const machine = getFlag(allArgs, '--machine');
+        const limit = parseInt(getFlag(allArgs, '--limit') ?? '25', 10) || 25;
+        const snaps = catalog.listSnapshots({ machineName: machine, limit });
+        if (jsonMode) {
+          console.log(JSON.stringify(snaps, null, 2));
+          return 0;
+        }
+        if (snaps.length === 0) {
+          console.log('No backups recorded in catalog yet.');
+          return 0;
+        }
+        const rows = snaps.map((s) => [
+          s.createdAt.slice(0, 19).replace('T', ' '),
+          `${s.machineName} [${s.os}]`,
+          s.originVolumeLabel ?? s.originVolumeId,
+          s.sourceGroupName,
+          formatBytes(s.archiveBytes),
+          s.format,
+          s.copies.map((c) => `${c.destinationName}:${c.status}`).join(', '),
+        ]);
+        console.log(renderTable(['Created', 'Origin Machine', 'Origin Drive', 'Source Group', 'Size', 'Format', 'Stored On'], rows));
+        return 0;
+      } finally {
+        catalog.close();
+      }
+    }
+
+    case 'restore': {
+      const archive = getFlag(allArgs, '--archive');
+      const dest = getFlag(allArgs, '--dest');
+      const only = getFlag(allArgs, '--only');
+      const force = hasFlag(allArgs, '--force');
+      if (!archive || !dest) {
+        console.error('Usage: backup-bridge restore --archive <path> --dest <empty-folder> [--only <prefix>]');
+        return 2;
+      }
+      const res = await executeSafeRestore({
+        archivePath: archive,
+        destinationDir: dest,
+        onlyPrefix: only,
+        forceNonEmpty: force,
+      });
+      console.log(`Restore complete -> ${res.destination}`);
+      console.log(`Manifest verified: ${res.manifestChecked ? 'YES' : 'NO'} | Git repos checked: ${res.gitReposChecked}`);
+      for (const w of res.warnings) console.log(`Warning: ${w}`);
+      return 0;
+    }
+
+    case 'verify': {
+      const archive = getFlag(allArgs, '--archive') ?? sub;
+      if (!archive) {
+        console.error('Usage: backup-bridge verify --archive <path>');
+        return 2;
+      }
+      const cred = await loadMasterPassphrase();
+      if (!cred) throw new Error('Master passphrase not configured.');
+      const config = await loadAppConfig();
+      const res = await verifyEncryptedArchiveStream(expandUserPath(archive), cred.passphrase, config.machine.sevenZipPath);
+      console.log(`VERIFIED: ${res.details}`);
+      return 0;
+    }
+
+    case 'passphrase': {
+      if (sub === 'status') {
+        const st = await getPassphraseStatus();
+        console.log(jsonMode ? JSON.stringify(st, null, 2) : `Configured: ${st.configured} | Backend: ${st.backend} | Key ID: ${st.keyIdShort ?? 'n/a'}`);
+        return st.configured ? 0 : 4;
+      }
+      if (sub === 'set') {
+        const fromFile = getFlag(allArgs, '--from-file');
+        let pass: string;
+        if (fromFile) {
+          pass = (await fsp.readFile(expandUserPath(fromFile), 'utf8')).replace(/[\r\n]+$/, '');
+        } else {
+          const p1 = await promptHiddenLine('Enter master passphrase (12+ chars, 16+ recommended): ');
+          const p2 = await promptHiddenLine('Confirm master passphrase: ');
+          if (p1 !== p2) throw new Error('Passphrases did not match.');
+          pass = p1;
+        }
+        const saved = await saveMasterPassphrase(pass);
+        console.log(`Passphrase saved (${saved.backend}). Key ID: ${saved.keyIdShort}`);
+        console.log('Store this passphrase offline — if lost, backups cannot be decrypted.');
+        return 0;
+      }
+      if (sub === 'recovery-kit') {
+        const st = await getPassphraseStatus();
+        if (!st.configured || !st.keyIdHex) throw new Error('Set a passphrase first.');
+        const config = await loadAppConfig();
+        const kit = generateEmergencyRecoveryKit({ keyIdHex: st.keyIdHex, machineName: config.machine.machineName });
+        const out = getFlag(allArgs, '--out');
+        if (out) {
+          await fsp.writeFile(expandUserPath(out), kit, 'utf8');
+          console.log(`Saved Offline Emergency Recovery Kit -> ${expandUserPath(out)}`);
+        } else {
+          console.log(kit);
+        }
+        return 0;
+      }
+      console.error('Usage: backup-bridge passphrase set | status | recovery-kit [--out <file>]');
+      return 2;
+    }
+
+    case 'drives': {
+      const config = await loadAppConfig();
+      if (sub === 'register') {
+        const mount = rest[0];
+        const name = getFlag(allArgs, '--name') ?? 'External Backup Drive';
+        if (!mount) {
+          console.error('Usage: backup-bridge drives register <mountRoot> --name "<Friendly Name>"');
+          return 2;
+        }
+        const entry = await registerExternalDrive(mount, name);
+        config.profile.externalDrives = [
+          ...config.profile.externalDrives.filter((d) => d.driveId !== entry.driveId),
+          entry,
+        ];
+        if (!config.profile.destinations.some((d) => d.driveId === entry.driveId)) {
+          config.profile.destinations.push({
+            id: `dest-ext-${entry.driveId.slice(0, 8)}`,
+            name: entry.friendlyName,
+            type: 'external-drive',
+            enabled: true,
+            required: false,
+            subpath: 'Backup-Bridge',
+            driveId: entry.driveId,
+            retention: { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 },
+            splitVolumeMb: (entry.filesystem ?? '').toUpperCase().includes('FAT') ? 3500 : 0,
+            encryptionOverride: 'inherit',
+            autoCatchUpOnAttach: true,
+          });
+        }
+        await saveAppConfig(config);
+        console.log(`Registered External Drive "${entry.friendlyName}" (driveId=${entry.driveId}, mount=${entry.lastMountPoint})`);
+        return 0;
+      }
+
+      const volumes = await listMountedVolumes();
+      const resolved = await resolveRegisteredExternalDrives(config.profile.externalDrives, volumes);
+      if (jsonMode) {
+        console.log(JSON.stringify({ registered: resolved, mounted: volumes }, null, 2));
+        return 0;
+      }
+      console.log('Registered External Drives:');
+      if (resolved.length === 0) {
+        console.log('  (none registered — use `backup-bridge drives register <P:\\> --name "My Passport"`)');
+      } else {
+        console.log(
+          renderTable(
+            ['Friendly Name', 'Status', 'Mount', 'FS', 'Free / Total', 'Drive ID'],
+            resolved.map((r) => [
+              r.registry.friendlyName,
+              r.connected ? 'CONNECTED' : 'DETACHED',
+              r.currentRootPath ?? r.registry.lastMountPoint ?? '-',
+              r.registry.filesystem ?? '-',
+              `${formatBytes(r.registry.freeBytes ?? 0)} / ${formatBytes(r.registry.sizeBytes ?? 0)}`,
+              r.registry.driveId.slice(0, 8),
+            ])
+          )
+        );
+      }
+      return 0;
+    }
+
+    case 'destinations': {
+      if (sub === 'detect') {
+        const detected = await detectAvailableDestinations();
+        if (jsonMode) {
+          console.log(JSON.stringify(detected, null, 2));
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['Provider', 'Suggested Name', 'Status', 'Path', 'Notes'],
+            detected.map((d) => [d.type, d.suggestedName, d.locked ? 'LOCKED' : d.available ? 'READY' : 'OFFLINE', d.rootPath, d.notes ?? ''])
+          )
+        );
+        return 0;
+      }
+      const config = await loadAppConfig();
+      console.log(jsonMode ? JSON.stringify(config.profile.destinations, null, 2) : renderTable(['ID', 'Name', 'Type', 'Enabled', 'Subpath'], config.profile.destinations.map((d) => [d.id, d.name, d.type, String(d.enabled), d.subpath])));
+      return 0;
+    }
+
+    case 'repos': {
+      const config = await loadAppConfig();
+      const gitBin = await findGitExecutable(config.machine.gitPath);
+      if (!gitBin) throw new Error('Git executable not found.');
+      const roots = Object.values(config.machine.sourceBindings).flat().map(expandUserPath);
+      const repos = await discoverGitRepos(roots);
+      const runFsck = hasFlag(allArgs, '--fsck');
+      const health = [];
+      for (const r of repos) {
+        health.push(await inspectGitRepoHealth(r, gitBin, { runFsck }));
+      }
+      if (jsonMode) {
+        console.log(JSON.stringify(health, null, 2));
+        return 0;
+      }
+      if (health.length === 0) {
+        console.log('No Git repositories discovered under configured source bindings.');
+        return 0;
+      }
+      console.log(
+        renderTable(
+          ['Repository', 'Branch', 'Dirty', 'Unpushed', 'Locks/Ops', 'fsck'],
+          health.map((h) => [
+            h.repoName,
+            h.branch,
+            String(h.dirtyCount + h.untrackedCount),
+            String(h.unpushedCount),
+            [...h.activeLocks, ...h.inProgressOps].join(',') || 'clean',
+            h.fsckStatus ?? '-',
+          ])
+        )
+      );
+      return 0;
+    }
+
+    case 'schedule': {
+      const config = await loadAppConfig();
+      const cliEntry = path.resolve(import.meta.dirname, 'index.js');
+      if (sub === 'inspect' || !sub) {
+        const items = await inspectExternalSchedules(cliEntry);
+        if (jsonMode) {
+          console.log(JSON.stringify(items, null, 2));
+          return 0;
+        }
+        if (items.length === 0) {
+          console.log('No Backup Bridge or legacy scheduled tasks found in OS scheduler.');
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['Task Name', 'Engine', 'State', 'Next Run', 'Last Result', 'Health'],
+            items.map((i) => [
+              i.taskName,
+              i.engine,
+              i.state,
+              i.nextRunAt?.slice(0, 19) ?? '-',
+              i.lastResult ?? '-',
+              i.healthy ? 'OK' : i.issues.join('; '),
+            ])
+          )
+        );
+        return 0;
+      }
+      if (sub === 'sync') {
+        const res = await syncSchedulesToOs(config.profile.schedules, cliEntry);
+        console.log(`Synced ${res.synced.length} schedule(s) via ${res.engine}: ${res.synced.join(', ')}`);
+        for (const n of res.notes) console.log(`  - ${n}`);
+        return 0;
+      }
+      if (sub === 'test') {
+        const id = rest[0] ?? config.profile.schedules[0]?.id;
+        if (!id) throw new Error('Specify a schedule ID to test.');
+        const res = await triggerOsScheduleNow(id);
+        console.log(`Triggered OS schedule "${res.taskName}" — check live status or logs for completion.`);
+        return 0;
+      }
+      if (sub === 'remove-legacy') {
+        const res = await removeLegacySchedules();
+        console.log(`Removed legacy scheduled task(s): ${res.removed.join(', ')}`);
+        return 0;
+      }
+      return 2;
+    }
+
+    case 'config': {
+      const config = await loadAppConfig();
+      if (sub === 'show' || !sub) {
+        const dirs = resolveAppDirectories(config.machine.stagingPath);
+        console.log(jsonMode ? JSON.stringify({ dirs, config }, null, 2) : `Config Dir: ${dirs.configDir}\nState Dir:  ${dirs.stateDir}\nMachine:    ${config.machine.machineName} (${config.machine.machineId})`);
+        return 0;
+      }
+      if (sub === 'sync') {
+        const cred = await loadMasterPassphrase();
+        if (!cred) throw new Error('Master passphrase required for encrypted config sync.');
+        if (hasFlag(allArgs, '--push')) {
+          const res = await pushConfigToPrivateGitRepo(config, cred.passphrase, undefined, { force: hasFlag(allArgs, '--force') });
+          console.log(res.message);
+          return 0;
+        }
+        if (hasFlag(allArgs, '--pull')) {
+          const res = await pullConfigFromPrivateGitRepo(config, cred.passphrase, { applyFleetProfile: hasFlag(allArgs, '--apply') });
+          console.log(res.message);
+          return 0;
+        }
+      }
+      if (sub === 'restore') {
+        const from = getFlag(allArgs, '--from');
+        if (!from) throw new Error('Usage: backup-bridge config restore --from <path-to-bbcfg-or-folder> [--apply]');
+        const cred = await loadMasterPassphrase();
+        if (!cred) throw new Error('Master passphrase required to decrypt .bbcfg.');
+        let targetFile = expandUserPath(from);
+        const stat = await fsp.stat(targetFile);
+        if (stat.isDirectory()) {
+          const revs = await listConfigVaultRevisions(targetFile);
+          const latest = revs.find((r) => r.fileName === 'fleet-profile.latest.bbcfg') ?? revs[0];
+          if (!latest) throw new Error(`No .bbcfg snapshots found under ${targetFile}`);
+          targetFile = latest.filePath;
+        }
+        const bundle = await restoreConfigFromBbcfgFile(targetFile, cred.passphrase, { applyToDisk: hasFlag(allArgs, '--apply') });
+        console.log(`Decrypted ${bundle.kind} from ${bundle.machineName} (saved ${bundle.savedAt}). Applied: ${hasFlag(allArgs, '--apply')}`);
+        return 0;
+      }
+      return 2;
+    }
+
+    case 'fleet': {
+      const config = await loadAppConfig();
+      const catalog = new BackupCatalog();
+      try {
+        const cred = await loadMasterPassphrase();
+        const fleet = await collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase);
+        if (jsonMode) {
+          console.log(JSON.stringify(fleet, null, 2));
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['Machine', 'OS', 'Status', 'Last Backup', 'Snapshots', 'Key ID', 'Via'],
+            fleet.map((f) => [
+              f.machineName,
+              f.os,
+              f.lastRunStatus,
+              formatRelativeAge(f.lastSuccessfulBackupAt),
+              String(f.totalSnapshots),
+              f.keyId ?? '-',
+              f.discoveredVia ?? '-',
+            ])
+          )
+        );
+        return 0;
+      } finally {
+        catalog.close();
+      }
+    }
+
+    case 'cloud-pull': {
+      const config = await loadAppConfig();
+      if (sub === 'remotes') {
+        const remotes = await listRcloneRemotes(config.machine.rclonePath);
+        console.log(remotes.length ? remotes.join('\n') : 'No rclone remotes configured (run `rclone config`).');
+        return 0;
+      }
+      if (sub === 'run') {
+        const jobId = getFlag(allArgs, '--job');
+        const dry = hasFlag(allArgs, '--dry-run');
+        const jobs = config.profile.cloudPullJobs.filter((j) => j.enabled && (!jobId || j.id === jobId));
+        if (jobs.length === 0) {
+          console.log('No enabled Cloud Pull jobs configured.');
+          return 0;
+        }
+        let failures = 0;
+        for (const job of jobs) {
+          const res = await runCloudPullJob(job, config, { dryRun: dry });
+          console.log(`[${res.success ? 'OK' : 'FAIL'}] ${res.jobName} (${res.provider}) -> ${res.targetPath ?? res.error}`);
+          if (!res.success) failures++;
+        }
+        return failures > 0 ? 1 : 0;
+      }
+      return 2;
+    }
+
+    case 'doctor': {
+      const config = await loadAppConfig();
+      const dirs = resolveAppDirectories(config.machine.stagingPath);
+      const [pass, git, sevenZip, restic, rclone, freeStaging, detected, schedules] = await Promise.all([
+        getPassphraseStatus(),
+        findGitExecutable(config.machine.gitPath),
+        findSevenZipExecutable(config.machine.sevenZipPath),
+        findResticExecutable(config.machine.resticPath),
+        findRcloneExecutable(config.machine.rclonePath),
+        getAvailableDiskBytes(dirs.stagingDir),
+        detectAvailableDestinations(),
+        inspectExternalSchedules(),
+      ]);
+      const report = {
+        node: process.version,
+        os: config.machine.os,
+        configDir: dirs.configDir,
+        stateDir: dirs.stateDir,
+        stagingDir: dirs.stagingDir,
+        stagingFreeBytes: freeStaging,
+        passphrase: pass,
+        tools: { git, sevenZip, restic, rclone },
+        detectedDestinations: detected.length,
+        osSchedules: schedules.length,
+      };
+      if (jsonMode) {
+        console.log(JSON.stringify(report, null, 2));
+        return 0;
+      }
+      console.log('Backup Bridge Environment Diagnostics');
+      console.log('-------------------------------------');
+      console.log(`Node.js:      ${process.version}`);
+      console.log(`Config Dir:   ${dirs.configDir}`);
+      console.log(`State Dir:    ${dirs.stateDir}`);
+      console.log(`Staging Dir:  ${dirs.stagingDir} (${freeStaging !== null ? `${formatBytes(freeStaging)} free` : 'unknown'})`);
+      console.log(`Passphrase:   ${pass.configured ? `SET (${pass.backend}, keyId=${pass.keyIdShort})` : 'NOT SET'}`);
+      console.log(`Git:          ${git ?? 'missing'}`);
+      console.log(`7-Zip:        ${sevenZip ?? 'optional (not found)'}`);
+      console.log(`Restic:       ${restic ?? 'optional (not found)'}`);
+      console.log(`Rclone:       ${rclone ?? 'optional (not found)'}`);
+      console.log(`Destinations: ${detected.length} auto-detected on this machine`);
+      console.log(`OS Schedules: ${schedules.length} task(s) detected`);
+      return 0;
+    }
+
+    default:
+      console.error(`Unknown command: ${cmd}`);
+      printHelp();
+      return 2;
+  }
+}
+
+const isDirectEntry =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+
+if (isDirectEntry) {
+  runCli(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error(`ERROR: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    });
+}

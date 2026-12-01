@@ -1,0 +1,401 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Lock,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type { AppConfig, BackupFormat, GitRepoHealth } from '@backup-bridge/core';
+import { StatusBadge } from '../components/StatusBadge';
+
+export const SourcesPage: React.FC<{
+  config: AppConfig;
+  onSaveConfig: (next: AppConfig) => Promise<void>;
+  onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
+}> = ({ config, onSaveConfig, onToast }) => {
+  const [repos, setRepos] = useState<GitRepoHealth[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [subfoldersRoot, setSubfoldersRoot] = useState('');
+  const [subfolders, setSubfolders] = useState<Array<{ name: string; fullPath: string }>>([]);
+
+  const addSourceGroup = async () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    const id = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `group-${Date.now()}`;
+    const next: AppConfig = {
+      profile: {
+        ...config.profile,
+        sourceGroups: [
+          ...config.profile.sourceGroups,
+          {
+            id,
+            name: trimmed,
+            enabled: true,
+            format: config.profile.defaultFormat,
+            includeGitHealth: true,
+            excludeDirectories: [],
+            excludeFileNames: [],
+            destinationIds: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
+          },
+        ],
+      },
+      machine: {
+        ...config.machine,
+        sourceBindings: { ...config.machine.sourceBindings, [id]: [] },
+      },
+    };
+    await onSaveConfig(next);
+    setNewGroupName('');
+    onToast('Source Group Created', `Added "${trimmed}". Bind one or more folders below.`, 'success');
+  };
+
+  const addFolderToGroup = async (groupId: string, picked?: string | null) => {
+    const folder = picked ?? (await window.backupBridge?.pickDirectory('Select Folder to Back Up'));
+    if (!folder) return;
+    const existing = config.machine.sourceBindings[groupId] ?? [];
+    if (existing.includes(folder)) return;
+    const next: AppConfig = {
+      ...config,
+      machine: {
+        ...config.machine,
+        sourceBindings: {
+          ...config.machine.sourceBindings,
+          [groupId]: [...existing, folder],
+        },
+      },
+    };
+    await onSaveConfig(next);
+    onToast('Folder Added', `Bound ${folder}`, 'success');
+  };
+
+  const removeFolderFromGroup = async (groupId: string, folder: string) => {
+    const existing = config.machine.sourceBindings[groupId] ?? [];
+    const next: AppConfig = {
+      ...config,
+      machine: {
+        ...config.machine,
+        sourceBindings: {
+          ...config.machine.sourceBindings,
+          [groupId]: existing.filter((p) => p !== folder),
+        },
+      },
+    };
+    await onSaveConfig(next);
+  };
+
+  const updateGroupFormat = async (groupId: string, format: BackupFormat) => {
+    const next: AppConfig = {
+      ...config,
+      profile: {
+        ...config.profile,
+        sourceGroups: config.profile.sourceGroups.map((g) => (g.id === groupId ? { ...g, format } : g)),
+      },
+    };
+    await onSaveConfig(next);
+  };
+
+  const deleteGroup = async (groupId: string) => {
+    const nextBindings = { ...config.machine.sourceBindings };
+    delete nextBindings[groupId];
+    const next: AppConfig = {
+      profile: {
+        ...config.profile,
+        sourceGroups: config.profile.sourceGroups.filter((g) => g.id !== groupId),
+      },
+      machine: { ...config.machine, sourceBindings: nextBindings },
+    };
+    await onSaveConfig(next);
+  };
+
+  const inspectSubfolders = async () => {
+    if (!window.backupBridge) return;
+    const list = await window.backupBridge.listSubfolders(subfoldersRoot);
+    setSubfolders(list);
+    if (list.length === 0) onToast('No Subfolders Found', `Checked ${subfoldersRoot}`, 'warning');
+  };
+
+  const scanRepos = async (runFsck = false) => {
+    if (!window.backupBridge) return;
+    setScanning(true);
+    try {
+      const res = await window.backupBridge.scanReposHealth(runFsck);
+      setRepos(res.repos);
+      const locked = res.repos.filter((r) => r.activeLocks.length > 0 || r.inProgressOps.length > 0);
+      if (locked.length > 0) {
+        onToast('Active Git Locks Detected', `${locked.length} repository(ies) currently have Git locks or active merges/rebases.`, 'warning');
+      } else {
+        onToast('Repo Health Scan Complete', `Inspected ${res.repos.length} Git repositories (read-only).`, 'success');
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Sources & Read-Only Git Health</h1>
+          <p className="text-xs text-slate-400">
+            Organize local project folders or any custom folders into independent backup jobs. Backup Bridge is strictly read-only on your repos.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            value={newGroupName}
+            onChange={(e) => setNewGroupName(e.target.value)}
+            placeholder="New group (e.g. Prompts & Skills)"
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-56"
+          />
+          <button
+            onClick={() => void addSourceGroup()}
+            className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center gap-1"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Group
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Subfolder Picker (inspect & bind subfolders of a parent directory) */}
+      <div className="bb-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold">Quick Parent Folder Explorer</div>
+            <div className="text-[11px] text-slate-400">
+              Inspect subfolders inside your Git root and assign any subfolder to a Source Group in one click
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              value={subfoldersRoot}
+              onChange={(e) => setSubfoldersRoot(e.target.value)}
+              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono w-48"
+            />
+            <button
+              onClick={() => void inspectSubfolders()}
+              className="rounded border border-slate-700 px-2.5 py-1 text-xs font-mono hover:bg-slate-800"
+            >
+              List Subfolders
+            </button>
+          </div>
+        </div>
+        {subfolders.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {subfolders.map((sf) => (
+              <button
+                key={sf.fullPath}
+                onClick={() => {
+                  const firstGroup = config.profile.sourceGroups[0];
+                  if (firstGroup) void addFolderToGroup(firstGroup.id, sf.fullPath);
+                }}
+                className="bb-elevated rounded-md px-2.5 py-1.5 text-xs font-mono hover:border-sky-500/50 flex items-center gap-1.5"
+                title={`Add ${sf.fullPath} to ${config.profile.sourceGroups[0]?.name ?? 'first group'}`}
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-sky-400" />
+                {sf.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Configured Source Groups */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {config.profile.sourceGroups.map((group) => {
+          const boundPaths = config.machine.sourceBindings[group.id] ?? [];
+          return (
+            <div key={group.id} className="bb-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <FolderGit2 className="h-4 w-4 text-sky-400" />
+                    <span className="text-sm font-semibold">{group.name}</span>
+                    <StatusBadge label={group.id} tone="slate" dot={false} />
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {boundPaths.length} folder(s) bound on {config.machine.machineName}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={group.format}
+                    onChange={(e) => void updateGroupFormat(group.id, e.target.value as BackupFormat)}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono"
+                    title="Backup archive format for this source group"
+                  >
+                    <option value="tar-zst-bbx">AEAD .tar.zst.bbx (Default)</option>
+                    <option value="7z-bbx">AEAD .7z.bbx (Zero CLI leak)</option>
+                    <option value="7z-aes256">Classic .7z AES-256</option>
+                    <option value="restic">Restic (External/Local only)</option>
+                    <option value="git-bundle-bbx">Git Bundle .bundle.bbx</option>
+                  </select>
+                  {config.profile.sourceGroups.length > 1 && (
+                    <button
+                      onClick={() => void deleteGroup(group.id)}
+                      className="p-1 text-slate-500 hover:text-rose-400"
+                      title="Delete source group"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {boundPaths.length === 0 ? (
+                  <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">
+                    No folders bound on this machine yet.
+                  </div>
+                ) : (
+                  boundPaths.map((p) => (
+                    <div key={p} className="bb-elevated rounded px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs font-mono">
+                      <span className="truncate">{p}</span>
+                      <button
+                        onClick={() => void removeFolderFromGroup(group.id, p)}
+                        className="text-slate-500 hover:text-rose-400 shrink-0"
+                        title="Unbind path"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <button
+                onClick={() => void addFolderToGroup(group.id)}
+                className="w-full rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 text-xs font-mono text-slate-300 hover:text-sky-300 flex items-center justify-center gap-1.5"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                Add Local Folder to {group.name}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Read-Only Git Repository Health & Lock Inspector */}
+      <div className="bb-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">Read-Only Git Repository Health & Active Lock Detector</h2>
+            <p className="text-[11px] text-slate-400">
+              Detects active `.git/index.lock`, in-progress merges/rebases, dirty files, unpushed commits, and runs optional `git fsck`
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void scanRepos(false)}
+              disabled={scanning}
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1.5"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+              Scan Repos
+            </button>
+            <button
+              onClick={() => void scanRepos(true)}
+              disabled={scanning}
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Scan + git fsck
+            </button>
+          </div>
+        </div>
+
+        {repos.length === 0 ? (
+          <div className="text-xs font-mono text-slate-500 py-5 text-center">
+            Click &quot;Scan Repos&quot; to inspect all Git repositories under your configured source folders.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-[11px] font-mono text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 pr-3">Repository</th>
+                  <th className="py-2 pr-3">Branch</th>
+                  <th className="py-2 pr-3">Working Tree</th>
+                  <th className="py-2 pr-3">Unpushed</th>
+                  <th className="py-2 pr-3">Git Lock / Safety</th>
+                  <th className="py-2 pr-3">fsck</th>
+                  <th className="py-2 text-right">Open</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {repos.map((r) => {
+                  const hasLock = r.activeLocks.length > 0 || r.inProgressOps.length > 0;
+                  return (
+                    <tr key={r.repoPath} className="hover:bg-slate-800/30">
+                      <td className="py-2 pr-3">
+                        <div className="font-mono font-semibold">{r.repoName}</div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate max-w-xs">{r.repoPath}</div>
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-sky-300 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <GitBranch className="h-3 w-3" />
+                          {r.branch}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {r.dirtyCount + r.untrackedCount === 0 ? (
+                          <StatusBadge label="clean" tone="emerald" dot={false} />
+                        ) : (
+                          <StatusBadge label={`${r.dirtyCount} mod · ${r.untrackedCount} new`} tone="amber" dot={false} />
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {r.unpushedCount > 0 ? (
+                          <StatusBadge label={`${r.unpushedCount} ahead`} tone="violet" dot={false} />
+                        ) : (
+                          <span className="text-slate-500">0</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {hasLock ? (
+                          <span className="inline-flex items-center gap-1 text-amber-400">
+                            <Lock className="h-3 w-3" />
+                            {[...r.activeLocks, ...r.inProgressOps].join(', ')}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-400">safe</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {r.fsckStatus === 'ok' ? (
+                          <StatusBadge label="OK" tone="emerald" dot={false} />
+                        ) : r.fsckStatus === 'damaged' ? (
+                          <span className="inline-flex items-center gap-1 text-rose-400">
+                            <AlertTriangle className="h-3 w-3" /> damaged
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">{r.fsckStatus ?? '—'}</span>
+                        )}
+                      </td>
+                      <td className="py-2 text-right">
+                        <button
+                          onClick={() => window.backupBridge?.openPath(r.repoPath)}
+                          className="rounded border border-slate-700 p-1 hover:bg-slate-800"
+                          title="Open repository folder"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

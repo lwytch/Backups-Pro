@@ -1,0 +1,38 @@
+# Runtime data & personal config (must NEVER live in this repo)
+config.json
+profile.json
+machine.json
+*.bbcfg
+*.bbx
+*.7z
+*.tar.aes
+*.tar.gpg
+*.tar.age
+*.bundle
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+.env
+.env.*
+private/
+outbox/
+staging/
+
+# Build & dependency artifacts
+node_modules/
+dist/
+dist-electron/
+release/
+coverage/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.pyc
+__pycache__/
+.idea/
+.vscode/*.log

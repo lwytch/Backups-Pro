@@ -1,0 +1,551 @@
+import React, { useState } from 'react';
+import {
+  Download,
+  FolderSearch,
+  GitPullRequest,
+  HardDrive,
+  KeyRound,
+  Lock,
+  RotateCcw,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import type { AppConfig, PassphraseStatus, PassphraseStrength, TarListItem } from '@backup-bridge/core';
+import { StatusBadge } from '../components/StatusBadge';
+import { formatBytesUi } from '../types/bridge';
+
+export const RestoreSettingsPage: React.FC<{
+  config: AppConfig;
+  passStatus: PassphraseStatus;
+  freeStagingBytes: number | null;
+  stagingDir: string;
+  initialRestoreArchive?: string;
+  onSaveConfig: (next: AppConfig) => Promise<void>;
+  onRefresh: () => Promise<void>;
+  onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
+}> = ({
+  config,
+  passStatus,
+  freeStagingBytes,
+  stagingDir,
+  initialRestoreArchive,
+  onSaveConfig,
+  onRefresh,
+  onToast,
+}) => {
+  const [subTab, setSubTab] = useState<'settings' | 'restore'>(initialRestoreArchive ? 'restore' : 'settings');
+
+  // Passphrase state
+  const [pass1, setPass1] = useState('');
+  const [pass2, setPass2] = useState('');
+  const [strength, setStrength] = useState<PassphraseStrength | null>(null);
+  const [recoveryKit, setRecoveryKit] = useState('');
+
+  // Restore Wizard state
+  const [archivePath, setArchivePath] = useState(initialRestoreArchive ?? '');
+  const [restoreDest, setRestoreDest] = useState('');
+  const [onlyPrefix, setOnlyPrefix] = useState('');
+  const [tocItems, setTocItems] = useState<TarListItem[]>([]);
+  const [restoring, setRestoring] = useState(false);
+
+  // Config Vault state
+  const [vaultRevisions, setVaultRevisions] = useState<Array<{ filePath: string; fileName: string; kind: string; modifiedAt: string; sizeBytes: number }>>([]);
+  const [gitSyncBusy, setGitSyncBusy] = useState(false);
+
+  const handlePassChange = async (val: string) => {
+    setPass1(val);
+    if (window.backupBridge && val) {
+      setStrength(await window.backupBridge.evaluatePassphrase(val));
+    } else {
+      setStrength(null);
+    }
+  };
+
+  const savePass = async () => {
+    if (!window.backupBridge) return;
+    if (pass1 !== pass2) {
+      onToast('Passphrase Mismatch', 'The two passphrases do not match.', 'error');
+      return;
+    }
+    try {
+      const st = await window.backupBridge.setPassphrase(pass1);
+      setPass1('');
+      setPass2('');
+      setStrength(null);
+      await onRefresh();
+      onToast('Master Passphrase Saved ✓', `Stored securely via ${st.backend} (keyId=${st.keyIdShort}).`, 'success');
+    } catch (err) {
+      onToast('Failed to Save Passphrase', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const loadRecoveryKit = async () => {
+    if (!window.backupBridge) return;
+    try {
+      const kit = await window.backupBridge.generateRecoveryKit();
+      setRecoveryKit(kit);
+    } catch (err) {
+      onToast('Recovery Kit Error', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const inspectToc = async () => {
+    if (!window.backupBridge || !archivePath) return;
+    try {
+      const items = await window.backupBridge.listArchiveContents(archivePath);
+      setTocItems(items);
+      onToast('Archive Decrypted for Inspection', `Found ${items.length} entries inside archive.`, 'info');
+    } catch (err) {
+      onToast('Inspection Failed', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const runRestore = async () => {
+    if (!window.backupBridge || !archivePath || !restoreDest) return;
+    setRestoring(true);
+    try {
+      const res = await window.backupBridge.restoreArchive({
+        archivePath,
+        destinationDir: restoreDest,
+        onlyPrefix: onlyPrefix.trim() || undefined,
+      });
+      onToast(
+        'Restore Complete & Verified ✓',
+        `Extracted to ${res.destination} (manifest=${res.manifestChecked ? 'OK' : 'n/a'}, git repos=${res.gitReposChecked})`,
+        'success'
+      );
+    } catch (err) {
+      onToast('Restore Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const browseVaultFolder = async () => {
+    if (!window.backupBridge) return;
+    const dir = await window.backupBridge.pickDirectory('Select Cloud Drive or External Drive Containing Backup-Bridge/_config');
+    if (!dir) return;
+    const revs = await window.backupBridge.listVaultRevisions(dir);
+    setVaultRevisions(revs);
+    if (revs.length === 0) onToast('No Encrypted Config Found', `No .bbcfg bundles found under ${dir}`, 'warning');
+  };
+
+  const restoreFromVault = async (filePath: string) => {
+    if (!window.backupBridge) return;
+    try {
+      const res = await window.backupBridge.restoreVaultConfig(filePath, true);
+      await onRefresh();
+      onToast('Setup Restored ✓', `Decrypted & applied ${res.kind} saved by ${res.machineName}.`, 'success');
+    } catch (err) {
+      onToast('Config Restore Failed', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const runGitConfigSync = async (direction: 'push' | 'pull', apply = false) => {
+    if (!window.backupBridge) return;
+    setGitSyncBusy(true);
+    try {
+      const res = await window.backupBridge.configGitSync(direction, apply);
+      await onRefresh();
+      onToast(`Private Config Git ${direction.toUpperCase()}`, res.message, 'success');
+    } catch (err) {
+      onToast('Private Config Git Error', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setGitSyncBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Restore Wizard, Security & Config Vault</h1>
+          <p className="text-xs text-slate-400">
+            Safe decrypt/restore (full or single-repo), OS-backed master key, staging drive, and portable encrypted config channels
+          </p>
+        </div>
+        <div className="flex rounded-lg border border-slate-800 p-0.5 bg-slate-900/70 text-xs font-mono">
+          <button
+            onClick={() => setSubTab('settings')}
+            className={`px-3 py-1 rounded-md ${subTab === 'settings' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'}`}
+          >
+            Security & Vault
+          </button>
+          <button
+            onClick={() => setSubTab('restore')}
+            className={`px-3 py-1 rounded-md ${subTab === 'restore' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'}`}
+          >
+            Restore Wizard
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'restore' ? (
+        <div className="bb-card p-5 space-y-4">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <RotateCcw className="h-4 w-4 text-sky-400" />
+            Safe Verified Restore (.tar.zst.bbx, .7z.bbx, .7z, Legacy .tar.aes)
+          </div>
+          <p className="text-xs text-slate-400">
+            Backup Bridge ALWAYS refuses to overwrite live source directories. Restore into a fresh empty folder, inspect files, then move across.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-slate-400">Encrypted Archive File</label>
+              <div className="flex gap-1.5">
+                <input
+                  value={archivePath}
+                  onChange={(e) => setArchivePath(e.target.value)}
+                  placeholder="Path to *.tar.zst.bbx / *.7z / *.tar.aes"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono"
+                />
+                <button
+                  onClick={async () => {
+                    const p = await window.backupBridge?.pickFile('Choose Encrypted Backup Archive');
+                    if (p) setArchivePath(p);
+                  }}
+                  className="rounded border border-slate-700 px-2.5 hover:bg-slate-800"
+                >
+                  <FolderSearch className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-slate-400">New Empty Destination Folder</label>
+              <div className="flex gap-1.5">
+                <input
+                  value={restoreDest}
+                  onChange={(e) => setRestoreDest(e.target.value)}
+                  placeholder="e.g. C:\Restored\Snapshot-Check"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono"
+                />
+                <button
+                  onClick={async () => {
+                    const d = await window.backupBridge?.pickDirectory('Select Empty Restore Folder');
+                    if (d) setRestoreDest(d);
+                  }}
+                  className="rounded border border-slate-700 px-2.5 hover:bg-slate-800"
+                >
+                  <FolderSearch className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={onlyPrefix}
+              onChange={(e) => setOnlyPrefix(e.target.value)}
+              placeholder="Optional selective prefix (e.g. my-single-repo) — leave blank for full restore"
+              className="flex-1 min-w-64 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
+            />
+            <button
+              onClick={() => void inspectToc()}
+              disabled={!archivePath}
+              className="rounded border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 disabled:opacity-40"
+            >
+              Browse Contents
+            </button>
+            <button
+              onClick={() => void runRestore()}
+              disabled={!archivePath || !restoreDest || restoring}
+              className="rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 text-xs disabled:opacity-40"
+            >
+              {restoring ? 'Decrypting & Verifying...' : 'Decrypt, Verify & Restore'}
+            </button>
+          </div>
+
+          {tocItems.length > 0 && (
+            <div className="bb-elevated rounded-lg p-3 max-h-56 overflow-y-auto space-y-1 font-mono text-[11px]">
+              <div className="text-slate-400 mb-1">Click any top-level entry to select it for Single-Repo Restore:</div>
+              {tocItems.slice(0, 120).map((item, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => setOnlyPrefix(item.path.split('/')[0] ?? item.path)}
+                  className="w-full text-left flex justify-between hover:bg-sky-500/15 px-1.5 py-0.5 rounded"
+                >
+                  <span className="truncate">{item.path}</span>
+                  <span className="text-slate-500 shrink-0">{item.kind === 'file' ? formatBytesUi(item.size) : item.kind}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Master Encryption Passphrase Card */}
+          <div className="bb-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold">Master Encryption Key</h2>
+              </div>
+              <StatusBadge
+                label={passStatus.configured ? `key:${passStatus.keyIdShort} (${passStatus.backend})` : 'NOT SET'}
+                tone={passStatus.configured ? 'emerald' : 'rose'}
+              />
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Use the exact same passphrase on all 3 machines (2 Windows + 1 Linux). Stored only in OS DPAPI / Linux Keyring — never in Git or Cloud.
+            </p>
+            <div className="space-y-2">
+              <input
+                type="password"
+                value={pass1}
+                onChange={(e) => void handlePassChange(e.target.value)}
+                placeholder="New master passphrase (16+ chars recommended)"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
+              />
+              <input
+                type="password"
+                value={pass2}
+                onChange={(e) => setPass2(e.target.value)}
+                placeholder="Confirm passphrase"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
+              />
+              {strength && (
+                <div className="text-[11px] font-mono flex items-center justify-between">
+                  <span className={strength.valid ? 'text-emerald-400' : 'text-rose-400'}>
+                    Strength: {strength.label}
+                  </span>
+                  <span className="text-slate-500">{strength.feedback[0] ?? 'Strong key ✓'}</span>
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => void savePass()}
+                disabled={!pass1 || pass1 !== pass2}
+                className="rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
+              >
+                Save Passphrase
+              </button>
+              <button
+                onClick={() => void loadRecoveryKit()}
+                disabled={!passStatus.configured}
+                className="rounded border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 disabled:opacity-40 flex items-center gap-1"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+                Offline Recovery Kit
+              </button>
+            </div>
+            {recoveryKit && (
+              <pre className="bb-elevated rounded p-2.5 text-[10px] font-mono overflow-x-auto max-h-44 text-slate-300">
+                {recoveryKit}
+              </pre>
+            )}
+          </div>
+
+          {/* Staging Drive, Machine Identity & Verification Depth */}
+          <div className="bb-card p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4 text-violet-400" />
+              <h2 className="text-sm font-semibold">Machine Identity, Staging & Alerts</h2>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] font-mono text-slate-400">Friendly Machine Name</span>
+                <input
+                  value={config.machine.machineName}
+                  onChange={(e) =>
+                    void onSaveConfig({ ...config, machine: { ...config.machine, machineName: e.target.value } })
+                  }
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[10px] font-mono text-slate-400">Verification Mode</span>
+                <select
+                  value={config.profile.verificationMode}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: { ...config.profile, verificationMode: e.target.value as 'balanced' | 'paranoid' },
+                    })
+                  }
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono"
+                >
+                  <option value="balanced">Balanced (AEAD daily + Full weekly)</option>
+                  <option value="paranoid">Paranoid (Full extract + fsck every run)</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>Staging Folder (Free: {formatBytesUi(freeStagingBytes)})</span>
+                <span>Current: {stagingDir}</span>
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={config.machine.stagingPath}
+                  onChange={(e) =>
+                    void onSaveConfig({ ...config, machine: { ...config.machine, stagingPath: e.target.value } })
+                  }
+                  placeholder="Default OS LocalAppData staging (or pick another drive)"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono"
+                />
+                <button
+                  onClick={async () => {
+                    const picked = await window.backupBridge?.pickDirectory('Choose Staging Drive Folder');
+                    if (picked) void onSaveConfig({ ...config, machine: { ...config.machine, stagingPath: picked } });
+                  }}
+                  className="rounded border border-slate-700 px-2 hover:bg-slate-800"
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-3 text-[11px] pt-1">
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.profile.notifications.toastOnSuccess}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: {
+                        ...config.profile,
+                        notifications: { ...config.profile.notifications, toastOnSuccess: e.target.checked },
+                      },
+                    })
+                  }
+                />
+                Completion Toasts
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.profile.skipIfUnchanged}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: { ...config.profile, skipIfUnchanged: e.target.checked },
+                    })
+                  }
+                />
+                Skip Unchanged
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.profile.requireGitFsck}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: { ...config.profile, requireGitFsck: e.target.checked },
+                    })
+                  }
+                />
+                Require `git fsck`
+              </label>
+            </div>
+          </div>
+
+          {/* Channel A: Destination Encrypted Config Vault (.bbcfg) */}
+          <div className="bb-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-sky-400" />
+                <h2 className="text-sm font-semibold">Channel A — Drive/Cloud Config Vault (.bbcfg)</h2>
+              </div>
+              <StatusBadge label={config.profile.configSync.syncToDestinations ? 'AUTO-SYNC ON' : 'OFF'} tone="sky" />
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Automatically saves AEAD-encrypted config revisions (`_config/*.bbcfg`) alongside your backups for offline disaster recovery.
+            </p>
+            <button
+              onClick={() => void browseVaultFolder()}
+              className="rounded border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1.5"
+            >
+              <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+              Browse Cloud / External Drive for `.bbcfg` Revisions
+            </button>
+            {vaultRevisions.length > 0 && (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {vaultRevisions.map((r) => (
+                  <div key={r.filePath} className="bb-elevated rounded p-2 flex items-center justify-between gap-2 text-[11px] font-mono">
+                    <div className="truncate">
+                      <div>{r.fileName}</div>
+                      <div className="text-[10px] text-slate-500">{r.modifiedAt.slice(0, 19).replace('T', ' ')}</div>
+                    </div>
+                    <button
+                      onClick={() => void restoreFromVault(r.filePath)}
+                      className="rounded border border-sky-500/40 px-2 py-0.5 text-sky-300 hover:bg-sky-500/15 shrink-0"
+                    >
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Channel B: Optional Private Config & Fleet Git Repo (Auto Encrypt-on-Push / Decrypt-on-Pull) */}
+          <div className="bb-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <GitPullRequest className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold">Channel B — Private Config Git Repo</h2>
+              </div>
+              <label className="flex items-center gap-1.5 text-xs font-mono cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.profile.configSync.gitRepo.enabled}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: {
+                        ...config.profile,
+                        configSync: {
+                          ...config.profile.configSync,
+                          gitRepo: { ...config.profile.configSync.gitRepo, enabled: e.target.checked },
+                        },
+                      },
+                    })
+                  }
+                />
+                Enable
+              </label>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Automatically encrypts `.bbcfg` on push and decrypts on pull (plaintext NEVER touches Git). Ideal for syncing your 2 Windows PCs &amp; Linux MacBook using existing `git` auth.
+            </p>
+            <input
+              value={config.machine.configGitRemoteUrl}
+              onChange={(e) =>
+                void onSaveConfig({
+                  ...config,
+                  machine: { ...config.machine, configGitRemoteUrl: e.target.value },
+                })
+              }
+              placeholder="git@github.com:<user>/backup-bridge-config.git"
+              className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled}
+                onClick={() => void runGitConfigSync('push')}
+                className="rounded border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1.5"
+              >
+                <Upload className="h-3.5 w-3.5" /> Encrypt &amp; Push
+              </button>
+              <button
+                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled}
+                onClick={() => void runGitConfigSync('pull', true)}
+                className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1.5"
+              >
+                <Download className="h-3.5 w-3.5" /> Pull &amp; Decrypt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

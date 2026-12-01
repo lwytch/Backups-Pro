@@ -1,0 +1,67 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+const api = {
+  getBootstrap: () => ipcRenderer.invoke('bb:get-bootstrap'),
+  saveConfig: (config: unknown) => ipcRenderer.invoke('bb:save-config', config),
+  runBackup: (opts?: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) =>
+    ipcRenderer.invoke('bb:run-backup', opts ?? {}),
+  detectDestinations: () => ipcRenderer.invoke('bb:detect-destinations'),
+  registerDrive: (mountPoint: string, friendlyName: string) =>
+    ipcRenderer.invoke('bb:register-drive', { mountPoint, friendlyName }),
+  scanReposHealth: (runFsck = false) => ipcRenderer.invoke('bb:scan-repos-health', runFsck),
+  listSubfolders: (rootDir: string) => ipcRenderer.invoke('bb:list-subfolders', rootDir),
+  pickDirectory: (title?: string) => ipcRenderer.invoke('bb:pick-directory', title),
+  pickFile: (title?: string) => ipcRenderer.invoke('bb:pick-file', title),
+  setPassphrase: (passphrase: string) => ipcRenderer.invoke('bb:set-passphrase', passphrase),
+  evaluatePassphrase: (passphrase: string) => ipcRenderer.invoke('bb:evaluate-passphrase', passphrase),
+  generateRecoveryKit: () => ipcRenderer.invoke('bb:generate-recovery-kit'),
+  verifyArchive: (archivePath: string) => ipcRenderer.invoke('bb:verify-archive', archivePath),
+  listArchiveContents: (archivePath: string) => ipcRenderer.invoke('bb:list-archive-contents', archivePath),
+  restoreArchive: (payload: {
+    archivePath: string;
+    destinationDir: string;
+    onlyPrefix?: string;
+    forceNonEmpty?: boolean;
+  }) => ipcRenderer.invoke('bb:restore-archive', payload),
+  syncSchedules: () => ipcRenderer.invoke('bb:sync-schedules'),
+  inspectSchedules: () => ipcRenderer.invoke('bb:inspect-schedules'),
+  testSchedule: (scheduleId: string) => ipcRenderer.invoke('bb:test-schedule', scheduleId),
+  removeLegacySchedules: () => ipcRenderer.invoke('bb:remove-legacy-schedules'),
+  configGitSync: (direction: 'push' | 'pull', applyProfile = false) =>
+    ipcRenderer.invoke('bb:config-git-sync', direction, applyProfile),
+  listVaultRevisions: (dirPath: string) => ipcRenderer.invoke('bb:list-vault-revisions', dirPath),
+  restoreVaultConfig: (filePath: string, applyToDisk = true) =>
+    ipcRenderer.invoke('bb:restore-vault-config', { filePath, applyToDisk }),
+  cloudPullRemotes: () => ipcRenderer.invoke('bb:cloud-pull-remotes'),
+  cloudPullRun: (jobId: string, dryRun = false) => ipcRenderer.invoke('bb:cloud-pull-run', { jobId, dryRun }),
+  readLog: (logPath: string) => ipcRenderer.invoke('bb:read-log', logPath),
+  openPath: (targetPath: string) => ipcRenderer.invoke('bb:open-path', targetPath),
+  onLiveState: (cb: (state: unknown) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: unknown) => cb(state);
+    ipcRenderer.on('bb:live-state', handler);
+    return () => ipcRenderer.removeListener('bb:live-state', handler);
+  },
+  onToast: (cb: (toast: { title: string; body: string; severity: string; ts: string }) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, toast: { title: string; body: string; severity: string; ts: string }) =>
+      cb(toast);
+    ipcRenderer.on('bb:toast', handler);
+    return () => ipcRenderer.removeListener('bb:toast', handler);
+  },
+  onCatalogUpdated: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('bb:catalog-updated', handler);
+    return () => ipcRenderer.removeListener('bb:catalog-updated', handler);
+  },
+  onDriveAttached: (cb: (drive: unknown) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, drive: unknown) => cb(drive);
+    ipcRenderer.on('bb:drive-attached', handler);
+    return () => ipcRenderer.removeListener('bb:drive-attached', handler);
+  },
+  onTriggerDryRun: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('bb:trigger-dry-run', handler);
+    return () => ipcRenderer.removeListener('bb:trigger-dry-run', handler);
+  },
+};
+
+contextBridge.exposeInMainWorld('backupBridge', api);

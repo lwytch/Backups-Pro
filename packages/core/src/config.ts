@@ -1,0 +1,256 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import { sha256Buffer } from './crypto.js';
+import {
+  ensureAppDirectories,
+  getPlatformOS,
+  resolveAppDirectories,
+  sanitizeSlug,
+  writeFileAtomic,
+} from './paths.js';
+import type { AppConfig, MachineConfig, ProfileConfig } from './types.js';
+
+export const DEFAULT_EXCLUDE_DIRS: string[] = [
+  'node_modules',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.tox',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  '.parcel-cache',
+  'dist',
+  'build',
+  'target',
+  '.gradle',
+  '.vs',
+  'coverage',
+  'htmlcov',
+  'bin',
+  'obj',
+  '.eggs',
+  '.svelte-kit',
+  '.angular',
+  'DerivedData',
+  '.terraform',
+];
+
+export const DEFAULT_EXCLUDE_FILES: string[] = [
+  '.DS_Store',
+  'Thumbs.db',
+  'desktop.ini',
+  '*.pyc',
+  '*.pyo',
+];
+
+export function createDefaultProfileConfig(): ProfileConfig {
+  return {
+    schemaVersion: 2,
+    defaultFormat: 'tar-zst-bbx',
+    compressionLevel: 5,
+    verificationMode: 'balanced',
+    fullVerifyIntervalDays: 7,
+    skipIfUnchanged: true,
+    requireGitFsck: true,
+    failOnUnreadable: true,
+    gitLockWaitSeconds: 60,
+    gitLockBehavior: 'retry-then-warn',
+    staleAfterHours: 36,
+    externalDriveStaleDays: 14,
+    cpuPriority: 'below-normal',
+    maxThreads: Math.max(1, Math.min(4, os.cpus().length)),
+    notifications: {
+      toastOnSuccess: true,
+      toastOnWarning: true,
+      toastOnFailure: true,
+      desktopNoteOnFailure: true,
+      desktopNoteOnOverdue: true,
+    },
+    defaultExcludeDirectories: [...DEFAULT_EXCLUDE_DIRS],
+    defaultExcludeFileNames: [...DEFAULT_EXCLUDE_FILES],
+    sourceGroups: [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        description: 'Primary local Git repositories',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: [],
+      },
+    ],
+    destinations: [],
+    schedules: [
+      {
+        id: 'sched-nightly',
+        name: 'Nightly Encrypted Backup',
+        enabled: true,
+        cadence: 'daily',
+        time: '01:30',
+        catchUpOnLogon: true,
+        catchUpOnUnlock: true,
+        skipIfAlreadyBackedUpToday: true,
+        sourceGroupIds: ['git-projects'],
+        maxRuntimeHours: 6,
+      },
+    ],
+    configSync: {
+      syncToDestinations: true,
+      keepRevisions: 5,
+      gitRepo: {
+        enabled: false,
+        encryptFleetStatus: true,
+        autoPushOnConfigChange: true,
+        autoPushAfterBackup: true,
+        autoPullOnStart: true,
+      },
+    },
+    cloudPullJobs: [],
+    externalDrives: [],
+  };
+}
+
+export function createDefaultMachineConfig(): MachineConfig {
+  const platform = getPlatformOS();
+  const host = sanitizeSlug(os.hostname() || 'workstation', 'workstation', 32);
+
+  return {
+    schemaVersion: 2,
+    machineId: crypto.randomUUID(),
+    machineName: host,
+    os: platform,
+    stagingPath: '',
+    outboxMaxGb: 10,
+    sevenZipPath: '',
+    gitPath: '',
+    rclonePath: '',
+    resticPath: '',
+    sourceBindings: {
+      'git-projects': [],
+    },
+    destinationBindings: {},
+    configGitRemoteUrl: '',
+  };
+}
+
+function stableSortJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableSortJson);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = stableSortJson((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(stableSortJson(value));
+}
+
+export function computeConfigHash(value: unknown): string {
+  return sha256Buffer(canonicalJson(value));
+}
+
+export function computeMachineHashForSync(machine: MachineConfig): string {
+  const { lastSyncedProfileHash: _p, lastSyncedMachineHash: _m, ...rest } = machine;
+  return computeConfigHash(rest);
+}
+
+export async function loadAppConfig(): Promise<AppConfig> {
+  const dirs = resolveAppDirectories();
+  await ensureAppDirectories(dirs);
+
+  let profile: ProfileConfig;
+  if (fs.existsSync(dirs.profilePath)) {
+    const raw = JSON.parse(await fsp.readFile(dirs.profilePath, 'utf8')) as Partial<ProfileConfig>;
+    profile = {
+      ...createDefaultProfileConfig(),
+      ...raw,
+      notifications: {
+        ...createDefaultProfileConfig().notifications,
+        ...(raw.notifications ?? {}),
+      },
+      configSync: {
+        ...createDefaultProfileConfig().configSync,
+        ...(raw.configSync ?? {}),
+        gitRepo: {
+          ...createDefaultProfileConfig().configSync.gitRepo,
+          ...(raw.configSync?.gitRepo ?? {}),
+        },
+      },
+    };
+  } else {
+    profile = createDefaultProfileConfig();
+    await writeFileAtomic(dirs.profilePath, `${JSON.stringify(profile, null, 2)}\n`, 0o600);
+  }
+
+  let machine: MachineConfig;
+  if (fs.existsSync(dirs.machinePath)) {
+    const raw = JSON.parse(await fsp.readFile(dirs.machinePath, 'utf8')) as Partial<MachineConfig>;
+    machine = {
+      ...createDefaultMachineConfig(),
+      ...raw,
+      sourceBindings: raw.sourceBindings ?? createDefaultMachineConfig().sourceBindings,
+      destinationBindings: raw.destinationBindings ?? {},
+    };
+  } else {
+    machine = createDefaultMachineConfig();
+    await writeFileAtomic(dirs.machinePath, `${JSON.stringify(machine, null, 2)}\n`, 0o600);
+  }
+
+  return { profile, machine };
+}
+
+export async function saveProfileConfig(profile: ProfileConfig): Promise<void> {
+  const dirs = resolveAppDirectories();
+  await ensureAppDirectories(dirs);
+  await writeFileAtomic(dirs.profilePath, `${JSON.stringify(profile, null, 2)}\n`, 0o600);
+}
+
+export async function saveMachineConfig(machine: MachineConfig): Promise<void> {
+  const dirs = resolveAppDirectories(machine.stagingPath);
+  await ensureAppDirectories(dirs);
+  await writeFileAtomic(dirs.machinePath, `${JSON.stringify(machine, null, 2)}\n`, 0o600);
+}
+
+export async function saveAppConfig(config: AppConfig): Promise<void> {
+  await saveProfileConfig(config.profile);
+  await saveMachineConfig(config.machine);
+}
+
+export function validateAppConfig(config: AppConfig): string[] {
+  const issues: string[] = [];
+  if (!config.machine.machineName.trim()) {
+    issues.push('Machine name must not be empty.');
+  }
+  if (config.profile.compressionLevel < 0 || config.profile.compressionLevel > 9) {
+    issues.push('compressionLevel must be between 0 and 9.');
+  }
+  for (const sched of config.profile.schedules) {
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(sched.time)) {
+      issues.push(`Schedule "${sched.name}" has invalid HH:MM time "${sched.time}".`);
+    }
+  }
+  for (const dest of config.profile.destinations) {
+    if (
+      dest.formatOverride === 'restic' &&
+      ['google-drive', 'onedrive-personal', 'onedrive-business', 'icloud', 'nordlocker', 'dropbox'].includes(dest.type)
+    ) {
+      issues.push(
+        `Destination "${dest.name}" (${dest.type}) cannot use mutable "restic" format inside a desktop cloud sync folder.`
+      );
+    }
+  }
+  return issues;
+}
