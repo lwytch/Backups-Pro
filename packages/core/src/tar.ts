@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { tryCreateSymlink } from './copy-tree.js';
 import { toLongPath } from './paths.js';
 
 /**
@@ -294,7 +295,10 @@ export async function listPaxTarFile(tarPath: string): Promise<TarListItem[]> {
 export async function extractPaxTarFile(
   tarPath: string,
   destDir: string,
-  options?: { onlyPrefix?: string }
+  options?: {
+    onlyPrefix?: string;
+    onSkippedSymlink?: (info: { path: string; linkTarget: string; reason: string }) => void;
+  }
 ): Promise<TarListItem[]> {
   await fsp.mkdir(destDir, { recursive: true });
   const extracted: TarListItem[] = [];
@@ -358,12 +362,14 @@ export async function extractPaxTarFile(
         }
       } else if (kind === 'symlink') {
         await fsp.mkdir(toLongPath(path.dirname(targetAbs)), { recursive: true });
-        await fsp.rm(toLongPath(targetAbs), { force: true }).catch(() => {});
-        try {
-          await fsp.symlink(linkTarget, toLongPath(targetAbs));
-        } catch {
-          // On Windows without Developer Mode / elevation, fall back to a small marker or skip cleanly
-          if (process.platform !== 'win32') throw new Error(`Failed to create symlink ${entryPath}`);
+        await fsp.rm(toLongPath(targetAbs), { recursive: true, force: true }).catch(() => {});
+        const linkRes = await tryCreateSymlink(linkTarget, toLongPath(targetAbs));
+        if (!linkRes.created) {
+          options?.onSkippedSymlink?.({
+            path: entryPath,
+            linkTarget,
+            reason: linkRes.reason ?? 'Filesystem does not support symlinks',
+          });
         }
       } else {
         await fsp.mkdir(toLongPath(path.dirname(targetAbs)), { recursive: true });

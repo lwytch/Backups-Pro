@@ -14,6 +14,7 @@ import {
 import { BackupCatalog, RunLogger, readLiveRunState, writeLiveRunState } from './catalog.js';
 import { loadAppConfig } from './config.js';
 import { pushConfigToPrivateGitRepo, syncConfigToDestinationVault } from './config-vault.js';
+import { normalizeSymlinkTarget } from './copy-tree.js';
 import { loadMasterPassphrase } from './credentials.js';
 import { computeKeyIdHex } from './crypto.js';
 import {
@@ -512,11 +513,13 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             const needed = extractionBytes + (primaryFormat === '7z-aes256' ? 0 : created.archiveBytes);
             if (available !== null && available < needed) throw new Error(`Verification needs ${formatBytes(needed)} of free staging space; ${formatBytes(available)} available. Choose a larger staging drive.`);
             const restoreDir = path.join(workDir, 'v');
+            const skippedExtractedSymlinks = new Map<string, string>();
             await emitProgress('verifying', 65, 'Extracting a temporary copy for verification', runWarnings, group.name);
             await extractEncryptedArchive({
               archivePath: created.primaryArchivePath,
               destDir: restoreDir,
               onProgress: percent => emitProgress('verifying', 65, `7-Zip verification extraction · ${percent}%`, runWarnings, group.name),
+              onSkippedSymlink: (info) => skippedExtractedSymlinks.set(info.path, info.linkTarget),
               passphrase,
               workDir: path.join(workDir, 'vw'),
               sevenZipPath: config.machine.sevenZipPath,
@@ -535,10 +538,27 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               const examples: string[] = [];
               for (const item of scan.items) {
                 const copy = restoredByPath.get(item.relPath);
+                restoredByPath.delete(item.relPath);
+                if (item.kind === 'symlink' && !copy) {
+                  const archivedTarget = skippedExtractedSymlinks.get(item.relPath);
+                  if (
+                    archivedTarget !== undefined &&
+                    normalizeSymlinkTarget(archivedTarget) === normalizeSymlinkTarget(item.linkTarget ?? '')
+                  ) {
+                    // Symlink header was verified directly from the decrypted PAX tar stream;
+                    // local staging OS/filesystem simply denied materializing the symlink on disk.
+                    continue;
+                  }
+                }
                 if (!copy) {
                   missing++;
                   if (examples.length < 8) examples.push('Missing: ' + item.relPath);
-                } else if (copy.kind !== item.kind || copy.sha256 !== item.sha256 || copy.linkTarget !== item.linkTarget) {
+                } else if (
+                  copy.kind !== item.kind ||
+                  copy.sha256 !== item.sha256 ||
+                  (item.kind === 'symlink' &&
+                    normalizeSymlinkTarget(copy.linkTarget ?? '') !== normalizeSymlinkTarget(item.linkTarget ?? ''))
+                ) {
                   changed++;
                   const curStat = item.kind === 'file' ? await fsp.lstat(toLongPath(item.absPath)).catch(() => null) : null;
                   const modifiedLive = Boolean(
@@ -549,16 +569,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                     examples.push(`Changed${modifiedLive ? ' (modified live during run)' : ''}: ${item.relPath}`);
                   }
                 }
-                restoredByPath.delete(item.relPath);
               }
               for (const name of restoredByPath.keys()) { if (examples.length >= 8) break; examples.push('Extra: ' + name); }
-              const ideHint = liveModified > 0
-                ? ` ${liveModified} file(s) changed on disk while the backup ran (open IDE, build watcher, or GitHub Desktop).`
-                : '';
-              logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed (${liveModified} modified live), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
-              throw new Error(
-                `Archive verification failed for "${group.name}": ${missing} missing, ${changed} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
-              );
+              if (missing > 0 || changed > 0 || restoredByPath.size > 0) {
+                const ideHint = liveModified > 0
+                  ? ` ${liveModified} file(s) changed on disk while the backup ran (open IDE, build watcher, or GitHub Desktop).`
+                  : '';
+                logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed (${liveModified} modified live), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
+                throw new Error(
+                  `Archive verification failed for "${group.name}": ${missing} missing, ${changed} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
+                );
+              }
+              if (skippedExtractedSymlinks.size > 0) {
+                logger.log(
+                  'INFO',
+                  `Verified ${skippedExtractedSymlinks.size} symlink header(s) directly from decrypted archive stream (local staging filesystem denied materializing them).`,
+                );
+              }
             }
             if (config.profile.requireGitFsck && scan.gitRepoRelPaths.length > 0) {
               if (!gitBin) {

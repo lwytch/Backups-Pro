@@ -14,6 +14,7 @@ import {
   validateSchedule,
   verifyEncryptedArchiveStream,
 } from '../index.js';
+import { normalizeSymlinkTarget, tryCreateSymlink } from '../copy-tree.js';
 
 test('7-Zip restores exactly the scanned members for single and multiple source roots', async (t) => {
   const bin = await findSevenZipExecutable();
@@ -132,6 +133,47 @@ test('plain copies publish verified, versioned files with exclusions and reject 
       if (previous[i] === undefined) delete process.env[k];
       else process.env[k] = previous[i];
     });
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('tryCreateSymlink handles Windows junctions and unsupported filesystems gracefully without crashing copies', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-symlink-'));
+  try {
+    const targetDir = path.join(tmp, 'target-dir');
+    await fs.mkdir(targetDir, { recursive: true });
+    await fs.writeFile(path.join(targetDir, 'file.txt'), 'ok');
+
+    if (process.platform === 'win32') {
+      assert.equal(normalizeSymlinkTarget('C:\\Path\\To\\Projects\\cli\\'), 'C:\\Path\\To\\Projects\\cli');
+      assert.equal(normalizeSymlinkTarget('C:\\'), 'C:\\');
+    } else {
+      assert.equal(normalizeSymlinkTarget('/tmp/foo/bar'), '/tmp/foo/bar');
+    }
+
+    // Attempt symlink creation: either succeeds cleanly (e.g. Linux / Windows NTFS junction)
+    // OR returns { created: false, reason } cleanly when restricted (e.g. exFAT / sandbox) — NEVER throws EISDIR/EPERM!
+    const linkDest = path.join(tmp, 'link-out');
+    const res = await tryCreateSymlink(targetDir, linkDest, targetDir);
+    assert.equal(typeof res.created, 'boolean');
+    if (res.created) {
+      const readTarget = await fs.readlink(linkDest);
+      assert.equal(normalizeSymlinkTarget(readTarget), normalizeSymlinkTarget(targetDir));
+    } else {
+      assert.ok(res.reason && res.reason.length > 0);
+    }
+
+    // Trying to create a symlink over an existing directory returns unsupported gracefully instead of crashing with EISDIR/EEXIST
+    const roDir = path.join(tmp, 'existing-dir');
+    await fs.mkdir(roDir, { recursive: true });
+    if (process.platform !== 'win32') {
+      await fs.chmod(roDir, 0o555);
+      const denied = await tryCreateSymlink(targetDir, path.join(roDir, 'blocked-link'), targetDir);
+      assert.equal(denied.created, false);
+      assert.ok(denied.reason?.includes('EACCES') || denied.reason?.includes('EPERM'));
+      await fs.chmod(roDir, 0o755);
+    }
+  } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { copyScannedTree } from './copy-tree.js';
+import { copyScannedTree, normalizeSymlinkTarget } from './copy-tree.js';
 import type { ResolvedDestinationTarget } from './destinations.js';
 import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath } from './paths.js';
 import { scanSourceRoots, type TreeScanResult } from './scanner.js';
@@ -144,7 +144,11 @@ export async function copyPlainSnapshot(params: {
         excludeFileNames: [],
         onProgress: (files) => onProgress(`Verified ${files}/${scan.fileCount} files on ${dest.name}`),
       });
-      if (verified.unreadable.length || verified.contentSha256 !== scan.contentSha256) {
+      const skippedSymlinkMap = new Map(copyRes.skippedSymlinks.map((s) => [s.relPath, s]));
+      const needsDetailedCheck =
+        verified.unreadable.length > 0 ||
+        verified.contentSha256 !== scan.contentSha256;
+      if (needsDetailedCheck) {
         const verifiedByPath = new Map(verified.items.map((item) => [item.relPath, item]));
         let missing = 0;
         let changed = 0;
@@ -152,42 +156,57 @@ export async function copyPlainSnapshot(params: {
         const examples: string[] = [];
         for (const item of scan.items) {
           const copied = verifiedByPath.get(item.relPath);
+          verifiedByPath.delete(item.relPath);
+          if (item.kind === 'symlink' && skippedSymlinkMap.has(item.relPath) && !copied) {
+            // Destination filesystem (e.g. exFAT/FAT32 or restricted Windows permissions) cannot create symlinks;
+            // all regular files and directories are still 100% SHA-256 verified below.
+            continue;
+          }
           if (!copied) {
             missing++;
             if (examples.length < 6) examples.push(`Missing: ${item.relPath}`);
           } else if (
             copied.kind !== item.kind ||
             copied.sha256 !== item.sha256 ||
-            copied.linkTarget !== item.linkTarget
+            (item.kind === 'symlink' &&
+              normalizeSymlinkTarget(copied.linkTarget ?? '') !== normalizeSymlinkTarget(item.linkTarget ?? ''))
           ) {
             changed++;
-            const curStat = await fs.lstat(toLongPath(item.absPath)).catch(() => null);
+            const curStat = item.kind === 'file' ? await fs.lstat(toLongPath(item.absPath)).catch(() => null) : null;
             const changedLive = curStat && (curStat.size !== item.size || Math.abs(curStat.mtimeMs - item.mtimeMs) > 50);
             if (changedLive) liveModified++;
             if (examples.length < 6) {
               examples.push(`Changed${changedLive ? ' (modified live on disk)' : ''}: ${item.relPath}`);
             }
           }
-          verifiedByPath.delete(item.relPath);
         }
         for (const extra of verifiedByPath.keys()) {
           if (examples.length >= 6) break;
           examples.push(`Extra: ${extra}`);
         }
-        const liveHint =
-          liveModified > 0
-            ? ` ${liveModified} file(s) changed live while copying (close active IDEs/GitHub Desktop or retry).`
-            : '';
-        // Keep resumeDir on disk so the next run can resume instead of starting from zero!
-        throw new Error(
-          `Copied folder failed content verification (${missing} missing, ${changed} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
-        );
+        if (missing > 0 || changed > 0 || verifiedByPath.size > 0 || verified.unreadable.length > 0) {
+          const liveHint =
+            liveModified > 0
+              ? ` ${liveModified} file(s) changed live while copying (close active IDEs/GitHub Desktop or retry).`
+              : '';
+          // Keep resumeDir on disk so the next run can resume instead of starting from zero!
+          throw new Error(
+            `Copied folder failed content verification (${missing} missing, ${changed} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
+          );
+        }
       }
       await fs.rename(resumeDir, destPath);
       copy.mountPath = target.targetDir;
       copy.relativePath = folderName;
-      copy.verifiedSha256 = scan.contentSha256;
+      copy.verifiedSha256 = verified.contentSha256;
       copy.status = 'synced';
+      if (copyRes.skippedSymlinks.length > 0) {
+        const sample = copyRes.skippedSymlinks.slice(0, 3).map((s) => s.relPath).join(', ');
+        warnings.push(
+          `${dest.name}: Destination filesystem does not support symlinks/junctions (common on exFAT/FAT32 drives) — skipped ${copyRes.skippedSymlinks.length} link(s) (${sample}); all ${scan.fileCount.toLocaleString()} regular files copied and SHA-256 verified 100%. (Encrypted .tar.zst.bbx archives preserve symlinks on exFAT.)`,
+        );
+        snapshot.status = 'warning';
+      }
     } catch (err) {
       copy.errorMessage = err instanceof Error ? err.message : String(err);
       if (target.available) copy.status = 'failed';

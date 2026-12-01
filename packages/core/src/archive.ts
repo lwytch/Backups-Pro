@@ -502,8 +502,9 @@ export async function extractEncryptedArchive(params: {
   sevenZipPath?: string;
   liveSourcePathsToProtect?: string[];
   onProgress?: (percent: number) => Promise<void>;
+  onSkippedSymlink?: (info: { path: string; linkTarget: string; reason: string }) => void;
 }): Promise<void> {
-  const { archivePath, destDir, passphrase, workDir, onlyPrefix, sevenZipPath, liveSourcePathsToProtect } = params;
+  const { archivePath, destDir, passphrase, workDir, onlyPrefix, sevenZipPath, liveSourcePathsToProtect, onSkippedSymlink } = params;
 
   for (const livePath of liveSourcePathsToProtect ?? []) {
     if (livePath && isPathInside(destDir, livePath)) {
@@ -524,11 +525,11 @@ export async function extractEncryptedArchive(params: {
       const res = await decryptOrVerifyFileStream(archivePath, decFile, passphrase);
       if (res.header.codec === PayloadCodec.TAR_ZSTD || res.header.codec === PayloadCodec.TAR_GZIP) {
         await decompressFile(decFile, plainTar, res.header.codec === PayloadCodec.TAR_ZSTD ? 'zstd' : 'gzip');
-        await extractPaxTarFile(plainTar, destDir, { onlyPrefix });
+        await extractPaxTarFile(plainTar, destDir, { onlyPrefix, onSkippedSymlink });
         return;
       }
       if (res.header.codec === PayloadCodec.GIT_BUNDLE) {
-        await extractPaxTarFile(decFile, destDir, { onlyPrefix });
+        await extractPaxTarFile(decFile, destDir, { onlyPrefix, onSkippedSymlink });
         return;
       }
       if (res.header.codec === PayloadCodec.SEVEN_ZIP) {
