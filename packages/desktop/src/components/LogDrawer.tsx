@@ -1,29 +1,48 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, RefreshCw, Terminal } from 'lucide-react';
 
 export const LogDrawer: React.FC<{
   open: boolean;
   onToggle: () => void;
+  runLog?: string;
   recentLogs: Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>;
-}> = ({ open, onToggle, recentLogs }) => {
-  const [selectedLog, setSelectedLog] = useState<string>(recentLogs[0]?.filePath ?? '');
+}> = ({ open, onToggle, runLog, recentLogs }) => {
+  const [selectedLog, setSelectedLog] = useState('');
+  const logPath = selectedLog || runLog || recentLogs[0]?.filePath;
+  const [reload, setReload] = useState(0);
+  const [error, setError] = useState('');
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const followTail = useRef(true);
   const [lines, setLines] = useState<Array<{ ts: string; level: string; message: string }>>([]);
 
   useEffect(() => {
-    if (!selectedLog && recentLogs[0]) setSelectedLog(recentLogs[0].filePath);
-  }, [recentLogs, selectedLog]);
-
-  const loadLines = async () => {
-    if (!selectedLog || !window.backupBridge) return;
-    const data = await window.backupBridge.readLog(selectedLog);
-    setLines(data);
-  };
+    setLines([]);
+    setError('');
+    followTail.current = true;
+  }, [logPath]);
 
   useEffect(() => {
-    if (open && selectedLog) {
-      void loadLines();
+    const bridge = window.backupBridge;
+    if (!open || !logPath || !bridge) return;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const data = await bridge!.readLog(logPath!);
+        if (!closed) { setLines(data); setError(''); }
+      } catch (err) {
+        if (!closed) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!closed && !selectedLog) timer = setTimeout(refresh, 2500);
+      }
     }
-  }, [open, selectedLog]);
+    void refresh();
+    return () => { closed = true; clearTimeout(timer); };
+  }, [open, logPath, selectedLog, reload]);
+
+  useEffect(() => {
+    if (scrollArea.current && followTail.current) scrollArea.current.scrollTop = scrollArea.current.scrollHeight;
+  }, [lines]);
 
   return (
     <div className="border-t border-slate-800/80 bg-[#080a0e]">
@@ -44,7 +63,7 @@ export const LogDrawer: React.FC<{
               onChange={(e) => setSelectedLog(e.target.value)}
               className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-mono text-slate-200"
             >
-              {recentLogs.length === 0 && <option value="">No logs yet</option>}
+              <option value="">Follow latest run</option>
               {recentLogs.map((l) => (
                 <option key={l.filePath} value={l.filePath}>
                   {l.fileName}
@@ -52,7 +71,7 @@ export const LogDrawer: React.FC<{
               ))}
             </select>
             <button
-              onClick={() => void loadLines()}
+              onClick={() => setReload((value) => value + 1)}
               className="rounded border border-slate-700 p-1 text-slate-300 hover:text-sky-400"
               title="Refresh log"
             >
@@ -63,7 +82,11 @@ export const LogDrawer: React.FC<{
       </div>
 
       {open && (
-        <div className="h-44 overflow-y-auto px-4 py-2 font-mono text-[11px] leading-relaxed border-t border-slate-800/70">
+        <div ref={scrollArea} onScroll={(e) => {
+          const el = e.currentTarget;
+          followTail.current = el.scrollHeight - el.clientHeight - el.scrollTop < 12;
+        }} className="h-44 overflow-y-auto px-4 py-2 font-mono text-[11px] leading-relaxed border-t border-slate-800/70">
+          {error && <div role="alert" className="text-rose-300">{error}</div>}
           {lines.length === 0 ? (
             <div className="text-slate-500">No log entries recorded yet. Run a dry-run or backup to see live telemetry.</div>
           ) : (

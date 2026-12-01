@@ -147,6 +147,8 @@ export const App: React.FC = () => {
     }
   }, [pushToast, refresh]);
 
+  useEffect(() => window.backupBridge?.onTriggerDryRun(() => void handleDryRun()), [handleDryRun]);
+
   const handleVerifyArchive = useCallback(
     async (archivePath: string) => {
       if (!window.backupBridge) return;
@@ -322,7 +324,8 @@ export const App: React.FC = () => {
       </div>
 
       {/* Collapsible Terminal Log Drawer */}
-      <LogDrawer open={logsOpen} onToggle={() => setLogsOpen((v) => !v)} recentLogs={data?.recentLogs ?? []} />
+      <LogDrawer open={logsOpen} onToggle={() => setLogsOpen((v) => !v)}
+        runLog={data?.liveState.logFile} recentLogs={data?.recentLogs ?? []} />
 
       {/* Command Palette & Stacked Toasts */}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />

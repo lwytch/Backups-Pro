@@ -30,6 +30,7 @@ export const DashboardPage: React.FC<{
     passStatus.configured &&
     Boolean(latest) &&
     latest.status !== 'failed' &&
+    liveState.stage !== 'error' &&
     !hasLegacyTask;
 
   return (
@@ -149,6 +150,9 @@ export const DashboardPage: React.FC<{
       )}
 
       {/* Live Run Progress Card (Visible even when triggered headlessly by Task Scheduler / systemd!) */}
+      {liveState.stage === 'error' && (
+        <div role="alert" className="bb-card border-rose-500/40 p-4 text-sm text-rose-300">{liveState.message}</div>
+      )}
       {liveState.active && (
         <div className="bb-card border-sky-500/50 p-4 space-y-2.5">
           <div className="flex items-center justify-between text-xs">
@@ -158,15 +162,9 @@ export const DashboardPage: React.FC<{
               {liveState.sourceGroupName && <span className="text-slate-400">· {liveState.sourceGroupName}</span>}
               <StatusBadge label={liveState.trigger ?? 'active'} tone="sky" dot={false} />
             </div>
-            <span className="font-mono text-sky-300">{liveState.percent}%</span>
+            <span className="font-mono text-slate-400">Updated {new Date(liveState.updatedAt).toLocaleTimeString()}</span>
           </div>
-          <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-300"
-              style={{ width: `${Math.max(4, liveState.percent)}%` }}
-            />
-          </div>
-          <div className="text-xs font-mono text-slate-400">{liveState.message}</div>
+          <div className="break-words text-sm font-mono">{liveState.message}</div>
         </div>
       )}
 

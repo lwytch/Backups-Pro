@@ -51,6 +51,7 @@ export async function scanSourceRoots(
     excludeDirectories: string[];
     excludeFileNames: string[];
     computeHashes?: boolean;
+    onProgress?: (files: number, bytesRead: number, folder: string) => Promise<void>;
   }
 ): Promise<TreeScanResult> {
   const items: ScannedItem[] = [];
@@ -60,9 +61,23 @@ export async function scanSourceRoots(
   const usedPrefixes = new Set<string>();
 
   const computeHashes = options.computeHashes ?? true;
+  let scannedFiles = 0;
+  let scannedBytes = 0;
+  let currentFolder = '';
+  let nextReport = Date.now() + 2000;
+  const countBytes = (bytes: number) => {
+    scannedBytes += bytes;
+    if (Date.now() >= nextReport) {
+      nextReport = Date.now() + 2000;
+      return options.onProgress?.(scannedFiles, scannedBytes, currentFolder);
+    }
+  };
 
   for (let rootIndex = 0; rootIndex < roots.length; rootIndex++) {
     const rawRoot = path.resolve(roots[rootIndex]!);
+    const rootLabel = `Folder ${rootIndex + 1}/${roots.length} · ${path.basename(rawRoot) || rawRoot}`;
+    currentFolder = rootLabel;
+    await options.onProgress?.(scannedFiles, scannedBytes, currentFolder);
     if (!fs.existsSync(toLongPath(rawRoot))) {
       throw new Error(`Source folder does not exist: ${rawRoot}`);
     }
@@ -98,6 +113,11 @@ export async function scanSourceRoots(
 
     while (stack.length > 0) {
       const current = stack.pop()!;
+      if (options.onProgress) {
+        const subfolder = path.relative(rawRoot, current.absDir);
+        currentFolder = subfolder ? `${rootLabel}${path.sep}${subfolder}` : rootLabel;
+        await countBytes(0);
+      }
       let entries: fs.Dirent[];
       try {
         entries = await fsp.readdir(toLongPath(current.absDir), { withFileTypes: true });
@@ -184,13 +204,15 @@ export async function scanSourceRoots(
           let fileHash: string | undefined;
           if (computeHashes) {
             try {
-              fileHash = await sha256File(toLongPath(absPath));
+              fileHash = await sha256File(toLongPath(absPath), options.onProgress ? countBytes : undefined);
             } catch (err) {
               unreadable.push({ relPath, reason: err instanceof Error ? err.message : String(err) });
               continue;
             }
           }
 
+          scannedFiles++;
+          if (!computeHashes) await countBytes(stat.size);
           items.push({
             rootIndex,
             relPath,
@@ -239,6 +261,7 @@ export async function scanSourceRoots(
 
   // Sort hashes independently so safe manifests never reveal ordering or filenames
   fileSha256.sort();
+  await options.onProgress?.(fileCount, totalBytes, 'Scan complete');
 
   return {
     items,

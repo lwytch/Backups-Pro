@@ -12,8 +12,12 @@ import {
   executeSafeRestore,
   inspectGitActivity,
   loadAppConfig,
+  readLiveRunState,
+  readLogTail,
+  resolveAppDirectories,
   saveAppConfig,
   writeFleetHeartbeatToDestination,
+  writeLiveRunState,
 } from '../index.js';
 
 test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached drive handling, smart skip, lock detection, fleet sync, and safe restore', async () => {
@@ -97,7 +101,14 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
     await saveAppConfig(config);
 
     // 4. Execute real backup run
-    const res1 = await executeBackupRun({ trigger: 'manual-cli' });
+    const progress: string[] = [];
+    const res1 = await executeBackupRun({ trigger: 'manual-cli', onProgress: (s) => progress.push(s.message) });
+    assert.ok(progress.some((line) => /^Scanned \d+ files/.test(line)));
+    assert.ok(progress.some((line) => line.includes('Folder 1/1')));
+    assert.ok(progress.some((line) => /^Packed \d+ files/.test(line)));
+    const log = await readLogTail(res1.run.logFile!);
+    assert.ok(log.some((line) => line.message.includes('Folder 1/1')));
+    assert.ok(log.some((line) => line.message.startsWith('Encrypting')));
     assert.equal(res1.snapshots.length, 1);
     const snap = res1.snapshots[0]!;
     assert.equal(snap.verification, 'passed-full');
@@ -145,6 +156,29 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
 
     const catalog = new BackupCatalog();
     try {
+      const dirs = resolveAppDirectories();
+      assert.equal(catalog.acquireRunLock(dirs.lockDir), true);
+      try {
+        await assert.rejects(executeBackupRun({ dryRun: true }), /already running/);
+      } finally {
+        catalog.releaseRunLock(dirs.lockDir);
+      }
+
+      const deadPid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+      const runId = 'interrupted-test-run';
+      catalog.upsertRun({ ...res1.run, id: runId, status: 'running', finishedAt: undefined });
+      await writeLiveRunState({ active: true, runId, pid: deadPid, stage: 'archiving', percent: 45,
+        message: 'Packing', updatedAt: new Date().toISOString(), warnings: [] });
+      await fsp.mkdir(dirs.lockDir);
+      await fsp.writeFile(path.join(dirs.lockDir, 'pid'), String(deadPid));
+      const interrupted = await readLiveRunState(catalog);
+      assert.equal(interrupted.active, false);
+      assert.equal(interrupted.stage, 'error');
+      assert.match(interrupted.message, /stopped during archiving/);
+      assert.equal(catalog.listRuns().find((run) => run.id === runId)?.status, 'failed');
+      assert.equal(JSON.parse(await fsp.readFile(dirs.liveStatePath, 'utf8')).active, false);
+      assert.equal(fs.existsSync(dirs.lockDir), false);
+
       const fleet = await collectFleetStatusesFromDestinations(config, catalog);
       assert.ok(fleet.some((m) => m.machineName === 'TEST-WIN-PC'));
       assert.ok(fleet.some((m) => m.machineName === 'MACBOOK-LINUX' && m.os === 'linux'));

@@ -27,6 +27,7 @@ import {
   loadMasterPassphrase,
   pullConfigFromPrivateGitRepo,
   pushConfigToPrivateGitRepo,
+  readLiveRunState,
   registerExternalDrive,
   removeLegacySchedules,
   resolveAppDirectories,
@@ -164,18 +165,21 @@ export async function runCli(argv: string[]): Promise<number> {
         const latest = snaps[0];
         const compliance = catalog.evaluate321Compliance();
         const passStatus = await getPassphraseStatus();
+        const liveState = await readLiveRunState(catalog);
         const payload = {
           machine: config.machine.machineName,
           os: config.machine.os,
           passphrase: passStatus,
           compliance321: compliance,
           latestSnapshot: latest ?? null,
+          liveState,
         };
         if (jsonMode) {
           console.log(JSON.stringify(payload, null, 2));
           return 0;
         }
         console.log(`Machine:       ${config.machine.machineName} (${config.machine.os})`);
+        console.log(`Backup state:  ${liveState.stage} — ${liveState.message}`);
         console.log(`Passphrase:    ${passStatus.configured ? `Configured (${passStatus.backend}, keyId=${passStatus.keyIdShort})` : 'NOT CONFIGURED'}`);
         console.log(`3-2-1 Health:  ${compliance.compliant ? 'COMPLIANT' : 'ATTENTION'} — ${compliance.details}`);
         if (!latest) {

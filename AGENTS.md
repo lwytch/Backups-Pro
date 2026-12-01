@@ -9,7 +9,7 @@ This file is the **single source of truth** for all AI coding agents working in 
 ### Monorepo Structure
 - `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/Restic/Bundle format drivers, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`), 3-tier USB drive identity registry, cloud sync adapters, `rclone` cloud-to-local pull engine, conflict-free multi-machine fleet state, OS scheduler inspector/manager, and notification dispatcher.
 - `packages/cli`: Lightweight headless Node.js CLI invoked by terminals, Windows Task Scheduler, Linux `systemd --user` timers, or `cron` (never requires Electron/GUI).
-- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app reading the same OS AppData/XDG state and SQLite catalog as the CLI.
+- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI.
 - `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
 
 ## 2. Non-Negotiable Security & Privacy Invariants
@@ -33,6 +33,7 @@ npm run test                 # Run unit & integration test suites
 npm run build                # Build core, cli, and desktop bundles
 npm run verify:all           # Run hygiene + typecheck + test + build
 npm start                    # Build the workspaces and launch the desktop app
+.\scripts\install-start-menu.ps1  # Add the built app to the Windows user Start menu (PowerShell)
 npm run dev:desktop          # Launch desktop GUI in development mode
 npm run cli -- --help        # Run headless CLI directly
 npm run release:public       # Audit & export clean open-source release snapshot

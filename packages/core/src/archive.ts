@@ -13,7 +13,7 @@ import {
   PayloadCodec,
   sha256File,
 } from './crypto.js';
-import { isPathInside, toLongPath } from './paths.js';
+import { formatBytes, isPathInside, toLongPath } from './paths.js';
 import type { ScannedItem } from './scanner.js';
 import { createPaxTarFile, extractPaxTarFile, listPaxTarFile, type TarListItem } from './tar.js';
 import type { BackupFormat, DestinationType } from './types.js';
@@ -91,7 +91,9 @@ function hasNativeZstd(): boolean {
   return typeof (zlib as unknown as { createZstdCompress?: unknown }).createZstdCompress === 'function';
 }
 
-async function compressFile(inputPath: string, outputPath: string, preferZstd: boolean, level: number): Promise<'zstd' | 'gzip'> {
+async function compressFile(inputPath: string, outputPath: string, preferZstd: boolean, level: number,
+  onProgress?: (message: string) => Promise<void>
+): Promise<'zstd' | 'gzip'> {
   const useZstd = preferZstd && hasNativeZstd();
   const z = zlib as unknown as {
     createZstdCompress?: (opts?: { params?: Record<number, number> }) => NodeJS.ReadWriteStream;
@@ -103,7 +105,20 @@ async function compressFile(inputPath: string, outputPath: string, preferZstd: b
       })
     : zlib.createGzip({ level: Math.min(9, Math.max(1, level)) });
 
-  await pipeline(fs.createReadStream(inputPath), compressor, fs.createWriteStream(outputPath));
+  const size = (await fsp.stat(inputPath)).size;
+  async function* reportInput(source: AsyncIterable<Buffer>) {
+    let bytes = 0;
+    let nextReport = Date.now() + 2000;
+    for await (const chunk of source) {
+      bytes += chunk.length;
+      if (onProgress && Date.now() >= nextReport) {
+        await onProgress(`Compressing · ${formatBytes(bytes)} of ${formatBytes(size)} read`);
+        nextReport = Date.now() + 2000;
+      }
+      yield chunk;
+    }
+  }
+  await pipeline(fs.createReadStream(inputPath), reportInput, compressor, fs.createWriteStream(outputPath));
   return useZstd ? 'zstd' : 'gzip';
 }
 
@@ -151,6 +166,7 @@ export async function createEncryptedArchive(params: {
   compressionLevel: number;
   splitVolumeMb?: number;
   sevenZipPath?: string;
+  onProgress?: (message: string) => Promise<void>;
 }): Promise<CreatedArchiveResult> {
   const { format, items, roots, workDir, archiveBaseName, passphrase, compressionLevel, splitVolumeMb } = params;
   await fsp.mkdir(workDir, { recursive: true });
@@ -159,13 +175,19 @@ export async function createEncryptedArchive(params: {
     const plainTar = path.join(workDir, 'payload.tar');
     const compressedPath = path.join(workDir, hasNativeZstd() ? 'payload.tar.zst' : 'payload.tar.gz');
     try {
-      await createPaxTarFile(items, plainTar);
-      const usedCodec = await compressFile(plainTar, compressedPath, true, compressionLevel);
+      const totalBytes = items.reduce((sum, item) => sum + item.size, 0);
+      await createPaxTarFile(items, plainTar, async (files, bytes) => {
+        await params.onProgress?.(`Packed ${files.toLocaleString()} files · ${formatBytes(bytes)} of ${formatBytes(totalBytes)}`);
+      });
+      await params.onProgress?.(`Compressing ${formatBytes(totalBytes)} of source data`);
+      const usedCodec = await compressFile(plainTar, compressedPath, true, compressionLevel, params.onProgress);
       await fsp.rm(plainTar, { force: true });
 
       const ext = usedCodec === 'zstd' ? 'tar.zst.bbx' : 'tar.gz.bbx';
       const destBase = path.join(workDir, `${archiveBaseName}.${ext}`);
+      await params.onProgress?.('Encrypting the compressed archive');
       const enc = await encryptFileStream(compressedPath, destBase, passphrase, {
+        onProgress: (bytes, total) => params.onProgress?.(`Encrypting · ${formatBytes(bytes)} of ${formatBytes(total)}`),
         magic: BBX_MAGIC,
         codec: usedCodec === 'zstd' ? PayloadCodec.TAR_ZSTD : PayloadCodec.TAR_GZIP,
         splitVolumeMb,

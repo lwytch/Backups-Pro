@@ -92,10 +92,18 @@ function padToBlock(size: number): number {
   return rem === 0 ? 0 : BLOCK_SIZE - rem;
 }
 
-export async function createPaxTarFile(entries: TarInputEntry[], outputTarPath: string): Promise<void> {
+export async function createPaxTarFile(
+  entries: TarInputEntry[],
+  outputTarPath: string,
+  onProgress?: (files: number, bytes: number) => Promise<void>
+): Promise<void> {
   await fsp.mkdir(path.dirname(outputTarPath), { recursive: true });
   const outFd = fs.openSync(outputTarPath, 'w');
   const zeroBlock = Buffer.alloc(BLOCK_SIZE, 0);
+  const buf = Buffer.alloc(64 * 1024);
+  let files = 0;
+  let bytes = 0;
+  let nextReport = Date.now() + 2000;
 
   try {
     const sorted = [...entries].sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
@@ -144,7 +152,6 @@ export async function createPaxTarFile(entries: TarInputEntry[], outputTarPath: 
       if (entry.kind === 'file' && entry.size > 0) {
         const inFd = fs.openSync(toLongPath(entry.absPath), 'r');
         try {
-          const buf = Buffer.alloc(64 * 1024);
           let remaining = entry.size;
           while (remaining > 0) {
             const n = fs.readSync(inFd, buf, 0, Math.min(buf.length, remaining), null);
@@ -153,6 +160,11 @@ export async function createPaxTarFile(entries: TarInputEntry[], outputTarPath: 
             }
             fs.writeSync(outFd, buf, 0, n);
             remaining -= n;
+            bytes += n;
+            if (onProgress && Date.now() >= nextReport) {
+              await onProgress(files, bytes);
+              nextReport = Date.now() + 2000;
+            }
           }
         } finally {
           fs.closeSync(inFd);
@@ -160,11 +172,13 @@ export async function createPaxTarFile(entries: TarInputEntry[], outputTarPath: 
         const pad = padToBlock(entry.size);
         if (pad > 0) fs.writeSync(outFd, zeroBlock.subarray(0, pad));
       }
+      if (entry.kind === 'file') files++;
     }
 
     // Two 512-byte zero blocks terminate a tar archive
     fs.writeSync(outFd, zeroBlock);
     fs.writeSync(outFd, zeroBlock);
+    await onProgress?.(files, bytes);
   } finally {
     fs.closeSync(outFd);
   }

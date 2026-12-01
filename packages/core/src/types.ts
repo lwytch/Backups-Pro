@@ -276,6 +276,7 @@ export interface BackupRunRecord {
 
 export interface LiveRunState {
   active: boolean;
+  logFile?: string;
   runId?: string;
   pid?: number;
   startedAt?: string;

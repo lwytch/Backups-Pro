@@ -339,6 +339,7 @@ export async function encryptFileStream(
     codec?: PayloadCodecId;
     kdfId?: number;
     splitVolumeMb?: number;
+    onProgress?: (bytes: number, total: number) => void | Promise<void>;
   }
 ): Promise<{ outputFiles: string[]; totalBytes: number; sha256: string; keyIdHex: string }> {
   const magic = options?.magic ?? BBX_MAGIC;
@@ -395,6 +396,9 @@ export async function encryptFileStream(
 
   const inFd = fs.openSync(sourceFile, 'r');
   try {
+    const sourceSize = fs.fstatSync(inFd).size;
+    let bytesRead = 0;
+    let nextReport = Date.now() + 2000;
     writeEncryptedBytes(header);
     const readBuf = Buffer.alloc(chunkSize);
     let index = 0;
@@ -414,6 +418,11 @@ export async function encryptFileStream(
       writeEncryptedBytes(lenBuf);
       writeEncryptedBytes(enc);
       writeEncryptedBytes(tag);
+      bytesRead += n;
+      if (options?.onProgress && Date.now() >= nextReport) {
+        await options.onProgress(bytesRead, sourceSize);
+        nextReport = Date.now() + 2000;
+      }
       index++;
     }
     const endIv = buildChunkNonce(baseIv, index);
@@ -642,14 +651,14 @@ export async function decryptLegacyGpbkFile(
   }
 }
 
-export async function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', reject);
-  });
+export async function sha256File(filePath: string, onRead?: (bytes: number) => void | Promise<void>): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+    const report = onRead?.(chunk.length);
+    if (report) await report;
+  }
+  return hash.digest('hex');
 }
 
 export function sha256Buffer(data: Buffer | string): string {

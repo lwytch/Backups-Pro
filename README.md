@@ -81,6 +81,10 @@ npm start
 
 Use `npm start` for later launches. It builds the engine, CLI, and desktop window. For live renderer edits, use `npm run dev:desktop`.
 
+On Windows, run `.\scripts\install-start-menu.ps1` in PowerShell after building to add **Backup Bridge** to Start. Run the script again if you move the checkout. Closing the window hides it in the system tray. Open it again from Start or the tray.
+
+Desktop backups run in a separate background process. You can quit and reopen the desktop app during a backup. The Dashboard shows the folder being scanned, file and byte counts, and the time of the last update. Open **Terminal Output & Structured Logs** and choose **Follow latest run** to watch scanning, packing, compression, encryption, verification, and delivery. Logs are kept in the local state directory under `logs`. For status from a terminal, run `npm run cli -- status`. If the backup process exits early, the Dashboard and run history show which stage was interrupted.
+
 1. In **Sources**, review the folders bound to **Git Projects**. Bind the folder(s) you want to protect on this machine. For a small first backup, replace that binding with one folder.
 2. In **Destinations**, add a detected drive or choose **Custom Local / NAS** and select its folder. Choose a location outside your source folder.
 3. In **Restore & Vault**, set your master passphrase if needed and keep an offline copy. You need it to restore on another machine.

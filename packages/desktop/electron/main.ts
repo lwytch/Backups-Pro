@@ -10,14 +10,15 @@ import {
   Tray,
 } from 'electron';
 import fs from 'node:fs';
+import { fork } from 'node:child_process';
 import path from 'node:path';
+import type { WorkerResult } from './backup-worker.js';
 import {
   BackupCatalog,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
   discoverGitRepos,
   evaluatePassphraseStrength,
-  executeBackupRun,
   executeSafeRestore,
   expandUserPath,
   findGitExecutable,
@@ -54,7 +55,7 @@ import {
   validateAppConfig,
   verifyEncryptedArchiveStream,
   type AppConfig,
-  type LiveRunState,
+  type BackupExecutionResult,
 } from '@backup-bridge/core';
 
 let mainWindow: BrowserWindow | null = null;
@@ -65,18 +66,17 @@ let lastObservedActive = false;
 let connectedDriveIds = new Set<string>();
 
 function createTrayIcon(): Electron.NativeImage {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="7" fill="#0f172a"/>
-    <path d="M5 20 C9 12, 23 12, 27 20" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>
-    <path d="M9 20 L9 24 M16 14 L16 24 M23 20 L23 24" stroke="#34d399" stroke-width="2.4" stroke-linecap="round"/>
-    <circle cx="16" cy="10" r="2.2" fill="#38bdf8"/>
-  </svg>`;
-  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-  return nativeImage.createFromDataURL(dataUrl);
+  return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'bridge.png'));
 }
 
 function getCliEntryPath(): string {
   return path.resolve(import.meta.dirname, '..', '..', 'cli', 'dist', 'index.js');
+}
+
+function showWindow(): void {
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.show();
+  mainWindow?.focus();
 }
 
 function showDesktopToast(title: string, body: string, severity: 'success' | 'warning' | 'error' | 'info' = 'info'): void {
@@ -133,17 +133,16 @@ function setupTray(): void {
     const menu = Menu.buildFromTemplate([
       {
         label: 'Open Backup Bridge',
-        click: () => {
-          mainWindow?.show();
-          mainWindow?.focus();
-        },
+        click: showWindow,
       },
       { type: 'separator' },
       {
         label: 'Back Up Now',
         click: () => {
           mainWindow?.show();
-          void triggerBackupFromMain({ trigger: 'manual-gui' });
+          void triggerBackupFromMain({ trigger: 'manual-gui' }).catch((error: Error) => {
+            showDesktopToast('Backup Failed', error.message, 'error');
+          });
         },
       },
       {
@@ -165,10 +164,8 @@ function setupTray(): void {
     tray?.setContextMenu(menu);
   };
   rebuildMenu();
-  tray.on('double-click', () => {
-    mainWindow?.show();
-    mainWindow?.focus();
-  });
+  tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
 }
 
 async function triggerBackupFromMain(opts: {
@@ -177,17 +174,22 @@ async function triggerBackupFromMain(opts: {
   force?: boolean;
   dryRun?: boolean;
 }) {
-  return executeBackupRun({
-    trigger: opts.trigger ?? 'manual-gui',
-    sourceGroupIds: opts.sourceGroupIds,
-    force: opts.force,
-    dryRun: opts.dryRun,
-    onProgress: (state: LiveRunState) => {
-      mainWindow?.webContents.send('bb:live-state', state);
-      tray?.setToolTip(
-        state.active ? `Backup Bridge — ${state.percent}% ${state.message}` : 'Backup Bridge — Idle'
-      );
-    },
+  return new Promise<BackupExecutionResult>((resolve, reject) => {
+    const worker = fork(path.join(import.meta.dirname, 'backup-worker.js'), [], {
+      execPath: process.env.npm_node_execpath || 'node',
+      execArgv: [],
+      detached: true,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    worker.once('error', reject);
+    worker.once('message', (reply: WorkerResult) => {
+      if ('error' in reply) reject(new Error(reply.error));
+      else resolve(reply.result);
+    });
+    worker.once('exit', (code, signal) => {
+      reject(new Error(`Backup process exited before returning a result (${signal ?? code}). Check Recent Backup Runs.`));
+    });
+    worker.send(opts, (error) => { if (error) reject(error); });
   });
 }
 
@@ -201,6 +203,7 @@ function startBackgroundMonitors(): void {
     try {
       const state = await readLiveRunState();
       mainWindow?.webContents.send('bb:live-state', state);
+      tray?.setToolTip(`Backup Bridge — ${state.active || state.stage === 'error' ? state.message : 'Idle'}`.slice(0, 120));
 
       // Detect headless background backup completion and alert user right inside GUI + OS toast!
       if (lastObservedActive && !state.active && state.runId && state.runId === lastObservedRunId) {
@@ -208,7 +211,7 @@ function startBackgroundMonitors(): void {
         const hasWarn = state.warnings.length > 0;
         showDesktopToast(
           isErr
-            ? 'Backup Bridge — Scheduled Run Failed'
+            ? 'Backup Bridge — Run Failed'
             : hasWarn
               ? 'Backup Bridge — Run Complete (Warnings)'
               : 'Backup Bridge — Backup Complete ✓',
@@ -273,7 +276,7 @@ function registerIpcHandlers(): void {
         rcloneBin,
       ] = await Promise.all([
         getPassphraseStatus(),
-        readLiveRunState(),
+        readLiveRunState(catalog),
         getAvailableDiskBytes(dirs.stagingDir),
         listMountedVolumes(),
         inspectExternalSchedules(getCliEntryPath()),
@@ -520,6 +523,15 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('bb:read-log', async (_ev, logPath: string) => {
+    const relative = path.relative(resolveAppDirectories().logsDir, logPath);
+    if (relative !== path.basename(relative) || !/\.(jsonl|log)$/i.test(relative)) {
+      throw new Error('Choose a Backup Bridge log from the local logs directory.');
+    }
+    const entry = await fs.promises.lstat(logPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!entry) return [];
+    if (!entry.isFile()) throw new Error('The selected log must be a local file.');
     return readLogTail(logPath, 250);
   });
 
@@ -530,12 +542,18 @@ function registerIpcHandlers(): void {
   });
 }
 
-app.whenReady().then(() => {
-  registerIpcHandlers();
-  setupTray();
-  createWindow();
-  startBackgroundMonitors();
-});
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('before-quit', () => { isQuitting = true; });
+  app.on('second-instance', showWindow);
+  app.whenReady().then(() => {
+    registerIpcHandlers();
+    setupTray();
+    createWindow();
+    startBackgroundMonitors();
+  });
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' && isQuitting) {

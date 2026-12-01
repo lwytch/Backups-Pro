@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Moved desktop backups into a background process so packing large archives keeps the window and tray responsive. Added scan and packing counters, interrupted-run reporting, a tray icon and a Windows Start menu shortcut installer.
+
 - Added `npm start` to build and open the desktop app from a fresh checkout. Fixed incomplete Electron installs on newer Node versions, the preload script that connects the window to the engine, and development startup after a previous build.
 - Updated verification to build shared types before checking consumers and compiled tests before running them in CI.
 

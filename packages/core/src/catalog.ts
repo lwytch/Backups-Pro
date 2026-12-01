@@ -12,6 +12,15 @@ import type {
   SnapshotRecord,
 } from './types.js';
 
+function processHasExited(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
 export class BackupCatalog {
   private db: DatabaseSync;
   public readonly dbPath: string;
@@ -21,7 +30,7 @@ export class BackupCatalog {
     this.dbPath = dbPath ?? dirs.catalogDbPath;
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
     this.db = new DatabaseSync(this.dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.initSchema();
   }
 
@@ -105,6 +114,59 @@ export class BackupCatalog {
 
   close(): void {
     this.db.close();
+  }
+
+  // Serialize ownership changes across CLI and desktop processes. The pid file
+  // remains compatible with earlier versions and is never held open.
+  private withLockTransaction<T>(action: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      return action();
+    } finally {
+      this.db.exec('COMMIT');
+    }
+  }
+
+  acquireRunLock(lockDir: string): boolean {
+    return this.withLockTransaction(() => {
+      const ownerPath = path.join(lockDir, 'pid');
+      const owner = fs.existsSync(ownerPath) ? Number(fs.readFileSync(ownerPath, 'utf8')) : 0;
+      if (Number.isSafeInteger(owner) && owner > 0) {
+        if (!processHasExited(owner)) return false;
+      } else if (fs.existsSync(lockDir) && Date.now() - fs.statSync(lockDir).mtimeMs < 30_000) {
+        // Give older writers time to finish creating their pid file.
+        return false;
+      }
+      fs.mkdirSync(lockDir, { recursive: true });
+      fs.writeFileSync(ownerPath, String(process.pid));
+      return true;
+    });
+  }
+
+  releaseRunLock(lockDir: string): void {
+    this.withLockTransaction(() => {
+      const ownerPath = path.join(lockDir, 'pid');
+      if (fs.readFileSync(ownerPath, 'utf8') === String(process.pid)) {
+        fs.unlinkSync(ownerPath);
+        fs.rmdirSync(lockDir);
+      }
+    });
+  }
+
+  reconcileStoppedRun(runId: string, message: string): { status: string; summary: string } | undefined {
+    const ts = new Date().toISOString();
+    const { changes } = this.db.prepare(`UPDATE runs SET status='failed', summary=?, error=?, finished_at=?
+      WHERE id=? AND status='running'`).run(message, message, ts, runId);
+    const run = this.db.prepare('SELECT status, summary, log_file AS logFile FROM runs WHERE id=?').get(runId) as
+      { status: string; summary: string; logFile?: string } | undefined;
+    if (changes && run?.logFile && path.dirname(run.logFile) === resolveAppDirectories().logsDir) {
+      try {
+        fs.appendFileSync(run.logFile, JSON.stringify({ ts, level: 'ERROR', message }) + '\n');
+      } catch {
+        // The catalog still records the interruption if its log is unavailable.
+      }
+    }
+    return run;
   }
 
   upsertRun(run: BackupRunRecord): void {
@@ -414,20 +476,12 @@ export async function writeLiveRunState(state: LiveRunState): Promise<void> {
   await writeFileAtomic(dirs.liveStatePath, `${JSON.stringify(state, null, 2)}\n`);
 }
 
-export async function readLiveRunState(): Promise<LiveRunState> {
+export async function readLiveRunState(catalog?: BackupCatalog): Promise<LiveRunState> {
   const dirs = resolveAppDirectories();
+  let parsed: LiveRunState;
   try {
     const raw = await fsp.readFile(dirs.liveStatePath, 'utf8');
-    const parsed = JSON.parse(raw) as LiveRunState;
-    // Detect stale crashed PID so UI never gets stuck showing "Running"
-    if (parsed.active && parsed.pid) {
-      try {
-        process.kill(parsed.pid, 0);
-      } catch {
-        return { ...parsed, active: false, stage: 'idle', message: 'Idle' };
-      }
-    }
-    return parsed;
+    parsed = JSON.parse(raw) as LiveRunState;
   } catch {
     return {
       active: false,
@@ -437,6 +491,34 @@ export async function readLiveRunState(): Promise<LiveRunState> {
       updatedAt: new Date().toISOString(),
       warnings: [],
     };
+  }
+  if (!parsed.active || !parsed.pid || !processHasExited(parsed.pid)) return parsed;
+
+  const db = catalog ?? new BackupCatalog(dirs.catalogDbPath);
+  try {
+    const interrupted = `The backup process stopped during ${parsed.stage}. Last update: ${parsed.updatedAt}.`;
+    const outcome = parsed.runId ? db.reconcileStoppedRun(parsed.runId, interrupted) : undefined;
+    const stopped: LiveRunState = {
+      ...parsed,
+      active: false,
+      stage: outcome && outcome.status !== 'failed' ? 'done' : 'error',
+      message: outcome?.summary ?? interrupted,
+    };
+    // A new run might already own the shared progress file. Repair the old
+    // record only while we hold the same lock used by backup and preview.
+    if (db.acquireRunLock(dirs.lockDir)) {
+      try {
+        const current = JSON.parse(await fsp.readFile(dirs.liveStatePath, 'utf8')) as LiveRunState;
+        if (current.active && current.runId === parsed.runId && current.pid === parsed.pid) {
+          await writeLiveRunState(stopped);
+        }
+      } finally {
+        db.releaseRunLock(dirs.lockDir);
+      }
+    }
+    return stopped;
+  } finally {
+    if (!catalog) db.close();
   }
 }
 
@@ -490,8 +572,21 @@ export async function listRecentLogs(limit = 20): Promise<Array<{ fileName: stri
 
 export async function readLogTail(logPath: string, maxLines = 200): Promise<Array<{ ts: string; level: string; message: string }>> {
   if (!fs.existsSync(logPath)) return [];
-  const raw = await fsp.readFile(logPath, 'utf8');
-  const lines = raw.trim().split(/\r?\n/).slice(-maxLines);
+  const file = await fsp.open(logPath, 'r');
+  let raw: string;
+  try {
+    const { size } = await file.stat();
+    // The open log drawer polls this tail while a backup can append for hours.
+    const buffer = Buffer.alloc(Math.min(size, 512 * 1024));
+    const start = size - buffer.length;
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
+    const tail = buffer.subarray(0, bytesRead);
+    raw = tail.subarray(start ? tail.indexOf(10) + 1 : 0).toString('utf8');
+  } finally {
+    await file.close();
+  }
+  if (!raw.trim()) return [];
+  const lines = raw.trimEnd().split(/\r?\n/).slice(-maxLines);
   return lines.map((line) => {
     try {
       const parsed = JSON.parse(line) as { ts?: string; level?: string; message?: string };

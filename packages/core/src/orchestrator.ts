@@ -11,7 +11,7 @@ import {
   runResticBackup,
   verifyEncryptedArchiveStream,
 } from './archive.js';
-import { BackupCatalog, RunLogger, writeLiveRunState } from './catalog.js';
+import { BackupCatalog, RunLogger, readLiveRunState, writeLiveRunState } from './catalog.js';
 import { loadAppConfig } from './config.js';
 import { pushConfigToPrivateGitRepo, syncConfigToDestinationVault } from './config-vault.js';
 import { loadMasterPassphrase } from './credentials.js';
@@ -96,36 +96,6 @@ export interface BackupExecutionResult {
   dryRunPreviews?: DryRunGroupPreview[];
 }
 
-async function acquireProcessLock(lockDir: string): Promise<boolean> {
-  try {
-    await fsp.mkdir(lockDir);
-    await fsp.writeFile(path.join(lockDir, 'pid'), String(process.pid), 'utf8');
-    return true;
-  } catch {
-    try {
-      const oldPid = parseInt((await fsp.readFile(path.join(lockDir, 'pid'), 'utf8')).trim(), 10);
-      if (Number.isFinite(oldPid) && oldPid > 0) {
-        try {
-          process.kill(oldPid, 0);
-          return false; // live process holds lock
-        } catch {
-          // stale lock
-        }
-      }
-      await fsp.rm(lockDir, { recursive: true, force: true });
-      await fsp.mkdir(lockDir);
-      await fsp.writeFile(path.join(lockDir, 'pid'), String(process.pid), 'utf8');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-async function releaseProcessLock(lockDir: string): Promise<void> {
-  await fsp.rm(lockDir, { recursive: true, force: true }).catch(() => {});
-}
-
 function buildArchiveTimestamp(withSeconds = false): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
@@ -174,6 +144,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   ): Promise<void> => {
     const state: LiveRunState = {
       active: stage !== 'idle' && stage !== 'done' && stage !== 'error',
+      logFile: logger.logPath,
       runId,
       pid: process.pid,
       startedAt,
@@ -186,6 +157,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       warnings,
     };
     await writeLiveRunState(state);
+    logger.log(stage === 'error' ? 'ERROR' : 'INFO', message, { stage, percent });
     options.onProgress?.(state);
   };
 
@@ -215,19 +187,20 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     logFile: logger.logPath,
   };
 
-  if (!dryRun) {
-    const acquired = await acquireProcessLock(dirs.lockDir);
-    if (!acquired) {
-      catalog.close();
-      throw new Error('Another Backup Bridge backup is already running.');
-    }
-    catalog.upsertRun(runRecord);
-  }
-
   let passphrase = '';
   let keyIdHex = '';
 
   try {
+    if (!catalog.acquireRunLock(dirs.lockDir)) {
+      throw new Error('Another Backup Bridge backup or preview is already running.');
+    }
+  } catch (error) {
+    catalog.close();
+    throw error;
+  }
+  try {
+    await readLiveRunState(catalog);
+    if (!dryRun) catalog.upsertRun(runRecord);
     await emitProgress('preflight', 5, 'Running pre-flight checks...');
     logger.log('INFO', `Backup run started (${trigger}, dryRun=${dryRun}) on ${config.machine.machineName}`);
 
@@ -338,6 +311,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         excludeDirectories: excludeDirs,
         excludeFileNames: excludeFiles,
         computeHashes: true,
+        onProgress: (files, bytes, folder) => emitProgress('scanning', 25,
+          `Scanned ${files.toLocaleString()} files · ${formatBytes(bytes)} read · ${folder}`, runWarnings, group.name),
       });
 
       if (scan.unreadable.length > 0) {
@@ -458,6 +433,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             roots: boundPaths,
             workDir,
             archiveBaseName,
+            onProgress: (message) => emitProgress('archiving', 45, message, runWarnings, group.name),
             passphrase,
             compressionLevel: config.profile.compressionLevel,
             splitVolumeMb: effectiveSplitMb,
@@ -471,6 +447,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
           if (shouldDoFullExtractVerify) {
             const restoreDir = path.join(workDir, 'verify-extract');
+            await emitProgress('verifying', 65, 'Extracting a temporary copy for verification', runWarnings, group.name);
             await extractEncryptedArchive({
               archivePath: created.primaryArchivePath,
               destDir: restoreDir,
@@ -483,6 +460,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               excludeDirectories: [],
               excludeFileNames: [],
               computeHashes: true,
+              onProgress: (files, bytes) => emitProgress('verifying', 70,
+                `Checked ${files.toLocaleString()} restored files · ${formatBytes(bytes)} read`, runWarnings, group.name),
             });
             if (restoredScan.contentSha256 !== scan.contentSha256) {
               throw new Error(
@@ -493,6 +472,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               if (!gitBin) {
                 throw new Error('Git is required to verify repository history (`requireGitFsck=true`).');
               }
+              await emitProgress('verifying', 75, `Checking Git integrity in ${scan.gitRepoRelPaths.length} restored repositories`, runWarnings, group.name);
               const restoreFsck = await runGitFsckTree(restoreDir, scan.gitRepoRelPaths, gitBin);
               const damagedRepos = Object.entries(restoreFsck).filter(([, r]) => r.code !== 0);
               if (damagedRepos.length > 0) {
@@ -598,6 +578,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
             try {
               let verifiedSha = '';
+              await emitProgress('distributing', 80, `Copying and verifying the archive on ${dest.name}`, runWarnings, group.name);
               for (const partPath of created.outputFiles) {
                 const res = await copyVerifiedToDestination(partPath, resolved.targetDir, path.basename(partPath));
                 if (!verifiedSha) verifiedSha = res.sha256;
@@ -805,7 +786,6 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     runRecord.warnings = runWarnings;
     if (!dryRun) {
       catalog.upsertRun(runRecord);
-      logger.log('ERROR', errMsg);
       await dispatchBackupAlerts({
         settings: config.profile.notifications,
         severity: 'error',
@@ -819,9 +799,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     throw err;
   } finally {
     passphrase = '';
-    catalog.close();
-    if (!dryRun) {
-      await releaseProcessLock(dirs.lockDir);
+    try {
+      catalog.releaseRunLock(dirs.lockDir);
+    } finally {
+      catalog.close();
     }
   }
 }
