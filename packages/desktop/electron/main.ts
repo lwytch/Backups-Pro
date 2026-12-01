@@ -446,10 +446,25 @@ function registerIpcHandlers(): void {
       throw new Error(issues.join(' '));
     }
     await saveAppConfig(nextConfig);
-    if (nextConfig.profile.configSync.gitRepo.enabled && nextConfig.profile.configSync.gitRepo.autoPushOnConfigChange) {
+    if (nextConfig.profile.configSync.gitRepo.enabled && nextConfig.profile.configSync.gitRepo.autoPushOnConfigChange && nextConfig.machine.configGitRemoteUrl.trim()) {
       const cred = await loadMasterPassphrase();
       if (cred) {
-        await pushConfigToPrivateGitRepo(nextConfig, cred.passphrase).catch(() => {});
+        try {
+          const syncRes = await pushConfigToPrivateGitRepo(nextConfig, cred.passphrase);
+          if (syncRes.action === 'pushed') {
+            mainWindow?.webContents.send('bb:toast', {
+              title: 'Private Config Git Synced ✓',
+              body: syncRes.message,
+              severity: 'success',
+            });
+          }
+        } catch (err) {
+          mainWindow?.webContents.send('bb:toast', {
+            title: 'Private Config Git Sync Failed',
+            body: err instanceof Error ? err.message : String(err),
+            severity: 'error',
+          });
+        }
       }
     }
     return { ok: true };
@@ -629,7 +644,15 @@ function registerIpcHandlers(): void {
         const passSt = await getPassphraseStatus();
         const fleetStatus = buildLocalFleetStatus(config, catalog, passSt.keyIdHex, extScheds);
         catalog.upsertFleetStatus(fleetStatus);
-        await pushConfigToPrivateGitRepo(config, cred.passphrase, fleetStatus).catch(() => {});
+        try {
+          await pushConfigToPrivateGitRepo(config, cred.passphrase, fleetStatus);
+        } catch (err) {
+          mainWindow?.webContents.send('bb:toast', {
+            title: 'Private Config Git Sync Failed',
+            body: err instanceof Error ? err.message : String(err),
+            severity: 'error',
+          });
+        }
       } finally {
         catalog.close();
       }

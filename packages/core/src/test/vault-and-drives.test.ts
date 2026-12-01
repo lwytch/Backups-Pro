@@ -176,6 +176,27 @@ test('Channel B Private Config Git Repo auto encrypts on push, deduplicates unch
     assert.equal(configB.profile.staleAfterHours, 24);
     assert.equal(pullRes.discoveredFleetStatuses.length, 1);
     assert.equal(pullRes.discoveredFleetStatuses[0]?.machineName, 'DESKTOP-WIN');
+
+    // GitHub / GitHub Desktop boilerplate (.gitattributes, LICENSE) must be allowed,
+    // while unexpected plaintext files (like secrets.json) MUST still be blocked!
+    await fsp.writeFile(path.join(repoDirA, '.gitattributes'), '* text=auto\n');
+    await fsp.writeFile(path.join(repoDirA, 'LICENSE'), 'MIT\n');
+    const pushWithGitAttr = await pushConfigToPrivateGitRepo(configA, pass, fleetA, {
+      force: true,
+      repoDirOverride: repoDirA,
+      skipNetworkPush: usedOfflineTransport,
+    });
+    assert.equal(pushWithGitAttr.action, 'pushed');
+
+    await fsp.writeFile(path.join(repoDirA, 'leaked.json'), '{"secret":true}\n');
+    await assert.rejects(
+      pushConfigToPrivateGitRepo(configA, pass, fleetA, {
+        force: true,
+        repoDirOverride: repoDirA,
+        skipNetworkPush: usedOfflineTransport,
+      }),
+      /Pre-push guard blocked unexpected plaintext file/
+    );
   } finally {
     if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
     else process.env.BACKUP_BRIDGE_HOME = prevHome;

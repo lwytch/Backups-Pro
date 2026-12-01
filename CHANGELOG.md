@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Fixed Private Config Git Repo pre-push guard rejecting standard GitHub repository boilerplate files (`.gitattributes`, `LICENSE`) while keeping strict ciphertext enforcement; surfaced auto-sync toast errors, prevented per-keystroke remote saves, and added inline sync status/feedback badges in Restore & Vault.
 - Upgraded `git fsck` and content-verification telemetry to report exact failing repository paths, exit codes, timeouts, live-modified file hints, and accurate multi-root live-source comparisons; added `-c core.longpaths=true`, compact staging folder names, 5-minute per-repo `fsck` timeouts, GitHub Desktop detection, external worktree handling, and guaranteed zero exclusions inside `.git/` folders.
 - Fixed Windows & Linux tray sign-in auto-start persistence (`HKCU\...\Run` on Windows, `~/.config/autostart/backup-bridge.desktop` on Linux), checkbox styling/state sync in Automatic jobs, and native Windows/Linux OS toast popups when jobs start, complete, warn, or fail while minimized to the tray.
 - Fixed 7-Zip including excluded descendants and wrapping multiple source roots in an extra tar. Verification reports tree differences and checks available staging space. Background tool probes run with hidden Windows consoles.

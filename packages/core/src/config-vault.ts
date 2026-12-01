@@ -327,9 +327,24 @@ export interface GitConfigSyncResult {
   message: string;
 }
 
+const SAFE_ROOT_META_FILES = new Set([
+  'README.md',
+  '.gitignore',
+  '.gitattributes',
+  'LICENSE',
+  'LICENSE.md',
+  'LICENSE.txt',
+]);
+
 async function runGit(cwd: string, args: string[], gitBin = 'git'): Promise<string> {
-  const { stdout } = await execFileAsync(gitBin, args, { cwd, timeout: 60_000 });
-  return stdout.trim();
+  try {
+    const { stdout } = await execFileAsync(gitBin, args, { cwd, timeout: 60_000 });
+    return stdout.trim();
+  } catch (err) {
+    const e = err as { stderr?: string; stdout?: string; message?: string };
+    const detail = [e.stderr, e.stdout].filter(Boolean).join('\n').trim() || e.message || String(err);
+    throw new Error(`git ${args[0] ?? 'command'} failed: ${detail}`);
+  }
 }
 
 function normalizeGitRemoteUrl(rawUrl: string): string {
@@ -380,7 +395,7 @@ async function assertRepoContainsOnlyCiphertextOrSafeMeta(repoDir: string): Prom
   const files = await walk(repoDir);
   for (const full of files) {
     const rel = path.relative(repoDir, full).replace(/\\/g, '/');
-    if (rel === 'README.md' || rel === '.gitignore') continue;
+    if (SAFE_ROOT_META_FILES.has(rel)) continue;
     if (rel.startsWith('fleet/') && rel.endsWith('.status.json')) continue;
     if (!rel.endsWith('.bbcfg')) {
       throw new Error(`Pre-push guard blocked unexpected plaintext file in config-repo: ${rel}`);

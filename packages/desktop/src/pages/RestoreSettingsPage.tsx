@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   FolderSearch,
@@ -51,6 +51,16 @@ export const RestoreSettingsPage: React.FC<{
   // Config Vault state
   const [vaultRevisions, setVaultRevisions] = useState<Array<{ filePath: string; fileName: string; kind: string; modifiedAt: string; sizeBytes: number }>>([]);
   const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [gitRemoteInput, setGitRemoteInput] = useState(config.machine.configGitRemoteUrl);
+  const [gitSyncFeedback, setGitSyncFeedback] = useState<{
+    tone: 'success' | 'error' | 'info';
+    message: string;
+    at: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setGitRemoteInput(config.machine.configGitRemoteUrl);
+  }, [config.machine.configGitRemoteUrl]);
 
   const handlePassChange = async (val: string) => {
     setPass1(val);
@@ -141,15 +151,54 @@ export const RestoreSettingsPage: React.FC<{
     }
   };
 
+  const saveGitRemoteUrl = async (): Promise<boolean> => {
+    const trimmed = gitRemoteInput.trim();
+    if (trimmed === config.machine.configGitRemoteUrl.trim()) return true;
+    try {
+      await onSaveConfig({
+        ...config,
+        machine: { ...config.machine, configGitRemoteUrl: trimmed },
+      });
+      setGitSyncFeedback({
+        tone: 'info',
+        message: trimmed ? `Saved remote URL: ${trimmed}` : 'Cleared remote URL.',
+        at: new Date().toLocaleTimeString(),
+      });
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGitSyncFeedback({ tone: 'error', message: msg, at: new Date().toLocaleTimeString() });
+      return false;
+    }
+  };
+
   const runGitConfigSync = async (direction: 'push' | 'pull', apply = false) => {
     if (!window.backupBridge) return;
     setGitSyncBusy(true);
+    setGitSyncFeedback({
+      tone: 'info',
+      message: direction === 'push' ? 'Encrypting config & pushing to Git remote...' : 'Pulling & decrypting from Git remote...',
+      at: new Date().toLocaleTimeString(),
+    });
     try {
+      const saved = await saveGitRemoteUrl();
+      if (!saved) return;
       const res = await window.backupBridge.configGitSync(direction, apply);
       await onRefresh();
-      onToast(`Private Config Git ${direction.toUpperCase()}`, res.message, 'success');
+      setGitSyncFeedback({
+        tone: res.action === 'disabled' ? 'error' : 'success',
+        message: res.message,
+        at: new Date().toLocaleTimeString(),
+      });
+      onToast(
+        `Private Config Git ${direction.toUpperCase()}`,
+        res.message,
+        res.action === 'disabled' ? 'warning' : 'success'
+      );
     } catch (err) {
-      onToast('Private Config Git Error', err instanceof Error ? err.message : String(err), 'error');
+      const msg = err instanceof Error ? err.message : String(err);
+      setGitSyncFeedback({ tone: 'error', message: msg, at: new Date().toLocaleTimeString() });
+      onToast('Private Config Git Error', msg, 'error');
     } finally {
       setGitSyncBusy(false);
     }
@@ -488,61 +537,112 @@ export const RestoreSettingsPage: React.FC<{
 
           {/* Channel B: Optional Private Config & Fleet Git Repo (Auto Encrypt-on-Push / Decrypt-on-Pull) */}
           <div className="bb-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <GitPullRequest className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-sm font-semibold">Channel B — Private Config Git Repo</h2>
               </div>
-              <label className="flex items-center gap-1.5 text-xs font-mono cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.profile.configSync.gitRepo.enabled}
-                  onChange={(e) =>
-                    void onSaveConfig({
-                      ...config,
-                      profile: {
-                        ...config.profile,
-                        configSync: {
-                          ...config.profile.configSync,
-                          gitRepo: { ...config.profile.configSync.gitRepo, enabled: e.target.checked },
-                        },
-                      },
-                    })
+              <div className="flex items-center gap-2">
+                <StatusBadge
+                  label={
+                    !config.profile.configSync.gitRepo.enabled
+                      ? 'DISABLED'
+                      : config.machine.lastSyncedProfileHash
+                        ? 'SYNCED ✓'
+                        : 'NOT PUSHED YET'
+                  }
+                  tone={
+                    !config.profile.configSync.gitRepo.enabled
+                      ? 'slate'
+                      : config.machine.lastSyncedProfileHash
+                        ? 'emerald'
+                        : 'amber'
                   }
                 />
-                Enable
-              </label>
+                <label className="flex items-center gap-1.5 text-xs font-mono cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.profile.configSync.gitRepo.enabled}
+                    onChange={(e) =>
+                      void onSaveConfig({
+                        ...config,
+                        profile: {
+                          ...config.profile,
+                          configSync: {
+                            ...config.profile.configSync,
+                            gitRepo: { ...config.profile.configSync.gitRepo, enabled: e.target.checked },
+                          },
+                        },
+                      })
+                    }
+                  />
+                  Enable
+                </label>
+              </div>
             </div>
             <p className="text-[11px] text-slate-400">
               Create a <strong>separate empty Private GitHub repo</strong> (e.g. <code>backup-bridge-config</code>) — never your app source repo. Backup Bridge encrypts <code>.bbcfg</code> on push, merges edits conflict-free across unlimited Windows &amp; Linux machines, keeps local paths per-machine, and syncs each machine&apos;s backup &amp; scheduled job status into the Dashboard Fleet panel. Zero plaintext or OAuth tokens ever touch Git.
             </p>
-            <input
-              value={config.machine.configGitRemoteUrl}
-              onChange={(e) =>
-                void onSaveConfig({
-                  ...config,
-                  machine: { ...config.machine, configGitRemoteUrl: e.target.value },
-                })
-              }
-              placeholder="git@github.com:<user>/backup-bridge-config.git"
-              className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
-            />
-            <div className="flex items-center gap-2">
+            <div className="flex gap-1.5">
+              <input
+                value={gitRemoteInput}
+                onChange={(e) => setGitRemoteInput(e.target.value)}
+                onBlur={() => {
+                  if (gitRemoteInput.trim() !== config.machine.configGitRemoteUrl.trim()) {
+                    void saveGitRemoteUrl();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void saveGitRemoteUrl();
+                }}
+                placeholder="https://github.com/<user>/backup-bridge-config.git or git@github.com:<user>/backup-bridge-config.git"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
+              />
+              {gitRemoteInput.trim() !== config.machine.configGitRemoteUrl.trim() && (
+                <button
+                  onClick={() => void saveGitRemoteUrl()}
+                  disabled={gitSyncBusy}
+                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-mono text-sky-300 shrink-0"
+                >
+                  Save URL
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled}
+                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled || !gitRemoteInput.trim()}
                 onClick={() => void runGitConfigSync('push')}
                 className="rounded border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1.5"
               >
-                <Upload className="h-3.5 w-3.5" /> Encrypt &amp; Push
+                <Upload className="h-3.5 w-3.5" /> {gitSyncBusy ? 'Syncing...' : 'Encrypt & Push'}
               </button>
               <button
-                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled}
+                disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled || !gitRemoteInput.trim()}
                 onClick={() => void runGitConfigSync('pull', true)}
                 className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1.5"
               >
                 <Download className="h-3.5 w-3.5" /> Pull &amp; Decrypt
               </button>
+              {config.machine.lastSyncedProfileHash && (
+                <span className="text-[10px] font-mono text-slate-500">
+                  Last synced hash: {config.machine.lastSyncedProfileHash.slice(0, 10)}
+                </span>
+              )}
             </div>
+            {gitSyncFeedback && (
+              <div
+                className={`rounded border px-2.5 py-2 text-[11px] font-mono break-words ${
+                  gitSyncFeedback.tone === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                    : gitSyncFeedback.tone === 'error'
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                      : 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                }`}
+              >
+                <span className="text-slate-400 mr-1.5">[{gitSyncFeedback.at}]</span>
+                {gitSyncFeedback.message}
+              </div>
+            )}
           </div>
         </div>
       )}
