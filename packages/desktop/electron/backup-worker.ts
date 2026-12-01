@@ -7,7 +7,12 @@ export type WorkerResult = { result: BackupExecutionResult } | { error: string }
 process.once('message', async (options: BackupRunOptions) => {
   let reply: WorkerResult;
   try {
-    reply = { result: await executeBackupRun(options) };
+    reply = {
+      result: await executeBackupRun({
+        ...options,
+        shouldSuppressOsToast: () => Boolean(process.connected),
+      }),
+    };
   } catch (error) {
     reply = { error: error instanceof Error ? error.message : String(error) };
     process.exitCode = 1;

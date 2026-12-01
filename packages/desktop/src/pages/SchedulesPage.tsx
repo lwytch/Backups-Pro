@@ -47,6 +47,13 @@ export function SchedulesPage({
   const dirty = JSON.stringify(jobs) !== JSON.stringify(config.profile.schedules);
   const bridge = window.backupBridge!;
   const windows = config.machine.os === 'windows';
+  const sanitizeJobSlug = (raw: string) =>
+    raw.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-_.]+|[-_.]+$/g, '').slice(0, 32) || 'default';
+
+  useEffect(() => {
+    if (!dirty) setJobs(config.profile.schedules);
+  }, [config.profile.schedules, dirty]);
+
   const inspect = async () => {
     try {
       setTasks(await bridge.inspectSchedules());
@@ -59,11 +66,10 @@ export function SchedulesPage({
   };
   useEffect(() => {
     void inspect();
-    if (windows)
-      void bridge
-        .startup()
-        .then(setStartup)
-        .catch((e) => setError(String(e)));
+    void bridge
+      .startup()
+      .then(setStartup)
+      .catch((e) => setError(String(e)));
     const timer = setInterval(() => void inspect(), 60000);
     return () => clearInterval(timer);
   }, []);
@@ -111,6 +117,7 @@ export function SchedulesPage({
         ...config,
         profile: { ...config.profile, notifications: { ...config.profile.notifications, [key]: checked } },
       });
+      setMessage(`Notification setting "${alertLabels[key as keyof typeof alertLabels] ?? key}" ${checked ? 'enabled' : 'disabled'}.`);
     });
   return (
     <div className="space-y-5">
@@ -178,12 +185,17 @@ export function SchedulesPage({
         </details>
       )}
       {jobs.map((job) => {
+        const slug = sanitizeJobSlug(job.id);
         const task = tasks.find(
           (t) =>
+            t.taskName === 'BackupBridge-' + slug ||
             t.taskName === 'BackupBridge-' + job.id ||
+            t.taskName === 'backup-bridge-' + slug + '.timer' ||
             t.taskName === 'backup-bridge-' + job.id + '.timer' ||
             t.id === 'cron:' + job.id,
         );
+        const savedJob = config.profile.schedules.find((s) => s.id === job.id);
+        const jobPendingSave = JSON.stringify(job) !== JSON.stringify(savedJob);
         return (
           <fieldset disabled={busy} key={job.id} className="bb-card p-4 space-y-3">
             <div className="flex flex-wrap justify-between gap-2">
@@ -195,10 +207,21 @@ export function SchedulesPage({
                   onChange={(e) => edit(job.id, { name: e.target.value })}
                 />
               </label>
-              <StatusBadge
-                label={!inspected ? 'Checking scheduler' : task ? task.state : 'Not registered'}
-                tone={task?.healthy ? 'emerald' : 'slate'}
-              />
+              <div className="flex items-center gap-2">
+                {jobPendingSave && <StatusBadge label="Unsaved — click Save & apply" tone="amber" />}
+                <StatusBadge
+                  label={
+                    !inspected
+                      ? 'Checking scheduler'
+                      : task
+                        ? `${task.state}${task.healthy ? '' : ' (Attention)'}`
+                        : job.enabled
+                          ? 'Not registered yet'
+                          : 'Paused'
+                  }
+                  tone={task?.healthy ? 'emerald' : job.enabled ? 'amber' : 'slate'}
+                />
+              </div>
             </div>
             <div className="flex flex-wrap gap-3 text-xs items-end">
               <label>
@@ -344,37 +367,65 @@ export function SchedulesPage({
         )}
       </div>
       <div className="bb-card p-4 space-y-3">
-        <h2 className="font-semibold">Job notifications</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold">Job notifications ({windows ? 'Windows' : 'Linux'} OS popups)</h2>
+            <p className="text-xs text-slate-400">
+              Saves immediately when toggled. Native OS popups appear even when Backup Bridge is minimized to the system tray.
+            </p>
+          </div>
+          <button
+            className={button}
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                await bridge.testToast();
+                setMessage('Sent test OS notification.');
+              })
+            }
+          >
+            Send test notification
+          </button>
+        </div>
         <div className="flex flex-wrap gap-4 text-xs">
           {(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map((key) => (
-            <label key={key}>
+            <label key={key} className="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 disabled={busy}
                 checked={Boolean(config.profile.notifications[key])}
                 onChange={(e) => void alertChange(key, e.target.checked)}
-              />{' '}
-              {alertLabels[key]}
+              />
+              <span>{alertLabels[key]}</span>
             </label>
           ))}
         </div>
       </div>
-      {windows && (
-        <div className="bb-card p-4 text-sm">
-          <label>
-            <input
-              type="checkbox"
-              disabled={busy || startup === null}
-              checked={startup ?? false}
-              onChange={(e) => {
-                const enabled = e.target.checked;
-                void action(async () => setStartup(await bridge.startup(enabled)));
-              }}
-            />{' '}
-            Start Backup Bridge in the tray when I sign in to Windows
-          </label>
-        </div>
-      )}
+      <div className="bb-card p-4 space-y-1.5 text-sm">
+        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            disabled={busy || startup === null}
+            checked={startup ?? false}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              void action(async () => {
+                const verified = await bridge.startup(enabled);
+                setStartup(verified);
+                setMessage(
+                  verified
+                    ? `Enabled: Backup Bridge will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
+                    : 'Disabled tray auto-start on sign-in.'
+                );
+              });
+            }}
+          />
+          <span>Start Backup Bridge in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
+        </label>
+        <p className="text-xs text-slate-400">
+          Status: {startup === null ? 'Checking OS login item…' : startup ? 'Active in OS startup entries' : 'Off'} — independent of background OS scheduled jobs.
+        </p>
+      </div>
     </div>
   );
 }

@@ -15,6 +15,10 @@ export interface TreeScanResult {
   items: ScannedItem[];
   unreadable: Array<{ relPath: string; reason: string }>;
   gitRepoRelPaths: string[];
+  rootPrefixes: string[];
+  excludedDirCount: number;
+  excludedFileCount: number;
+  excludedSampleDirs: string[];
   fileCount: number;
   directoryCount: number;
   symlinkCount: number;
@@ -57,6 +61,10 @@ export async function scanSourceRoots(
   const items: ScannedItem[] = [];
   const unreadable: Array<{ relPath: string; reason: string }> = [];
   const gitRepoSet = new Set<string>();
+  const rootPrefixes: string[] = [];
+  let excludedDirCount = 0;
+  let excludedFileCount = 0;
+  const excludedSampleDirs: string[] = [];
   const singleRoot = roots.length === 1;
   const usedPrefixes = new Set<string>();
 
@@ -103,13 +111,16 @@ export async function scanSourceRoots(
         mtimeMs: rootStat.mtimeMs,
       });
     }
+    rootPrefixes.push(rootPrefix);
 
     // Check if the root itself is a Git repo
     if (fs.existsSync(toLongPath(path.join(rawRoot, '.git')))) {
       gitRepoSet.add(rootPrefix || '.');
     }
 
-    const stack: Array<{ absDir: string; relDir: string }> = [{ absDir: rawRoot, relDir: rootPrefix }];
+    const stack: Array<{ absDir: string; relDir: string; inDotGit: boolean }> = [
+      { absDir: rawRoot, relDir: rootPrefix, inDotGit: false },
+    ];
 
     while (stack.length > 0) {
       const current = stack.pop()!;
@@ -153,7 +164,8 @@ export async function scanSourceRoots(
         }
 
         if (stat.isSymbolicLink()) {
-          if (options.useExcludes && !isDotGit && matchesExcludedName(entry.name, options.excludeFileNames)) {
+          if (options.useExcludes && !current.inDotGit && !isDotGit && matchesExcludedName(entry.name, options.excludeFileNames)) {
+            excludedFileCount++;
             continue;
           }
           try {
@@ -177,7 +189,9 @@ export async function scanSourceRoots(
         if (stat.isDirectory()) {
           if (isDotGit) {
             gitRepoSet.add(current.relDir || '.');
-          } else if (options.useExcludes && matchesExcludedName(entry.name, options.excludeDirectories)) {
+          } else if (options.useExcludes && !current.inDotGit && matchesExcludedName(entry.name, options.excludeDirectories)) {
+            excludedDirCount++;
+            if (excludedSampleDirs.length < 15) excludedSampleDirs.push(relPath);
             continue;
           }
           items.push({
@@ -189,7 +203,7 @@ export async function scanSourceRoots(
             mode: stat.mode & 0o7777,
             mtimeMs: stat.mtimeMs,
           });
-          stack.push({ absDir: absPath, relDir: relPath });
+          stack.push({ absDir: absPath, relDir: relPath, inDotGit: current.inDotGit || isDotGit });
           continue;
         }
 
@@ -197,7 +211,8 @@ export async function scanSourceRoots(
           if (isDotGit) {
             // Git worktree or submodule pointer file!
             gitRepoSet.add(current.relDir || '.');
-          } else if (options.useExcludes && matchesExcludedName(entry.name, options.excludeFileNames)) {
+          } else if (options.useExcludes && !current.inDotGit && matchesExcludedName(entry.name, options.excludeFileNames)) {
+            excludedFileCount++;
             continue;
           }
 
@@ -267,6 +282,10 @@ export async function scanSourceRoots(
     items,
     unreadable,
     gitRepoRelPaths: [...gitRepoSet].sort(),
+    rootPrefixes,
+    excludedDirCount,
+    excludedFileCount,
+    excludedSampleDirs,
     fileCount,
     directoryCount,
     symlinkCount,

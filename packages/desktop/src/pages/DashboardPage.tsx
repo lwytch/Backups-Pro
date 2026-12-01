@@ -21,7 +21,7 @@ export const DashboardPage: React.FC<{
   onRefresh: () => void;
   onNavigate: (tab: string) => void;
 }> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate }) => {
-  const { config, liveState, passStatus, compliance, snapshots, runs, externalDrives, fleet, externalSchedules, freeStagingBytes } = data;
+  const { config, liveState, passStatus, compliance, snapshots, runs, externalDrives, fleet, externalSchedules, freeStagingBytes, pendingDeliveries } = data;
   const requiresKey = config.profile.sourceGroups.some(g => g.enabled && g.format !== 'plain-copy');
   const missingKey = requiresKey && !passStatus.configured;
   const latest = snapshots[0];
@@ -224,17 +224,72 @@ export const DashboardPage: React.FC<{
         </div>
       </div>
 
-      {/* 3-Machine Federated Fleet Status + Destinations At-a-Glance */}
+      {/* Resumable Pending Deliveries Banner (Recover halfway jobs without re-scanning/re-encrypting!) */}
+      {pendingDeliveries.length > 0 && (
+        <div className="bb-card border-sky-500/40 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-sky-300">
+                {pendingDeliveries.length} Resumable Verified Backup(s) Ready to Finish Delivery
+              </div>
+              <p className="text-xs text-slate-400">
+                These encrypted archives already passed verification. Resume copying to pending/reattached destinations without re-scanning or re-compressing.
+              </p>
+            </div>
+            <button
+              onClick={async () => {
+                await window.backupBridge?.resumePendingDelivery();
+                onRefresh();
+              }}
+              className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs"
+            >
+              Resume All Pending
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            {pendingDeliveries.map((cp) => (
+              <div key={cp.id} className="bb-elevated rounded p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <div className="min-w-0">
+                  <span className="text-slate-200 font-semibold">{cp.sourceGroupName}</span>
+                  <span className="text-slate-400"> · {formatTimeAgo(cp.createdAt)} · {cp.pendingDestinationIds.length} destination(s) pending</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={async () => {
+                      await window.backupBridge?.resumePendingDelivery(cp.id);
+                      onRefresh();
+                    }}
+                    className="rounded border border-sky-500/40 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-500/15"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await window.backupBridge?.discardPendingDelivery(cp.id);
+                      onRefresh();
+                    }}
+                    className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400 hover:text-rose-300"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Machine Fleet Status + Destinations At-a-Glance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bb-card p-4">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h2 className="text-sm font-semibold">3-Machine Fleet Status</h2>
+              <h2 className="text-sm font-semibold">Multi-Machine Fleet Status</h2>
               <p className="text-[11px] text-slate-400">
-                Aggregated conflict-free across shared clouds, external USB drives, and private config Git repo
+                Backup &amp; scheduled job status across all your Windows and Linux machines via shared drives and Private Config Git Repo
               </p>
             </div>
-            <StatusBadge label={`${fleet.length} device(s)`} tone="sky" dot={false} />
+            <StatusBadge label={`${fleet.length} machine(s)`} tone="sky" dot={false} />
           </div>
           <div className="space-y-2.5">
             {fleet.map((m) => {
@@ -243,30 +298,53 @@ export const DashboardPage: React.FC<{
                 ? (Date.now() - new Date(m.lastSuccessfulBackupAt).getTime()) / 3600_000
                 : Infinity;
               const stale = ageHrs > (m.staleAfterHours || 36);
+              const scheds = m.schedules ?? [];
               return (
-                <div
-                  key={m.machineId}
-                  className="bb-elevated rounded-lg p-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <OsLogo os={m.os} className="h-5 w-5 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-semibold truncate">{m.machineName}</span>
-                        {isLocal && <StatusBadge label="THIS PC" tone="violet" dot={false} />}
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        {m.totalSnapshots} snaps · {formatBytesUi(m.totalBackupBytes)} · via {m.discoveredVia ?? 'Local'}
+                <div key={m.machineId} className="bb-elevated rounded-lg p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <OsLogo os={m.os} className="h-5 w-5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono font-semibold truncate">{m.machineName}</span>
+                          {isLocal && <StatusBadge label="THIS PC" tone="violet" dot={false} />}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          {m.totalSnapshots} snaps · {formatBytesUi(m.totalBackupBytes)} · via {m.discoveredVia ?? 'Local'}
+                        </div>
                       </div>
                     </div>
+                    <div className="text-right shrink-0">
+                      <StatusBadge
+                        label={stale ? `STALE (${formatTimeAgo(m.lastSuccessfulBackupAt)})` : formatTimeAgo(m.lastSuccessfulBackupAt)}
+                        tone={stale ? 'amber' : 'emerald'}
+                      />
+                      {m.keyId && <div className="text-[10px] font-mono text-slate-500 mt-1">key:{m.keyId}</div>}
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <StatusBadge
-                      label={stale ? `STALE (${formatTimeAgo(m.lastSuccessfulBackupAt)})` : formatTimeAgo(m.lastSuccessfulBackupAt)}
-                      tone={stale ? 'amber' : 'emerald'}
-                    />
-                    {m.keyId && <div className="text-[10px] font-mono text-slate-500 mt-1">key:{m.keyId}</div>}
-                  </div>
+                  {scheds.length > 0 && (
+                    <div className="border-t border-slate-800/80 pt-2 space-y-1">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                        Scheduled Jobs ({scheds.filter((s) => s.enabled && s.healthy).length}/{scheds.filter((s) => s.enabled).length} healthy)
+                      </div>
+                      {scheds.map((s) => (
+                        <div key={s.id} className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono">
+                          <span className="text-slate-300 truncate">{s.name}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-slate-500">
+                              {s.lastRunAt ? `Last ${formatTimeAgo(s.lastRunAt)}` : 'Never ran'}
+                              {s.nextRunAt ? ` · Next ${s.nextRunAt.slice(5, 16).replace('T', ' ')}` : ''}
+                            </span>
+                            <StatusBadge
+                              label={!s.enabled ? 'PAUSED' : s.healthy ? (s.lastRunStatus?.toUpperCase() ?? s.state) : 'ISSUE'}
+                              tone={!s.enabled ? 'slate' : s.healthy ? 'emerald' : 'rose'}
+                              dot={false}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

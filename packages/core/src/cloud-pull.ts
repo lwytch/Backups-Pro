@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { resolveAppDirectories } from './paths.js';
+import { ensureAppDirectories, isPathInside, resolveAppDirectories, sanitizeSlug } from './paths.js';
 import { execFileAsync } from './process.js';
 import { resolveDestinationTarget } from './destinations.js';
-import { sanitizeSlug } from './paths.js';
-import type { AppConfig, CloudPullJobConfig, CloudPullProvider } from './types.js';
-
+import type { AppConfig, CloudPullJobConfig, CloudPullProvider, RcloneAuditEntry } from './types.js';
 
 export interface CloudPullRunResult {
   jobId: string;
@@ -16,8 +14,36 @@ export interface CloudPullRunResult {
   targetPath?: string;
   versionArchivePath?: string;
   reauthRequired?: boolean;
+  blockedByPolicy?: boolean;
+  commandPreview?: string;
   output: string;
   error?: string;
+}
+
+export async function appendRcloneAudit(entry: RcloneAuditEntry): Promise<void> {
+  const dirs = resolveAppDirectories();
+  await ensureAppDirectories(dirs);
+  await fsp.appendFile(dirs.rcloneAuditLogPath, `${JSON.stringify(entry)}\n`, 'utf8').catch(() => {});
+}
+
+export async function listRcloneAuditEntries(limit = 50): Promise<RcloneAuditEntry[]> {
+  const dirs = resolveAppDirectories();
+  if (!fs.existsSync(dirs.rcloneAuditLogPath)) return [];
+  try {
+    const raw = await fsp.readFile(dirs.rcloneAuditLogPath, 'utf8');
+    const lines = raw.trim().split(/\r?\n/).filter(Boolean).slice(-limit).reverse();
+    const out: RcloneAuditEntry[] = [];
+    for (const line of lines) {
+      try {
+        out.push(JSON.parse(line) as RcloneAuditEntry);
+      } catch {
+        // skip malformed audit line
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export async function findRcloneExecutable(configured?: string): Promise<string | null> {
@@ -33,7 +59,8 @@ export async function findRcloneExecutable(configured?: string): Promise<string 
   return null;
 }
 
-export async function listRcloneRemotes(configured?: string): Promise<string[]> {
+export async function listRcloneRemotes(configured?: string, allowRclone = true): Promise<string[]> {
+  if (!allowRclone) return [];
   const bin = await findRcloneExecutable(configured);
   if (!bin) return [];
   try {
@@ -67,6 +94,11 @@ export function getCloudPullProviderGuidance(provider: CloudPullProvider): {
         supportLevel: 'excellent',
         summary: 'Full rclone OneDrive Business / SharePoint pull (requires tenant app consent once via `rclone config`).',
       };
+    case 'dropbox':
+      return {
+        supportLevel: 'excellent',
+        summary: 'Full rclone Dropbox API pull straight to External HDD with versioned --backup-dir protection (zero C: mirroring).',
+      };
     case 'icloud':
       return {
         supportLevel: 'experimental',
@@ -80,15 +112,72 @@ export function getCloudPullProviderGuidance(provider: CloudPullProvider): {
   }
 }
 
+export function buildCloudPullCommandPreview(
+  job: CloudPullJobConfig,
+  targetRoot: string,
+  versionsDir: string,
+  dryRun = false
+): { sourceSpec: string; args: string[]; preview: string } {
+  if (job.provider === 'nordlocker') {
+    const localSrc = job.localSourceOverride?.trim() || '<unlocked-nordlocker-folder>';
+    const args = ['sync', localSrc, targetRoot, '--stats-one-line', '-v'];
+    if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
+    if (dryRun) args.push('--dry-run');
+    return { sourceSpec: localSrc, args, preview: `rclone ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}` };
+  }
+  const remote = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
+  const sourceSpec = job.remoteSubpath ? `${remote}${job.remoteSubpath.replace(/^\/+/, '')}` : remote;
+  const args = ['sync', sourceSpec, targetRoot, '--transfers', '4', '--checkers', '8', '--stats-one-line', '-v'];
+  if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
+  if (job.bandwidthLimit) args.push('--bwlimit', job.bandwidthLimit);
+  if (job.provider === 'google-drive') {
+    args.push('--drive-export-formats', 'docx,xlsx,pptx,pdf');
+  }
+  if (dryRun) args.push('--dry-run');
+  return { sourceSpec, args, preview: `rclone ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}` };
+}
+
 /**
  * Streams a Cloud Drive directly onto an External Hard Drive (or Local/NAS destination)
- * WITHOUT mirroring onto `C:`, using `--backup-dir` so cloud deletions never destroy local history!
+ * WITHOUT mirroring onto `C:`, using `--backup-dir` so cloud deletions never destroy local history.
+ * Strictly gated by `config.profile.toolSecurity.allowRclone` (disabled by default) and
+ * restricted to ONE-WAY Cloud -> Local pull only, with full command audit logging.
  */
 export async function runCloudPullJob(
   job: CloudPullJobConfig,
   config: AppConfig,
   options?: { dryRun?: boolean }
 ): Promise<CloudPullRunResult> {
+  const dryRun = Boolean(options?.dryRun);
+  const allowRclone = Boolean(config.profile.toolSecurity?.allowRclone);
+  if (!allowRclone) {
+    const error =
+      'rclone is currently disabled by your Tool Security settings. Enable "Allow rclone Cloud-to-Local Pull" in Software & Security only when needed, then disable it again afterwards.';
+    await appendRcloneAudit({
+      ts: new Date().toISOString(),
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      direction: 'cloud-to-local-pull',
+      dryRun,
+      command: 'rclone',
+      args: [],
+      sourceSpec: job.rcloneRemote,
+      targetPath: '',
+      status: 'blocked',
+      error,
+    });
+    return {
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      success: false,
+      blockedByPolicy: true,
+      output: '',
+      error,
+    };
+  }
+
   const targetDest = config.profile.destinations.find((d) => d.id === job.targetDestinationId);
   if (!targetDest) {
     return {
@@ -115,11 +204,54 @@ export async function runCloudPullJob(
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
   const sub = sanitizeSlug(job.targetSubfolder || job.provider, job.provider);
-  const targetRoot = path.join(resolved.backupBridgeRoot, 'Cloud-Pull', sub, 'current');
-  const versionsDir = path.join(resolved.backupBridgeRoot, 'Cloud-Pull', sub, 'versions', stamp);
+  const pullBase = path.join(resolved.backupBridgeRoot, 'Cloud-Pull');
+  const targetRoot = path.join(pullBase, sub, 'current');
+  const versionsDir = path.join(pullBase, sub, 'versions', stamp);
+  if (!isPathInside(targetRoot, pullBase)) {
+    return {
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      success: false,
+      output: '',
+      error: 'Blocked: Cloud Pull target escapes Backup-Bridge/Cloud-Pull directory.',
+    };
+  }
   await fsp.mkdir(targetRoot, { recursive: true });
 
-  // Special case: NordLocker local unlocked folder copy (no public API)
+  // Safety guard: reject remote target paths — Backup Bridge NEVER uses rclone to push local files to a cloud remote
+  if (config.profile.toolSecurity?.rcloneReadOnlyPullOnly !== false) {
+    if (job.provider !== 'nordlocker' && !job.rcloneRemote.includes(':')) {
+      // normalize below, but also ensure source is a remote name, not a local path being pushed
+      if (/^[A-Za-z]:[\\/]/.test(job.rcloneRemote.trim()) || job.rcloneRemote.trim().startsWith('/')) {
+        const error = 'Blocked by Read-Only Pull policy: rclone source must be a cloud remote (e.g. gdrive:), never a local folder upload.';
+        await appendRcloneAudit({
+          ts: new Date().toISOString(),
+          jobId: job.id,
+          jobName: job.name,
+          provider: job.provider,
+          direction: 'cloud-to-local-pull',
+          dryRun,
+          command: 'rclone',
+          args: [],
+          sourceSpec: job.rcloneRemote,
+          targetPath: targetRoot,
+          status: 'blocked',
+          error,
+        });
+        return {
+          jobId: job.id,
+          jobName: job.name,
+          provider: job.provider,
+          success: false,
+          blockedByPolicy: true,
+          output: '',
+          error,
+        };
+      }
+    }
+  }
+
   if (job.provider === 'nordlocker') {
     const localSrc = job.localSourceOverride?.trim();
     if (!localSrc || !fs.existsSync(localSrc)) {
@@ -132,42 +264,6 @@ export async function runCloudPullJob(
         error: 'NordLocker has no public API. Unlock NordLocker on Windows and configure `localSourceOverride` to pull locally.',
       };
     }
-    const rclone = await findRcloneExecutable(config.machine.rclonePath);
-    if (!rclone) {
-      return {
-        jobId: job.id,
-        jobName: job.name,
-        provider: job.provider,
-        success: false,
-        output: '',
-        error: 'Install rclone to perform versioned incremental pulls from NordLocker.',
-      };
-    }
-    const args = ['sync', localSrc, targetRoot, '--stats-one-line', '-v'];
-    if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
-    if (options?.dryRun) args.push('--dry-run');
-    try {
-      const { stdout, stderr } = await execFileAsync(rclone, args, { timeout: 6 * 60 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
-      return {
-        jobId: job.id,
-        jobName: job.name,
-        provider: job.provider,
-        success: true,
-        targetPath: targetRoot,
-        versionArchivePath: job.versionDeletedFiles ? versionsDir : undefined,
-        output: [stdout, stderr].filter(Boolean).join('\n'),
-      };
-    } catch (err) {
-      return {
-        jobId: job.id,
-        jobName: job.name,
-        provider: job.provider,
-        success: false,
-        targetPath: targetRoot,
-        output: '',
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
   }
 
   const rclone = await findRcloneExecutable(config.machine.rclonePath);
@@ -178,24 +274,47 @@ export async function runCloudPullJob(
       provider: job.provider,
       success: false,
       output: '',
-      error: 'rclone is not installed. Install rclone (https://rclone.org) and run `rclone config` once to authorize cloud pull.',
+      error: 'rclone is not installed. Install rclone (https://rclone.org/downloads/) and run `rclone config` once to authorize cloud pull.',
     };
   }
 
-  const remote = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
-  const sourceSpec = job.remoteSubpath ? `${remote}${job.remoteSubpath.replace(/^\/+/, '')}` : remote;
-  const args = ['sync', sourceSpec, targetRoot, '--transfers', '4', '--checkers', '8', '--stats-one-line', '-v'];
-  if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
-  if (job.bandwidthLimit) args.push('--bwlimit', job.bandwidthLimit);
-  if (job.provider === 'google-drive') {
-    args.push('--drive-export-formats', 'docx,xlsx,pptx,pdf');
-  }
-  if (options?.dryRun) args.push('--dry-run');
+  const { sourceSpec, args, preview } = buildCloudPullCommandPreview(job, targetRoot, versionsDir, dryRun);
+  const startedMs = Date.now();
+  await appendRcloneAudit({
+    ts: new Date().toISOString(),
+    jobId: job.id,
+    jobName: job.name,
+    provider: job.provider,
+    direction: 'cloud-to-local-pull',
+    dryRun,
+    command: rclone,
+    args,
+    sourceSpec,
+    targetPath: targetRoot,
+    status: 'started',
+  });
 
   try {
     const { stdout, stderr } = await execFileAsync(rclone, args, {
       timeout: 6 * 60 * 60 * 1000,
       maxBuffer: 16 * 1024 * 1024,
+    });
+    const output = [stdout, stderr].filter(Boolean).join('\n');
+    const summaryLine = output.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 400);
+    await appendRcloneAudit({
+      ts: new Date().toISOString(),
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      direction: 'cloud-to-local-pull',
+      dryRun,
+      command: rclone,
+      args,
+      sourceSpec,
+      targetPath: targetRoot,
+      status: 'succeeded',
+      durationMs: Date.now() - startedMs,
+      summary: summaryLine || (dryRun ? 'Dry run completed' : 'Cloud pull completed'),
     });
     return {
       jobId: job.id,
@@ -204,12 +323,31 @@ export async function runCloudPullJob(
       success: true,
       targetPath: targetRoot,
       versionArchivePath: job.versionDeletedFiles ? versionsDir : undefined,
-      output: [stdout, stderr].filter(Boolean).join('\n'),
+      commandPreview: preview,
+      output,
     };
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
     const combined = `${e.message ?? ''}\n${e.stderr ?? ''}`;
     const reauthRequired = /token.*expired|2fa|authentication|login|invalid_grant|trust token/i.test(combined);
+    const errorMsg = reauthRequired
+      ? `${job.provider} authentication expired — run \`rclone config reconnect ${sourceSpec.split(':')[0]}:\` to refresh.`
+      : e.message ?? 'rclone cloud pull failed.';
+    await appendRcloneAudit({
+      ts: new Date().toISOString(),
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      direction: 'cloud-to-local-pull',
+      dryRun,
+      command: rclone,
+      args,
+      sourceSpec,
+      targetPath: targetRoot,
+      status: 'failed',
+      durationMs: Date.now() - startedMs,
+      error: errorMsg.slice(0, 400),
+    });
     return {
       jobId: job.id,
       jobName: job.name,
@@ -217,10 +355,9 @@ export async function runCloudPullJob(
       success: false,
       targetPath: targetRoot,
       reauthRequired,
+      commandPreview: preview,
       output: combined,
-      error: reauthRequired
-        ? `${job.provider} authentication expired — run \`rclone config reconnect ${remote}\` to refresh.`
-        : e.message ?? 'rclone cloud pull failed.',
+      error: errorMsg,
     };
   }
 }

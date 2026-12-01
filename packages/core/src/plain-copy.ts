@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyScannedTree } from './copy-tree.js';
 import type { ResolvedDestinationTarget } from './destinations.js';
-import { getAvailableDiskBytes, isPathInside } from './paths.js';
+import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath } from './paths.js';
 import { scanSourceRoots, type TreeScanResult } from './scanner.js';
 import type { AppConfig, SnapshotRecord, SourceGroupConfig } from './types.js';
 
@@ -110,28 +111,79 @@ export async function copyPlainSnapshot(params: {
       if (!target.available || !target.targetDir)
         throw new Error(target.reasonIfUnavailable || 'Destination offline');
       const free = await getAvailableDiskBytes(target.targetDir);
-      if (free !== null && free < scan.totalBytes) throw new Error('Insufficient free space on destination');
       await fs.mkdir(target.targetDir, { recursive: true });
-      const temp = await fs.mkdtemp(path.join(target.targetDir, '.bb-partial-'));
-      const destPath = path.join(target.targetDir, folderName);
-      try {
-        await onProgress(`Copying ${scan.fileCount} files to ${dest.name}`);
-        await copyScannedTree(scan.items, temp, (files) =>
-          onProgress(`Copied ${files}/${scan.fileCount} files to ${dest.name}`),
-        );
-        const verified = await scanSourceRoots([temp], {
-          useExcludes: false,
-          excludeDirectories: [],
-          excludeFileNames: [],
-          onProgress: (files) => onProgress(`Verified ${files}/${scan.fileCount} files on ${dest.name}`),
-        });
-        if (verified.unreadable.length || verified.contentSha256 !== scan.contentSha256)
-          throw new Error('Copied folder failed content verification');
-        await fs.rename(temp, destPath);
-      } finally {
-        // Only this run's unpublished temporary directory can be removed.
-        await fs.rm(temp, { recursive: true, force: true });
+      const resumeDir = path.join(target.targetDir, `.bb-resume-${sanitizeSlug(group.id, 'group', 24)}`);
+      const resuming = fsSync.existsSync(resumeDir);
+      if (!resuming && free !== null && free < scan.totalBytes) {
+        throw new Error('Insufficient free space on destination');
       }
+      await fs.mkdir(resumeDir, { recursive: true });
+      const destPath = path.join(target.targetDir, folderName);
+      await onProgress(
+        resuming
+          ? `Resuming plain copy (${scan.fileCount} files) to ${dest.name}`
+          : `Copying ${scan.fileCount} files to ${dest.name}`,
+      );
+      const copyRes = await copyScannedTree(
+        scan.items,
+        resumeDir,
+        (files, reused) =>
+          onProgress(
+            reused && reused > 0
+              ? `Copied ${files}/${scan.fileCount} files (${reused} resumed) to ${dest.name}`
+              : `Copied ${files}/${scan.fileCount} files to ${dest.name}`,
+          ),
+        { resume: resuming },
+      );
+      if (copyRes.reusedFiles > 0) {
+        await onProgress(`Reused ${copyRes.reusedFiles} unchanged files from interrupted run on ${dest.name}`);
+      }
+      const verified = await scanSourceRoots([resumeDir], {
+        useExcludes: false,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        onProgress: (files) => onProgress(`Verified ${files}/${scan.fileCount} files on ${dest.name}`),
+      });
+      if (verified.unreadable.length || verified.contentSha256 !== scan.contentSha256) {
+        const verifiedByPath = new Map(verified.items.map((item) => [item.relPath, item]));
+        let missing = 0;
+        let changed = 0;
+        let liveModified = 0;
+        const examples: string[] = [];
+        for (const item of scan.items) {
+          const copied = verifiedByPath.get(item.relPath);
+          if (!copied) {
+            missing++;
+            if (examples.length < 6) examples.push(`Missing: ${item.relPath}`);
+          } else if (
+            copied.kind !== item.kind ||
+            copied.sha256 !== item.sha256 ||
+            copied.linkTarget !== item.linkTarget
+          ) {
+            changed++;
+            const curStat = await fs.lstat(toLongPath(item.absPath)).catch(() => null);
+            const changedLive = curStat && (curStat.size !== item.size || Math.abs(curStat.mtimeMs - item.mtimeMs) > 50);
+            if (changedLive) liveModified++;
+            if (examples.length < 6) {
+              examples.push(`Changed${changedLive ? ' (modified live on disk)' : ''}: ${item.relPath}`);
+            }
+          }
+          verifiedByPath.delete(item.relPath);
+        }
+        for (const extra of verifiedByPath.keys()) {
+          if (examples.length >= 6) break;
+          examples.push(`Extra: ${extra}`);
+        }
+        const liveHint =
+          liveModified > 0
+            ? ` ${liveModified} file(s) changed live while copying (close active IDEs/GitHub Desktop or retry).`
+            : '';
+        // Keep resumeDir on disk so the next run can resume instead of starting from zero!
+        throw new Error(
+          `Copied folder failed content verification (${missing} missing, ${changed} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
+        );
+      }
+      await fs.rename(resumeDir, destPath);
       copy.mountPath = target.targetDir;
       copy.relativePath = folderName;
       copy.verifiedSha256 = scan.contentSha256;

@@ -102,16 +102,28 @@ export const SourcesPage: React.FC<{
   };
 
   const changeGroup = async (groupId: string, patch: Partial<AppConfig['profile']['sourceGroups'][number]>) => {
-    await onSaveConfig({ ...config, profile: {...config.profile,
-      sourceGroups: config.profile.sourceGroups.map(group => group.id === groupId ? {...group, ...patch} : group) } });
+    const nowIso = new Date().toISOString();
+    await onSaveConfig({
+      ...config,
+      profile: {
+        ...config.profile,
+        updatedAt: nowIso,
+        sourceGroups: config.profile.sourceGroups.map((group) =>
+          group.id === groupId ? { ...group, ...patch, updatedAt: nowIso } : group
+        ),
+      },
+    });
   };
 
   const deleteGroup = async (groupId: string) => {
+    const nowIso = new Date().toISOString();
     const nextBindings = { ...config.machine.sourceBindings };
     delete nextBindings[groupId];
     const next: AppConfig = {
       profile: {
         ...config.profile,
+        updatedAt: nowIso,
+        deletedIds: { ...(config.profile.deletedIds ?? {}), [`group:${groupId}`]: nowIso },
         sourceGroups: config.profile.sourceGroups.filter((g) => g.id !== groupId),
       },
       machine: { ...config.machine, sourceBindings: nextBindings },
@@ -255,13 +267,44 @@ export const SourcesPage: React.FC<{
                 </div>
               </div>
 
-              {group.format === 'plain-copy' ? <p className="text-xs text-amber-300">Writes a dated, readable folder on local, USB or NAS storage. Files are verified before publication. Previous copies are kept until you remove them.</p> :
-                group.format !== 'restic' && <label className="block text-xs">Backup preset
-                  <select className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-1" value={group.backupPreset ?? 'inherit'}
-                    onChange={e=>void changeGroup(group.id,{backupPreset:e.target.value as typeof group.backupPreset})}>
-                    <option value="inherit">Use profile settings</option><option value="fast">Fast · low compression</option>
-                    <option value="balanced">Balanced · standard compression</option><option value="thorough">Thorough · full restore check every run</option>
-                  </select></label>}
+              {group.format === 'plain-copy' ? (
+                <p className="text-xs text-amber-300">
+                  Writes a dated, readable folder on local, USB or NAS storage. Files are verified before publication, interrupted copies resume cleanly, and previous copies are kept until you remove them.
+                </p>
+              ) : group.format === 'restic' ? (
+                !config.profile.toolSecurity.allowRestic && (
+                  <p className="text-xs text-amber-300">
+                    Restic is disabled in Software &amp; Security settings. Enable &quot;Allow restic&quot; there before running this group.
+                  </p>
+                )
+              ) : (
+                <label className="block text-xs">
+                  Backup preset
+                  <select
+                    className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-1"
+                    value={group.backupPreset ?? 'inherit'}
+                    onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
+                  >
+                    <option value="inherit">Use profile settings</option>
+                    <option value="fast">Fast · low compression</option>
+                    <option value="balanced">Balanced · standard compression</option>
+                    <option value="thorough">Thorough · full restore check every run</option>
+                  </select>
+                </label>
+              )}
+              <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={group.useDefaultExcludes !== false}
+                  onChange={(e) => void changeGroup(group.id, { useDefaultExcludes: e.target.checked })}
+                />
+                <span>
+                  Exclude rebuildable dependency/build folders (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>build</code>, <code>.venv</code>…).{' '}
+                  <span className="text-slate-400">
+                    Source code &amp; <code>.git</code> history are always included (explains why a 20+ GB dev tree backs up as ~6 GB). Uncheck only if you want a raw copy of every build cache.
+                  </span>
+                </span>
+              </label>
               <label className="block text-xs">Destinations for this group
                 <select multiple className="block w-full rounded border border-slate-700 bg-slate-900 p-1 mt-1" value={group.destinationIds}
                   onChange={e=>void changeGroup(group.id,{destinationIds:Array.from(e.target.selectedOptions,o=>o.value)})}>

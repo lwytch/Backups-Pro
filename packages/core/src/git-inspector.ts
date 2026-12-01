@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileAsync } from './process.js';
-import { sleep, toLongPath } from './paths.js';
+import { isPathInside, sleep, toLongPath } from './paths.js';
 import type { GitRepoHealth } from './types.js';
 
 
@@ -11,6 +11,7 @@ const KNOWN_IDE_PROCESSES = [
   'code - insiders',
   'cursor',
   'antigravity',
+  'githubdesktop',
   'devenv',
   'rider64',
   'idea64',
@@ -41,20 +42,32 @@ export async function findGitExecutable(configured?: string): Promise<string | n
   return null;
 }
 
-async function runGitReadOnly(repoPath: string, args: string[], gitBin: string): Promise<{ code: number; stdout: string; stderr: string }> {
+async function runGitReadOnly(
+  repoPath: string,
+  args: string[],
+  gitBin: string,
+  options?: { timeoutMs?: number; maxBufferBytes?: number }
+): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean; durationMs: number }> {
+  const started = Date.now();
+  const timeout = options?.timeoutMs ?? 60_000;
+  const maxBuffer = options?.maxBufferBytes ?? 4 * 1024 * 1024;
   try {
     const { stdout, stderr } = await execFileAsync(
       gitBin,
-      ['-C', repoPath, '-c', 'safe.directory=*', ...args],
-      { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 }
+      ['-C', repoPath, '-c', 'safe.directory=*', '-c', 'core.longpaths=true', ...args],
+      { timeout, maxBuffer }
     );
-    return { code: 0, stdout: stdout.trim(), stderr: stderr.trim() };
+    return { code: 0, stdout: stdout.trim(), stderr: stderr.trim(), timedOut: false, durationMs: Date.now() - started };
   } catch (err) {
-    const e = err as { code?: number; stdout?: string; stderr?: string };
+    const e = err as { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string; message?: string };
+    const timedOut = Boolean(e.killed && (e.signal === 'SIGTERM' || e.signal === 'SIGKILL')) || /timed out/i.test(String(e.message ?? ''));
+    const stderrText = String(e.stderr ?? '').trim() || (timedOut ? `Timed out after ${Math.round(timeout / 1000)}s` : String(e.message ?? '').trim());
     return {
       code: typeof e.code === 'number' ? e.code : 1,
       stdout: String(e.stdout ?? '').trim(),
-      stderr: String(e.stderr ?? '').trim(),
+      stderr: stderrText,
+      timedOut,
+      durationMs: Date.now() - started,
     };
   }
 }
@@ -307,25 +320,72 @@ export async function waitForGitLocksToClear(
   };
 }
 
+export interface GitFsckRepoResult {
+  code: number;
+  output: string;
+  timedOut: boolean;
+  durationMs: number;
+  externalWorktreeTarget?: string;
+}
+
 export async function runGitFsckTree(
   rootDir: string,
   repoRelPaths: string[],
-  gitBin: string
-): Promise<Record<string, { code: number; output: string }>> {
-  const results: Record<string, { code: number; output: string }> = {};
-  for (const rel of repoRelPaths) {
+  gitBin: string,
+  options?: {
+    timeoutMs?: number;
+    onRepoProgress?: (index: number, total: number, repoRelPath: string) => Promise<void> | void;
+  }
+): Promise<Record<string, GitFsckRepoResult>> {
+  const results: Record<string, GitFsckRepoResult> = {};
+  const fsckTimeout = options?.timeoutMs ?? 300_000;
+  const total = repoRelPaths.length;
+
+  for (let i = 0; i < total; i++) {
+    const rel = repoRelPaths[i]!;
+    await options?.onRepoProgress?.(i + 1, total, rel);
     const repoAbs = rel === '.' ? rootDir : path.join(rootDir, ...rel.split('/'));
-    if (!fs.existsSync(toLongPath(path.join(repoAbs, '.git')))) {
-      results[rel] = { code: 1, output: 'Missing .git directory/file in restored copy' };
+    const dotGitPath = path.join(repoAbs, '.git');
+    if (!fs.existsSync(toLongPath(dotGitPath))) {
+      results[rel] = {
+        code: 1,
+        output: 'Missing .git directory/file in restored copy',
+        timedOut: false,
+        durationMs: 0,
+      };
       continue;
     }
-    const revCount = await runGitReadOnly(repoAbs, ['rev-list', '--all', '--count'], gitBin);
+
+    // Handle external Git worktree / submodule pointer files whose gitdir lies outside the restored tree
+    const resolvedDotGit = await resolveDotGitDir(repoAbs);
+    if (resolvedDotGit?.isWorktree && !isPathInside(resolvedDotGit.gitDir, rootDir)) {
+      results[rel] = {
+        code: 0,
+        output: `Skipped fsck for external worktree/submodule pointer (gitdir: ${resolvedDotGit.gitDir})`,
+        timedOut: false,
+        durationMs: 0,
+        externalWorktreeTarget: resolvedDotGit.gitDir,
+      };
+      continue;
+    }
+
+    const revCount = await runGitReadOnly(repoAbs, ['rev-list', '--all', '--count'], gitBin, {
+      timeoutMs: 60_000,
+    });
     if (revCount.code === 0 && revCount.stdout === '0') {
-      results[rel] = { code: 0, output: 'empty repository' };
+      results[rel] = { code: 0, output: 'empty repository', timedOut: false, durationMs: revCount.durationMs };
       continue;
     }
-    const res = await runGitReadOnly(repoAbs, ['fsck', '--no-dangling', '--no-progress'], gitBin);
-    results[rel] = { code: res.code, output: [res.stdout, res.stderr].filter(Boolean).join('\n') };
+    const res = await runGitReadOnly(repoAbs, ['fsck', '--no-dangling', '--no-progress'], gitBin, {
+      timeoutMs: fsckTimeout,
+      maxBufferBytes: 16 * 1024 * 1024,
+    });
+    results[rel] = {
+      code: res.code,
+      output: [res.stdout, res.stderr].filter(Boolean).join('\n'),
+      timedOut: res.timedOut,
+      durationMs: res.durationMs,
+    };
   }
   return results;
 }

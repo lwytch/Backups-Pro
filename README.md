@@ -15,21 +15,22 @@ Cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and 
   - **Optional Git Bundle Supplement & Legacy Restore**: Supports encrypted `git bundle --all` supplements and restores legacy `.7z` / `.tar.aes` (`GPBK`) archives.
   - **`keyId` Fingerprinting & Emergency Recovery Kit**: Instantly detects passphrase mismatches across multiple machines.
 
-- **Multi-Cloud Sync + External USB Drive Identity + Cloud-to-Local Pull**
-  - Auto-detects **Google Drive**, **OneDrive Personal**, **OneDrive for Business**, **iCloud Drive**, **NordLocker**, and **Custom / NAS** folders using your already-signed-in desktop apps (zero OAuth tokens stored in Backup Bridge for Local → Cloud).
+- **Multi-Cloud Sync + External USB Drive Identity + Opt-In Audited Cloud-to-Local Pull**
+  - Auto-detects **Google Drive**, **OneDrive Personal**, **OneDrive for Business**, **Dropbox** (Windows & Linux), **iCloud Drive**, **NordLocker**, and **Custom / NAS** folders using your already-signed-in desktop apps (zero OAuth tokens stored in Backup Bridge for Local → Cloud).
   - **3-Tier External USB Drive Identity**: Tracks drives by Volume GUID/Serial + `<DriveRoot>\Backup-Bridge\.backup-bridge-drive.json` marker so Windows drive-letter swaps (`P:`, `E:`, `F:`) never break backups, and detached drives remain visible offline with overdue catch-up prompts.
-  - **Cloud-to-Local Pull (`rclone`)**: Stream cloud drives directly to external hard drives with `--backup-dir` versioning and **zero `C:` drive mirroring**.
+  - **Cloud-to-Local Pull (`rclone`, Disabled by Default)**: Opt-in, pull-only streaming of cloud drives straight to external hard drives with `--backup-dir` versioning, **zero `C:` drive mirroring**, exact command previews, and a local `rclone-audit.jsonl` activity trail.
 
-- **3-Machine Federated Fleet & Portable Encrypted Config Vault**
-  - Differentiates **Origin Machine**, **Origin Drive**, **Source Group**, and **Stored Destinations** across segregated Windows and Linux machines with conflict-free `_fleet/` heartbeats.
+- **Multi-Machine Federated Fleet & Portable Encrypted Config Vault**
+  - Differentiates **Origin Machine**, **Origin Drive**, **Source Group**, and **Stored Destinations** across unlimited Windows and Linux machines with conflict-free `_fleet/` heartbeats (including per-machine OS scheduled job status).
   - **Channel A — Destination Config Vault**: Automatically saves AEAD-encrypted `.bbcfg` config snapshots (last 5 revisions) to your cloud/external drives for offline recovery.
-  - **Channel B — Optional Private Config & Fleet Git Repo**: Automatically encrypts on push / decrypts on pull (plaintext NEVER touches the Git working tree), giving instant zero-knowledge 3-machine sync across Windows and Linux via your existing local `git` auth.
+  - **Channel B — Optional Private Config & Fleet Git Repo**: Automatically encrypts on push / decrypts & merges conflict-free on pull (plaintext NEVER touches the Git working tree), giving instant zero-knowledge multi-machine sync and unified per-machine schedule visibility across Windows and Linux via your existing local `git` auth.
 
-- **5-Layer Miss-Proof Scheduling, Git Safety & Developer GUI**
+- **5-Layer Miss-Proof Scheduling, Resumable Jobs, Git Safety & Developer GUI**
   - **Headless CLI** (`packages/cli`) runs via Windows Task Scheduler (Daily + Logon + Workstation Unlock + Retry) and Linux `systemd --user` timers / `cron` without launching the GUI.
+  - **Resumable Halfway Jobs**: Verified encrypted archives preserve a pending-delivery checkpoint (`backup-bridge resume`) if any destination fails/disconnects, and Plain File Copies reuse unchanged files from interrupted staging folders before final SHA-256 verification.
   - **Live External Schedule Inspector**: Reads real OS scheduler state (`LastTaskResult`, next run, broken paths, and legacy `GitProjectsSnapshotBackup` tasks).
-  - **Git-in-Use & Lock Protection**: Detects active `.git/index.lock` / merge / rebase / open IDE workspaces, retries transient locks, verifies with `git fsck`, and provides a read-only **Repositories Health** view.
-  - **Developer-First Desktop GUI** (`packages/desktop`): Dark/light precision UI, Command Palette (`Ctrl+K`), SVG cloud/drive logos, system tray, real-time terminal log drawer, and native completion/warning/failure OS toasts.
+  - **Git-in-Use & Lock Protection**: Detects active `.git/index.lock` / merge / rebase / open IDEs & GitHub Desktop, retries transient locks, verifies with `git fsck` (with per-repo diagnostic telemetry and Windows `core.longpaths=true`), and provides a read-only **Repositories Health** view.
+  - **Developer-First Desktop GUI** (`packages/desktop`): Dark/light precision UI, searchable in-app **Help & Guide**, Command Palette (`Ctrl+K`), SVG cloud/drive logos, Windows & Linux tray auto-start, real-time terminal log drawer, and native Windows/Linux start/completion/warning/failure OS toasts.
 
 ---
 
@@ -117,19 +118,20 @@ On Windows the app keeps your settings in `%APPDATA%\BackupBridge\profile.json` 
 | Command | Description |
 | :--- | :--- |
 | `backup-bridge run [--group <id>] [--force] [--scheduled]` | Run verified encrypted backup & distribute to destinations |
-| `backup-bridge dry-run [--group <id>]` | Preview files, Git locks, sizes, and destinations without writing |
+| `backup-bridge dry-run [--group <id>]` | Preview files, exclusions, Git locks, sizes, and destinations without writing |
+| `backup-bridge resume [--id <checkpointId>]` | Resume copying an already-verified pending archive to remaining destinations |
 | `backup-bridge status` | Show last run health, 3-2-1 compliance, and overdue alerts |
 | `backup-bridge backups list [--machine <name>]` | List snapshots with full Origin → Destination provenance |
 | `backup-bridge restore --archive <path> --dest <newDir> [--only <subpath>]` | Safely decrypt, verify hashes + `git fsck`, and restore into a new folder |
 | `backup-bridge verify --archive <path>` | Cryptographically verify an encrypted `.bbx` / `.7z` snapshot |
 | `backup-bridge passphrase set \| status \| recovery-kit` | Manage OS-stored passphrase & export printable offline recovery sheet |
 | `backup-bridge drives list \| register <root> --name <label>` | Manage 3-tier USB drive identity registry |
-| `backup-bridge destinations detect \| test` | Auto-detect & verify Google Drive, OneDrive, iCloud, NordLocker, USB |
+| `backup-bridge destinations detect \| test` | Auto-detect & verify Google Drive, OneDrive, Dropbox, iCloud, NordLocker, USB |
 | `backup-bridge repos health` | Read-only Git repo status (branch, dirty, unpushed, active locks, `fsck`) |
 | `backup-bridge schedule inspect \| sync \| test \| remove-legacy` | Inspect/repair live Windows Task Scheduler or Linux `systemd`/`cron` |
 | `backup-bridge config sync --push \| --pull \| restore --from <path>` | Sync or restore encrypted `.bbcfg` setup (Drive Vault or Private Config Git Repo) |
-| `backup-bridge fleet` | Display 3-machine fleet status across segregated Windows & Linux devices |
-| `backup-bridge cloud-pull run [--job <id>]` | Stream cloud drives to external hard drives via `rclone` with `--backup-dir` versioning |
+| `backup-bridge fleet` | Display multi-machine fleet & per-machine scheduled job status across Windows & Linux |
+| `backup-bridge cloud-pull run [--job <id>] \| remotes \| audit` | Opt-in audited one-way cloud pull via `rclone` with `--backup-dir` versioning |
 
 ---
 

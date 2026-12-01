@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Upgraded `git fsck` and content-verification telemetry to report exact failing repository paths, exit codes, timeouts, live-modified file hints, and accurate multi-root live-source comparisons; added `-c core.longpaths=true`, compact staging folder names, 5-minute per-repo `fsck` timeouts, GitHub Desktop detection, external worktree handling, and guaranteed zero exclusions inside `.git/` folders.
+- Fixed Windows & Linux tray sign-in auto-start persistence (`HKCU\...\Run` on Windows, `~/.config/autostart/backup-bridge.desktop` on Linux), checkbox styling/state sync in Automatic jobs, and native Windows/Linux OS toast popups when jobs start, complete, warn, or fail while minimized to the tray.
 - Fixed 7-Zip including excluded descendants and wrapping multiple source roots in an extra tar. Verification reports tree differences and checks available staging space. Background tool probes run with hidden Windows consoles.
 
 - Moved desktop backups into a background process so packing large archives keeps the window and tray responsive. Added scan and packing counters, interrupted-run reporting, a tray icon and a Windows Start menu shortcut installer.
@@ -16,6 +18,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Added
 
+- Searchable in-app **Help & Architecture Guide** (`packages/desktop/src/pages/HelpPage.tsx`) maintained via the new `help-page-sync` skill across `.agents/skills/` and `.claude/skills/`.
+- Opt-in Tool Security kill-switches (`toolSecurity.allowRclone`, `toolSecurity.allowRestic`, disabled by default and local per-machine) with pull-only `rclone` guardrails, exact command previews, `logs/rclone-audit.jsonl` audit log, CLI `cloud-pull audit`, and startup update notifications for installed tools.
+- Full **Dropbox** destination support on Windows & Linux (auto-detected via `info.json` and home folder, quick-add template, and Cloud-to-Local Pull provider).
+- **Resumable halfway jobs**: durable pending-delivery checkpoints for verified encrypted archives (`backup-bridge resume` + Dashboard Resume banner) and resumable staging for Plain File Copies (`.bb-resume-<group>` reusing matching files before full SHA-256 verification).
+- Per-machine scheduled job health in **Multi-Machine Fleet Status** (renamed from 3-Machine Fleet Status to support unlimited machines) and conflict-free ID/timestamp/tombstone merging (`mergeProfileConfigs`) during Private Config Git Repo sync.
+- Per-group exclusion toggle (`useDefaultExcludes`) and exclusion count telemetry in Dry Run and logs.
 - Added verified plain folder copies, per-group backup presets, automatic job management and notification controls, optional Windows tray startup, and software downloads with installed-version and update checks.
 - Unified cross-platform TypeScript monorepo (`packages/core`, `packages/cli`, `packages/desktop`) for Windows and Linux.
 - Native AEAD streaming encryption (`.tar.zst.bbx`, `.7z.bbx`, `.bbcfg`) using memory-hard `scrypt`/`argon2id` + `AES-256-GCM` with zero CLI password exposure, `keyId` fingerprint verification, split-volume support, and standalone offline decryptor (`scripts/decrypt-bbx.mjs`).

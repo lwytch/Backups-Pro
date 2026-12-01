@@ -4,8 +4,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFileAsync } from './process.js';
 import {
-  computeConfigHash,
   computeMachineHashForSync,
+  computeProfileHashForSync,
   saveMachineConfig,
   saveProfileConfig,
 } from './config.js';
@@ -60,6 +60,142 @@ export function encryptConfigBundle(bundle: ConfigVaultBundle, passphrase: strin
 export function decryptConfigBundle(ciphertext: Buffer, passphrase: string): ConfigVaultBundle {
   const { plaintext } = decryptBuffer(ciphertext, passphrase, BBCF_MAGIC);
   return JSON.parse(plaintext.toString('utf8')) as ConfigVaultBundle;
+}
+
+function isoTime(ts?: string): number {
+  if (!ts) return 0;
+  const parsed = Date.parse(ts);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mergeByKey<T>(
+  localItems: T[],
+  incomingItems: T[],
+  getKey: (item: T) => string,
+  tombstonePrefix: string,
+  deletedIds: Record<string, string>,
+  localDefaultTs: number,
+  incomingDefaultTs: number,
+  getItemTs: (item: T) => number
+): T[] {
+  const map = new Map<string, { item: T; ts: number }>();
+
+  for (const item of localItems) {
+    const key = getKey(item);
+    const ts = getItemTs(item) || localDefaultTs;
+    map.set(key, { item, ts });
+  }
+
+  for (const item of incomingItems) {
+    const key = getKey(item);
+    const ts = getItemTs(item) || incomingDefaultTs;
+    const existing = map.get(key);
+    if (!existing || ts >= existing.ts) {
+      map.set(key, { item, ts });
+    }
+  }
+
+  const out: T[] = [];
+  for (const [key, entry] of map.entries()) {
+    const deletedAt = isoTime(deletedIds[`${tombstonePrefix}:${key}`]);
+    if (deletedAt > 0 && deletedAt >= entry.ts) continue;
+    out.push(entry.item);
+  }
+  return out;
+}
+
+/**
+ * Conflict-free multi-machine profile merge.
+ * Combines sourceGroups, destinations, schedules, cloudPullJobs, and externalDrives by stable ID
+ * using timestamps & deletion tombstones so concurrent edits from Windows and Linux machines
+ * never overwrite each other. Machine-local bindings (`machine.json`) stay strictly per-machine,
+ * and local `toolSecurity` kill-switches (allowRclone/allowRestic) are never silently unlocked by a remote pull.
+ */
+export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfig): ProfileConfig {
+  const localTs = isoTime(local.updatedAt);
+  const incomingTs = isoTime(incoming.updatedAt);
+  const incomingIsNewer = incomingTs >= localTs;
+
+  const deletedIds: Record<string, string> = { ...(local.deletedIds ?? {}) };
+  for (const [k, ts] of Object.entries(incoming.deletedIds ?? {})) {
+    if (!deletedIds[k] || isoTime(ts) > isoTime(deletedIds[k])) {
+      deletedIds[k] = ts;
+    }
+  }
+
+  const sourceGroups = mergeByKey(
+    local.sourceGroups,
+    incoming.sourceGroups,
+    (g) => g.id,
+    'group',
+    deletedIds,
+    localTs,
+    incomingTs,
+    (g) => isoTime(g.updatedAt)
+  );
+  const destinations = mergeByKey(
+    local.destinations,
+    incoming.destinations,
+    (d) => d.id,
+    'dest',
+    deletedIds,
+    localTs,
+    incomingTs,
+    (d) => isoTime(d.updatedAt)
+  );
+  const schedules = mergeByKey(
+    local.schedules,
+    incoming.schedules,
+    (s) => s.id,
+    'sched',
+    deletedIds,
+    localTs,
+    incomingTs,
+    (s) => isoTime(s.updatedAt)
+  );
+  const cloudPullJobs = mergeByKey(
+    local.cloudPullJobs,
+    incoming.cloudPullJobs,
+    (j) => j.id,
+    'pull',
+    deletedIds,
+    localTs,
+    incomingTs,
+    (j) => isoTime(j.updatedAt)
+  );
+  const externalDrives = mergeByKey(
+    local.externalDrives,
+    incoming.externalDrives,
+    (d) => d.driveId,
+    'drive',
+    deletedIds,
+    localTs,
+    incomingTs,
+    (d) => isoTime(d.lastSeenAt ?? d.registeredAt)
+  );
+
+  const defaultExcludeDirectories = [...new Set([...local.defaultExcludeDirectories, ...incoming.defaultExcludeDirectories])];
+  const defaultExcludeFileNames = [...new Set([...local.defaultExcludeFileNames, ...incoming.defaultExcludeFileNames])];
+  const base = incomingIsNewer ? incoming : local;
+
+  return {
+    ...base,
+    updatedAt: new Date(Math.max(localTs, incomingTs, Date.now())).toISOString(),
+    deletedIds,
+    // Keep this machine's local tool security gates intact so another machine cannot silently unlock rclone/restic here.
+    toolSecurity: local.toolSecurity ?? {
+      allowRclone: false,
+      allowRestic: false,
+      rcloneReadOnlyPullOnly: true,
+    },
+    defaultExcludeDirectories,
+    defaultExcludeFileNames,
+    sourceGroups,
+    destinations,
+    schedules,
+    cloudPullJobs,
+    externalDrives,
+  };
 }
 
 /**
@@ -278,12 +414,42 @@ export async function pushConfigToPrivateGitRepo(
 
   await ensureConfigGitRepoCloned(config.machine.configGitRemoteUrl.trim(), repoDir, gitBin);
 
-  // Pull remote changes first (conflict-free rebase)
-  if (!options?.skipNetworkPush) {
-    await runGit(repoDir, ['pull', '--rebase', 'origin', 'main'], gitBin).catch(() => {});
+  // Conflict-free sync: fetch remote first and reset to origin/main before writing encrypted files,
+  // merging remote fleet-profile.bbcfg into local profile so binary .bbcfg files NEVER conflict in Git!
+  const syncWithRemoteBeforeWrite = async (): Promise<void> => {
+    if (options?.skipNetworkPush) return;
+    await runGit(repoDir, ['fetch', 'origin', 'main'], gitBin).catch(() => {});
+    const hasRemoteMain = await runGit(repoDir, ['rev-parse', '--verify', 'origin/main'], gitBin)
+      .then(() => true)
+      .catch(() => false);
+    if (hasRemoteMain) {
+      await runGit(repoDir, ['checkout', '-B', 'main', 'origin/main'], gitBin).catch(async () => {
+        await runGit(repoDir, ['reset', '--hard', 'origin/main'], gitBin).catch(() => {});
+      });
+    }
+  };
+
+  await syncWithRemoteBeforeWrite();
+
+  // Merge remote profile into local profile before encrypting so concurrent multi-machine edits combine cleanly
+  const remoteProfileFile = path.join(repoDir, 'config', 'fleet-profile.bbcfg');
+  if (fs.existsSync(remoteProfileFile)) {
+    try {
+      const remoteBundle = decryptConfigBundle(await fsp.readFile(remoteProfileFile), passphrase);
+      if (remoteBundle.profile) {
+        const remoteHash = computeProfileHashForSync(remoteBundle.profile);
+        const localHashBefore = computeProfileHashForSync(config.profile);
+        if (remoteHash !== localHashBefore && remoteHash !== config.machine.lastSyncedProfileHash) {
+          config.profile = mergeProfileConfigs(config.profile, remoteBundle.profile);
+          await saveProfileConfig(config.profile);
+        }
+      }
+    } catch {
+      // Remote profile unreadable with current key; proceed carefully
+    }
   }
 
-  const profileHash = computeConfigHash(config.profile);
+  const profileHash = computeProfileHashForSync(config.profile);
   const machineHash = computeMachineHashForSync(config.machine);
   const profileChanged = options?.force || profileHash !== config.machine.lastSyncedProfileHash;
   const machineChanged = options?.force || machineHash !== config.machine.lastSyncedMachineHash;
@@ -297,77 +463,96 @@ export async function pushConfigToPrivateGitRepo(
     };
   }
 
-  const configDir = path.join(repoDir, 'config');
-  const machinesDir = path.join(configDir, 'machines');
-  const fleetDir = path.join(repoDir, 'fleet');
-  await fsp.mkdir(machinesDir, { recursive: true });
-  await fsp.mkdir(fleetDir, { recursive: true });
+  const writeAndCommit = async (): Promise<string[]> => {
+    const configDir = path.join(repoDir, 'config');
+    const machinesDir = path.join(configDir, 'machines');
+    const fleetDir = path.join(repoDir, 'fleet');
+    await fsp.mkdir(machinesDir, { recursive: true });
+    await fsp.mkdir(fleetDir, { recursive: true });
 
-  const now = new Date().toISOString();
-  const machineSlug = `${sanitizeSlug(config.machine.machineName, 'machine', 24)}_${config.machine.machineId.slice(0, 8)}`;
-  const committedFiles: string[] = [];
+    const now = new Date().toISOString();
+    const machineSlug = `${sanitizeSlug(config.machine.machineName, 'machine', 24)}_${config.machine.machineId.slice(0, 8)}`;
+    const filesWritten: string[] = [];
 
-  if (profileChanged) {
-    const enc = encryptConfigBundle(
-      {
-        kind: 'fleet-profile',
-        schemaVersion: 2,
-        savedAt: now,
-        machineId: config.machine.machineId,
-        machineName: config.machine.machineName,
-        profile: config.profile,
-      },
-      passphrase
-    );
-    await writeFileAtomic(path.join(configDir, 'fleet-profile.bbcfg'), enc);
-    committedFiles.push('config/fleet-profile.bbcfg');
-  }
-
-  if (machineChanged) {
-    const enc = encryptConfigBundle(
-      {
-        kind: 'machine-bindings',
-        schemaVersion: 2,
-        savedAt: now,
-        machineId: config.machine.machineId,
-        machineName: config.machine.machineName,
-        machine: config.machine,
-      },
-      passphrase
-    );
-    await writeFileAtomic(path.join(machinesDir, `${machineSlug}.bbcfg`), enc);
-    committedFiles.push(`config/machines/${machineSlug}.bbcfg`);
-  }
-
-  if (fleetStatus) {
-    if (config.profile.configSync.gitRepo.encryptFleetStatus) {
+    if (profileChanged) {
       const enc = encryptConfigBundle(
         {
-          kind: 'fleet-status',
+          kind: 'fleet-profile',
           schemaVersion: 2,
           savedAt: now,
           machineId: config.machine.machineId,
           machineName: config.machine.machineName,
-          fleetStatus,
+          profile: config.profile,
         },
         passphrase
       );
-      await writeFileAtomic(path.join(fleetDir, `${machineSlug}.status.bbcfg`), enc);
-      // Remove any stale plaintext heartbeat if user switched to encrypted mode
-      await fsp.rm(path.join(fleetDir, `${machineSlug}.status.json`), { force: true }).catch(() => {});
-      committedFiles.push(`fleet/${machineSlug}.status.bbcfg`);
-    } else {
-      await writeFileAtomic(path.join(fleetDir, `${machineSlug}.status.json`), `${JSON.stringify(fleetStatus, null, 2)}\n`);
-      committedFiles.push(`fleet/${machineSlug}.status.json`);
+      await writeFileAtomic(path.join(configDir, 'fleet-profile.bbcfg'), enc);
+      filesWritten.push('config/fleet-profile.bbcfg');
     }
-  }
 
-  // Hard security gate before git add/commit/push
-  await assertRepoContainsOnlyCiphertextOrSafeMeta(repoDir);
+    if (machineChanged) {
+      const enc = encryptConfigBundle(
+        {
+          kind: 'machine-bindings',
+          schemaVersion: 2,
+          savedAt: now,
+          machineId: config.machine.machineId,
+          machineName: config.machine.machineName,
+          machine: config.machine,
+        },
+        passphrase
+      );
+      await writeFileAtomic(path.join(machinesDir, `${machineSlug}.bbcfg`), enc);
+      filesWritten.push(`config/machines/${machineSlug}.bbcfg`);
+    }
 
-  await runGit(repoDir, ['add', '-A'], gitBin);
-  const statusOut = await runGit(repoDir, ['status', '--porcelain'], gitBin);
-  if (!statusOut) {
+    if (fleetStatus) {
+      if (config.profile.configSync.gitRepo.encryptFleetStatus) {
+        const enc = encryptConfigBundle(
+          {
+            kind: 'fleet-status',
+            schemaVersion: 2,
+            savedAt: now,
+            machineId: config.machine.machineId,
+            machineName: config.machine.machineName,
+            fleetStatus,
+          },
+          passphrase
+        );
+        await writeFileAtomic(path.join(fleetDir, `${machineSlug}.status.bbcfg`), enc);
+        await fsp.rm(path.join(fleetDir, `${machineSlug}.status.json`), { force: true }).catch(() => {});
+        filesWritten.push(`fleet/${machineSlug}.status.bbcfg`);
+      } else {
+        await writeFileAtomic(path.join(fleetDir, `${machineSlug}.status.json`), `${JSON.stringify(fleetStatus, null, 2)}\n`);
+        filesWritten.push(`fleet/${machineSlug}.status.json`);
+      }
+    }
+
+    // Hard security gate before git add/commit/push
+    await assertRepoContainsOnlyCiphertextOrSafeMeta(repoDir);
+
+    await runGit(repoDir, ['add', '-A'], gitBin);
+    const statusOut = await runGit(repoDir, ['status', '--porcelain'], gitBin);
+    if (!statusOut) return [];
+
+    await runGit(
+      repoDir,
+      [
+        '-c',
+        'user.name=Backup Bridge Sync',
+        '-c',
+        'user.email=backup-bridge@users.noreply.github.com',
+        'commit',
+        '-m',
+        `chore(sync): encrypted update from ${config.machine.machineName}`,
+      ],
+      gitBin
+    );
+    return filesWritten;
+  };
+
+  let committedFiles = await writeAndCommit();
+  if (committedFiles.length === 0) {
     return {
       action: 'skipped-unchanged',
       committedFiles: [],
@@ -376,24 +561,31 @@ export async function pushConfigToPrivateGitRepo(
     };
   }
 
-  await runGit(
-    repoDir,
-    [
-      '-c',
-      'user.name=Backup Bridge Sync',
-      '-c',
-      'user.email=backup-bridge@users.noreply.github.com',
-      'commit',
-      '-m',
-      `chore(sync): encrypted update from ${config.machine.machineName}`,
-    ],
-    gitBin
-  );
   if (!options?.skipNetworkPush) {
-    await runGit(repoDir, ['push', '-u', 'origin', 'HEAD:main'], gitBin);
+    try {
+      await runGit(repoDir, ['push', '-u', 'origin', 'HEAD:main'], gitBin);
+    } catch {
+      // Another machine pushed concurrently — fetch, re-merge decrypted profile, re-encrypt, and retry once
+      await syncWithRemoteBeforeWrite();
+      if (fs.existsSync(remoteProfileFile)) {
+        try {
+          const latestRemote = decryptConfigBundle(await fsp.readFile(remoteProfileFile), passphrase);
+          if (latestRemote.profile) {
+            config.profile = mergeProfileConfigs(config.profile, latestRemote.profile);
+            await saveProfileConfig(config.profile);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      committedFiles = await writeAndCommit();
+      if (committedFiles.length > 0) {
+        await runGit(repoDir, ['push', '-u', 'origin', 'HEAD:main'], gitBin);
+      }
+    }
   }
 
-  config.machine.lastSyncedProfileHash = profileHash;
+  config.machine.lastSyncedProfileHash = computeProfileHashForSync(config.profile);
   config.machine.lastSyncedMachineHash = machineHash;
   await saveMachineConfig(config.machine);
 
@@ -428,7 +620,13 @@ export async function pullConfigFromPrivateGitRepo(
 
   if (!options?.skipNetworkPull) {
     await ensureConfigGitRepoCloned(config.machine.configGitRemoteUrl.trim(), repoDir, gitBin);
-    await runGit(repoDir, ['pull', '--rebase', 'origin', 'main'], gitBin).catch(() => {});
+    await runGit(repoDir, ['fetch', 'origin', 'main'], gitBin).catch(() => {});
+    const hasRemoteMain = await runGit(repoDir, ['rev-parse', '--verify', 'origin/main'], gitBin)
+      .then(() => true)
+      .catch(() => false);
+    if (hasRemoteMain) {
+      await runGit(repoDir, ['checkout', '-B', 'main', 'origin/main'], gitBin).catch(() => {});
+    }
   }
 
   let pulledProfileUpdated = false;
@@ -436,12 +634,13 @@ export async function pullConfigFromPrivateGitRepo(
   if (options?.applyFleetProfile && fs.existsSync(profileFile)) {
     const bundle = decryptConfigBundle(await fsp.readFile(profileFile), passphrase);
     if (bundle.profile) {
-      const incomingHash = computeConfigHash(bundle.profile);
-      const localHash = computeConfigHash(config.profile);
-      if (incomingHash !== localHash) {
-        await saveProfileConfig(bundle.profile);
-        config.profile = bundle.profile;
-        config.machine.lastSyncedProfileHash = incomingHash;
+      const localHashBefore = computeProfileHashForSync(config.profile);
+      const merged = mergeProfileConfigs(config.profile, bundle.profile);
+      const mergedHash = computeProfileHashForSync(merged);
+      if (mergedHash !== localHashBefore) {
+        await saveProfileConfig(merged);
+        config.profile = merged;
+        config.machine.lastSyncedProfileHash = mergedHash;
         await saveMachineConfig(config.machine);
         pulledProfileUpdated = true;
       }

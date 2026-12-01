@@ -66,6 +66,11 @@ export function createDefaultProfileConfig(): ProfileConfig {
     externalDriveStaleDays: 14,
     cpuPriority: 'below-normal',
     maxThreads: Math.max(1, Math.min(4, os.cpus().length)),
+    toolSecurity: {
+      allowRclone: false,
+      allowRestic: false,
+      rcloneReadOnlyPullOnly: true,
+    },
     notifications: {
       toastOnStart: false,
       desktopNoteOnWarning: true,
@@ -85,6 +90,7 @@ export function createDefaultProfileConfig(): ProfileConfig {
         enabled: true,
         format: 'tar-zst-bbx',
         includeGitHealth: true,
+        useDefaultExcludes: true,
         excludeDirectories: [],
         excludeFileNames: [],
         destinationIds: [],
@@ -164,6 +170,11 @@ export function computeConfigHash(value: unknown): string {
   return sha256Buffer(canonicalJson(value));
 }
 
+export function computeProfileHashForSync(profile: ProfileConfig): string {
+  const { updatedAt: _u, ...rest } = profile;
+  return computeConfigHash(rest);
+}
+
 export function computeMachineHashForSync(machine: MachineConfig): string {
   const { lastSyncedProfileHash: _p, lastSyncedMachineHash: _m, ...rest } = machine;
   return computeConfigHash(rest);
@@ -175,22 +186,28 @@ export async function loadAppConfig(): Promise<AppConfig> {
 
   let profile: ProfileConfig;
   if (fs.existsSync(dirs.profilePath)) {
+    const defaults = createDefaultProfileConfig();
     const raw = JSON.parse(await fsp.readFile(dirs.profilePath, 'utf8')) as Partial<ProfileConfig>;
     profile = {
-      ...createDefaultProfileConfig(),
+      ...defaults,
       ...raw,
+      toolSecurity: {
+        ...defaults.toolSecurity,
+        ...(raw.toolSecurity ?? {}),
+      },
       notifications: {
-        ...createDefaultProfileConfig().notifications,
+        ...defaults.notifications,
         ...(raw.notifications ?? {}),
       },
       configSync: {
-        ...createDefaultProfileConfig().configSync,
+        ...defaults.configSync,
         ...(raw.configSync ?? {}),
         gitRepo: {
-          ...createDefaultProfileConfig().configSync.gitRepo,
+          ...defaults.configSync.gitRepo,
           ...(raw.configSync?.gitRepo ?? {}),
         },
       },
+      deletedIds: raw.deletedIds ?? {},
     };
   } else {
     profile = createDefaultProfileConfig();
@@ -217,7 +234,11 @@ export async function loadAppConfig(): Promise<AppConfig> {
 export async function saveProfileConfig(profile: ProfileConfig): Promise<void> {
   const dirs = resolveAppDirectories();
   await ensureAppDirectories(dirs);
-  await writeFileAtomic(dirs.profilePath, `${JSON.stringify(profile, null, 2)}\n`, 0o600);
+  const toSave: ProfileConfig = {
+    ...profile,
+    updatedAt: profile.updatedAt ?? new Date().toISOString(),
+  };
+  await writeFileAtomic(dirs.profilePath, `${JSON.stringify(toSave, null, 2)}\n`, 0o600);
 }
 
 export async function saveMachineConfig(machine: MachineConfig): Promise<void> {

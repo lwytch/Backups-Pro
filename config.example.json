@@ -15,6 +15,11 @@
     "externalDriveStaleDays": 14,
     "cpuPriority": "below-normal",
     "maxThreads": 4,
+    "toolSecurity": {
+      "allowRclone": false,
+      "allowRestic": false,
+      "rcloneReadOnlyPullOnly": true
+    },
     "notifications": {
       "toastOnStart": false,
       "desktopNoteOnWarning": true,

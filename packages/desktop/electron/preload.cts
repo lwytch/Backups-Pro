@@ -26,6 +26,7 @@ const api = {
   software: (updates: boolean) => ipcRenderer.invoke('bb:software', updates),
   openSoftwareDownload: (id: string) => ipcRenderer.invoke('bb:software-download', id),
   startup: (enabled?: boolean) => ipcRenderer.invoke('bb:startup', enabled),
+  testToast: () => ipcRenderer.invoke('bb:test-toast'),
   syncSchedules: (schedules?: unknown) => ipcRenderer.invoke('bb:sync-schedules', schedules),
   inspectSchedules: () => ipcRenderer.invoke('bb:inspect-schedules'),
   testSchedule: (scheduleId: string) => ipcRenderer.invoke('bb:test-schedule', scheduleId),
@@ -37,6 +38,10 @@ const api = {
     ipcRenderer.invoke('bb:restore-vault-config', { filePath, applyToDisk }),
   cloudPullRemotes: () => ipcRenderer.invoke('bb:cloud-pull-remotes'),
   cloudPullRun: (jobId: string, dryRun = false) => ipcRenderer.invoke('bb:cloud-pull-run', { jobId, dryRun }),
+  rcloneAudit: () => ipcRenderer.invoke('bb:rclone-audit'),
+  listPendingDeliveries: () => ipcRenderer.invoke('bb:pending-deliveries'),
+  resumePendingDelivery: (checkpointId?: string) => ipcRenderer.invoke('bb:resume-pending-delivery', checkpointId),
+  discardPendingDelivery: (checkpointId: string) => ipcRenderer.invoke('bb:discard-pending-delivery', checkpointId),
   readLog: (logPath: string) => ipcRenderer.invoke('bb:read-log', logPath),
   openPath: (targetPath: string) => ipcRenderer.invoke('bb:open-path', targetPath),
   onLiveState: (cb: (state: unknown) => void) => {

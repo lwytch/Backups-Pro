@@ -10,14 +10,19 @@ import {
   Tray,
 } from 'electron';
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { WorkerResult } from './backup-worker.js';
 import {
   BackupCatalog,
+  buildLocalFleetStatus,
   software, checkSoftware, type SoftwareId, type ScheduleConfig,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
+  discardPendingDelivery,
   discoverGitRepos,
   evaluatePassphraseStrength,
   executeSafeRestore,
@@ -35,6 +40,8 @@ import {
   listConfigVaultRevisions,
   listEncryptedArchiveContents,
   listMountedVolumes,
+  listPendingDeliveries,
+  listRcloneAuditEntries,
   listRcloneRemotes,
   listRecentLogs,
   loadAppConfig,
@@ -48,6 +55,7 @@ import {
   resolveAppDirectories,
   resolveRegisteredExternalDrives,
   restoreConfigFromBbcfgFile,
+  resumePendingDelivery,
   runCloudPullJob,
   saveAppConfig,
   saveMasterPassphrase,
@@ -57,7 +65,14 @@ import {
   verifyEncryptedArchiveStream,
   type AppConfig,
   type BackupExecutionResult,
+  type CloudPullProvider,
 } from '@backup-bridge/core';
+
+const execFileAsync = promisify(execFile);
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('BackupBridge.Desktop');
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -82,14 +97,76 @@ function showWindow(): void {
 
 function showDesktopToast(title: string, body: string, severity: 'success' | 'warning' | 'error' | 'info' = 'info'): void {
   if (Notification.isSupported()) {
-    const n = new Notification({ title, body });
+    const n = new Notification({ title, body, icon: createTrayIcon() });
     n.on('click', () => {
-      mainWindow?.show();
-      mainWindow?.focus();
+      showWindow();
     });
     n.show();
   }
   mainWindow?.webContents.send('bb:toast', { title, body, severity, ts: new Date().toISOString() });
+}
+
+const WIN_RUN_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const WIN_RUN_VALUE_NAME = 'Backup Bridge';
+
+function getLinuxAutostartFile(): string {
+  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdgConfig, 'autostart', 'backup-bridge.desktop');
+}
+
+async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
+  if (process.platform === 'win32') {
+    const commandValue = `"${process.execPath}" "${app.getAppPath()}" --start-in-tray`;
+    if (typeof enabled === 'boolean') {
+      if (enabled) {
+        await execFileAsync(
+          'reg.exe',
+          ['add', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME, '/t', 'REG_SZ', '/d', commandValue, '/f'],
+          { windowsHide: true, timeout: 8000 }
+        );
+      } else {
+        await execFileAsync(
+          'reg.exe',
+          ['delete', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME, '/f'],
+          { windowsHide: true, timeout: 8000 }
+        ).catch(() => {});
+      }
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        'reg.exe',
+        ['query', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME],
+        { windowsHide: true, timeout: 8000 }
+      );
+      return stdout.includes(WIN_RUN_VALUE_NAME);
+    } catch {
+      return false;
+    }
+  }
+
+  // Linux XDG autostart (~/.config/autostart/backup-bridge.desktop)
+  const desktopFile = getLinuxAutostartFile();
+  if (typeof enabled === 'boolean') {
+    if (enabled) {
+      await fsp.mkdir(path.dirname(desktopFile), { recursive: true });
+      const content = [
+        '[Desktop Entry]',
+        'Type=Application',
+        'Version=1.0',
+        'Name=Backup Bridge',
+        'Comment=Encrypted backup engine and system tray monitor',
+        `Exec="${process.execPath}" "${app.getAppPath()}" --start-in-tray`,
+        'Terminal=false',
+        'Categories=Utility;Archiving;',
+        'X-GNOME-Autostart-enabled=true',
+        '',
+      ].join('\n');
+      await fsp.writeFile(desktopFile, content, 'utf8');
+    } else {
+      await fsp.rm(desktopFile, { force: true }).catch(() => {});
+    }
+  }
+  return fs.existsSync(desktopFile);
 }
 
 function createWindow(): void {
@@ -199,18 +276,43 @@ async function triggerBackupFromMain(opts: {
  * registered USB External Hard Drives being plugged in!
  */
 function startBackgroundMonitors(): void {
-  // Poll live headless run state every 2.5s
+  // Poll live run state every 2.5s and fire native Windows/Linux OS toasts when jobs start, complete, warn, or fail
   setInterval(async () => {
     try {
       const state = await readLiveRunState();
       mainWindow?.webContents.send('bb:live-state', state);
       tray?.setToolTip(`Backup Bridge — ${state.active || state.stage === 'error' ? state.message : 'Idle'}`.slice(0, 120));
 
-      // Detect headless background backup completion and alert user right inside GUI + OS toast!
+      const isManualGuiWorker = state.trigger === 'manual-gui';
+      // Job start toast (visible even when minimized to tray)
+      if (!lastObservedActive && state.active && state.runId && state.runId !== lastObservedRunId) {
+        const cfg = await loadAppConfig().catch(() => null);
+        if (cfg?.profile.notifications.toastOnStart && isManualGuiWorker) {
+          const jobName = cfg.profile.schedules.find((s) => s.id === state.scheduleId)?.name ?? state.sourceGroupName ?? 'Backup job';
+          showDesktopToast('Backup Bridge — Job Started', `${jobName}: ${state.message}`, 'info');
+        }
+      }
+
+      // Detect completion / warning / failure / interruption
       if (lastObservedActive && !state.active && state.runId && state.runId === lastObservedRunId) {
-        // The headless engine sends completion alerts. An interrupted worker cannot.
-        if (state.interrupted && (await loadAppConfig()).profile.notifications.toastOnFailure) {
-          showDesktopToast('Backup Bridge — Run interrupted', state.message, 'error');
+        const cfg = await loadAppConfig().catch(() => null);
+        const notifs = cfg?.profile.notifications;
+        if (state.interrupted) {
+          if (notifs?.toastOnFailure !== false) {
+            showDesktopToast('Backup Bridge — Run Interrupted', state.message, 'error');
+          }
+        } else if (isManualGuiWorker) {
+          if (state.stage === 'error') {
+            if (notifs?.toastOnFailure !== false) {
+              showDesktopToast('Backup Bridge — Backup Failed', state.message, 'error');
+            }
+          } else if (state.warnings.length > 0) {
+            if (notifs?.toastOnWarning !== false) {
+              showDesktopToast('Backup Bridge — Complete (With Warnings)', `${state.message} (${state.warnings[0]})`, 'warning');
+            }
+          } else if (notifs?.toastOnSuccess !== false) {
+            showDesktopToast('Backup Bridge — Backup Complete ✓', state.message, 'success');
+          }
         }
         mainWindow?.webContents.send('bb:catalog-updated');
       }
@@ -220,6 +322,25 @@ function startBackgroundMonitors(): void {
       // ignore poll errors
     }
   }, 2500);
+
+  // Quietly check for updates to installed optional tools (e.g. rclone / restic / git / 7-Zip) once shortly after startup
+  setTimeout(async () => {
+    try {
+      const cfg = await loadAppConfig();
+      const results = await checkSoftware(cfg.machine, true);
+      const outdated = results.filter((t) => t.installed && t.update === true);
+      if (outdated.length > 0) {
+        const names = outdated.map((t) => `${t.name} (${t.installed} → ${t.latest})`).join(', ');
+        showDesktopToast(
+          'Backup Bridge — Tool Update Available',
+          `Updates available for installed tool(s): ${names}. Open Software & downloads to review.`,
+          'info'
+        );
+      }
+    } catch {
+      // Offline or rate-limited — ignore quietly
+    }
+  }, 15_000);
 
   // Watch for registered external USB drives transitioning detached -> connected every 15s
   setInterval(async () => {
@@ -282,9 +403,15 @@ function registerIpcHandlers(): void {
       ]);
 
       const cred = await loadMasterPassphrase();
-      const [externalDrives, fleet] = await Promise.all([
+      const [externalDrives, fleet, pendingDeliveries, rcloneAudit] = await Promise.all([
         resolveRegisteredExternalDrives(config.profile.externalDrives, mountedVolumes),
-        collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase),
+        collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase, {
+          externalSchedules: schedules,
+          pullGitRepo: Boolean(config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPullOnStart),
+          keyIdHex: passStatus.keyIdHex,
+        }),
+        listPendingDeliveries(),
+        listRcloneAuditEntries(30),
       ]);
 
       const snapshots = catalog.listSnapshots({ limit: 150 });
@@ -303,6 +430,8 @@ function registerIpcHandlers(): void {
         externalDrives,
         fleet,
         externalSchedules: schedules,
+        pendingDeliveries,
+        rcloneAudit,
         recentLogs: logs,
         tools: { gitBin, sevenZipBin, resticBin, rcloneBin, nodeVersion: process.version },
       };
@@ -457,11 +586,17 @@ function registerIpcHandlers(): void {
     if (!Object.hasOwn(software, id)) throw new Error('Unknown software');
     await shell.openExternal(software[id].url);
   });
-  ipcMain.handle('bb:startup', (_event, enabled?: boolean) => {
-    if (process.platform !== 'win32') return false;
-    const options = { path: process.execPath, args: [app.getAppPath(), '--start-in-tray'], name: 'Backup Bridge' };
-    if (typeof enabled === 'boolean') app.setLoginItemSettings({ ...options, openAtLogin: enabled });
-    return app.getLoginItemSettings({ path: options.path, args: options.args }).openAtLogin;
+  ipcMain.handle('bb:startup', async (_event, enabled?: boolean) => {
+    return getOrSetTrayAutostart(enabled);
+  });
+
+  ipcMain.handle('bb:test-toast', (_event) => {
+    showDesktopToast(
+      'Backup Bridge — Notifications Ready ✓',
+      'Native OS alerts will pop up here when jobs start, finish, warn, or fail — even while minimized to the tray.',
+      'success'
+    );
+    return { ok: true };
   });
 
   ipcMain.handle('bb:sync-schedules', async (_ev, jobs?: ScheduleConfig[]) => {
@@ -477,8 +612,27 @@ function registerIpcHandlers(): void {
     const removed = previous.filter(s => !next.some(n => n.id === s.id)).map(s => ({ ...s, enabled: false }));
     const result = await syncSchedulesToOs([...next, ...removed], getCliEntryPath());
     if (jobs) {
-      config.profile.schedules = next;
+      const nowIso = new Date().toISOString();
+      const deletedIds = { ...(config.profile.deletedIds ?? {}) };
+      for (const r of removed) deletedIds[`sched:${r.id}`] = nowIso;
+      config.profile.deletedIds = deletedIds;
+      config.profile.schedules = next.map((j) => ({ ...j, updatedAt: nowIso }));
+      config.profile.updatedAt = nowIso;
       await saveAppConfig(config);
+    }
+    // Publish updated per-machine schedule status to fleet heartbeat / private config repo if configured
+    const cred = await loadMasterPassphrase();
+    if (cred && config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPushOnConfigChange) {
+      const catalog = new BackupCatalog();
+      try {
+        const extScheds = await inspectExternalSchedules(getCliEntryPath()).catch(() => []);
+        const passSt = await getPassphraseStatus();
+        const fleetStatus = buildLocalFleetStatus(config, catalog, passSt.keyIdHex, extScheds);
+        catalog.upsertFleetStatus(fleetStatus);
+        await pushConfigToPrivateGitRepo(config, cred.passphrase, fleetStatus).catch(() => {});
+      } finally {
+        catalog.close();
+      }
     }
     return result;
   });
@@ -499,10 +653,25 @@ function registerIpcHandlers(): void {
     const config = await loadAppConfig();
     const cred = await loadMasterPassphrase();
     if (!cred) throw new Error('Configure a master passphrase before syncing encrypted config.');
-    if (direction === 'push') {
-      return pushConfigToPrivateGitRepo(config, cred.passphrase, undefined, { force: true });
+    const catalog = new BackupCatalog();
+    try {
+      if (direction === 'push') {
+        const extScheds = await inspectExternalSchedules(getCliEntryPath()).catch(() => []);
+        const passSt = await getPassphraseStatus();
+        const fleetStatus = buildLocalFleetStatus(config, catalog, passSt.keyIdHex, extScheds);
+        catalog.upsertFleetStatus(fleetStatus);
+        return await pushConfigToPrivateGitRepo(config, cred.passphrase, fleetStatus, { force: true });
+      }
+      const res = await pullConfigFromPrivateGitRepo(config, cred.passphrase, { applyFleetProfile: Boolean(applyProfile) });
+      for (const st of res.discoveredFleetStatuses) {
+        if (st.machineId && st.machineId !== config.machine.machineId) {
+          catalog.upsertFleetStatus(st);
+        }
+      }
+      return res;
+    } finally {
+      catalog.close();
     }
-    return pullConfigFromPrivateGitRepo(config, cred.passphrase, { applyFleetProfile: Boolean(applyProfile) });
   });
 
   ipcMain.handle('bb:list-vault-revisions', async (_ev, dirPath: string) => {
@@ -517,11 +686,38 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('bb:cloud-pull-remotes', async () => {
     const config = await loadAppConfig();
-    return listRcloneRemotes(config.machine.rclonePath);
+    return listRcloneRemotes(config.machine.rclonePath, Boolean(config.profile.toolSecurity?.allowRclone));
   });
 
-  ipcMain.handle('bb:cloud-pull-guidance', async (_ev, provider: 'google-drive' | 'onedrive-personal' | 'onedrive-business' | 'icloud' | 'nordlocker') => {
+  ipcMain.handle('bb:cloud-pull-guidance', async (_ev, provider: CloudPullProvider) => {
     return getCloudPullProviderGuidance(provider);
+  });
+
+  ipcMain.handle('bb:rclone-audit', async () => {
+    return listRcloneAuditEntries(50);
+  });
+
+  ipcMain.handle('bb:pending-deliveries', async () => {
+    return listPendingDeliveries();
+  });
+
+  ipcMain.handle('bb:resume-pending-delivery', async (_ev, checkpointId?: string) => {
+    const res = await resumePendingDelivery(checkpointId);
+    showDesktopToast(
+      res.resumed > 0 ? 'Pending Delivery Resumed ✓' : 'Pending Delivery Still Waiting',
+      res.resumed > 0
+        ? `Delivered to ${res.syncedDestinations.join(', ')}. Remaining: ${res.remaining}.`
+        : res.warnings[0] ?? 'Target destination still offline.',
+      res.resumed > 0 ? 'success' : 'warning'
+    );
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
+  });
+
+  ipcMain.handle('bb:discard-pending-delivery', async (_ev, checkpointId: string) => {
+    await discardPendingDelivery(checkpointId);
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return { ok: true };
   });
 
   ipcMain.handle('bb:cloud-pull-run', async (_ev, payload: { jobId: string; dryRun?: boolean }) => {

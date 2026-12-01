@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  BackupCatalog,
+  buildLocalFleetStatus,
+  createDefaultMachineConfig,
+  createDefaultProfileConfig,
+  executeBackupRun,
+  listPendingDeliveries,
+  listRcloneAuditEntries,
+  loadAppConfig,
+  mergeProfileConfigs,
+  resumePendingDelivery,
+  runCloudPullJob,
+  runResticBackup,
+  saveAppConfig,
+  scanSourceRoots,
+  type AppConfig,
+  type ExternalScheduleInfo,
+} from '../index.js';
+
+test('rclone and restic are disabled by default and blocked with audit logging', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-tool-sec-'));
+  const prevHome = process.env.BACKUP_BRIDGE_HOME;
+  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+  try {
+    const config: AppConfig = {
+      profile: createDefaultProfileConfig(),
+      machine: createDefaultMachineConfig(),
+    };
+    assert.equal(config.profile.toolSecurity.allowRclone, false);
+    assert.equal(config.profile.toolSecurity.allowRestic, false);
+
+    const pullRes = await runCloudPullJob(
+      {
+        id: 'pull-test',
+        name: 'Test Cloud Pull',
+        enabled: true,
+        provider: 'dropbox',
+        rcloneRemote: 'dropbox:',
+        remoteSubpath: '',
+        targetDestinationId: 'dest-ext',
+        targetSubfolder: 'dropbox',
+        versionDeletedFiles: true,
+        encryptAtRest: false,
+      },
+      config,
+      { dryRun: true }
+    );
+    assert.equal(pullRes.success, false);
+    assert.equal(pullRes.blockedByPolicy, true);
+
+    const audit = await listRcloneAuditEntries(10);
+    assert.ok(audit.some((e) => e.jobId === 'pull-test' && e.status === 'blocked'));
+
+    await assert.rejects(
+      () =>
+        runResticBackup({
+          repoDir: path.join(tmp, 'restic-repo'),
+          sourcePaths: [tmp],
+          excludeDirs: [],
+          excludeFiles: [],
+          passphrase: 'test-passphrase-123456',
+          tags: ['test'],
+          destType: 'local-folder',
+          allowRestic: false,
+        }),
+      /disabled by Tool Security/
+    );
+  } finally {
+    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
+    else process.env.BACKUP_BRIDGE_HOME = prevHome;
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombstones, and protects local toolSecurity', () => {
+  const local = createDefaultProfileConfig();
+  local.updatedAt = '2026-12-01T10:00:00.000Z';
+  local.toolSecurity = { allowRclone: false, allowRestic: false, rcloneReadOnlyPullOnly: true };
+  local.destinations = [
+    {
+      id: 'dest-win-usb',
+      name: 'Windows USB',
+      type: 'external-drive',
+      enabled: true,
+      required: false,
+      subpath: 'Backup-Bridge',
+      retention: { mode: 'count', keepCount: 7 },
+      splitVolumeMb: 0,
+      encryptionOverride: 'inherit',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+    },
+    {
+      id: 'dest-old',
+      name: 'Old Dest',
+      type: 'local-folder',
+      enabled: true,
+      required: false,
+      subpath: 'Backup-Bridge',
+      retention: { mode: 'count', keepCount: 5 },
+      splitVolumeMb: 0,
+      encryptionOverride: 'inherit',
+      updatedAt: '2026-12-01T08:00:00.000Z',
+    },
+  ];
+
+  const incoming = createDefaultProfileConfig();
+  incoming.updatedAt = '2026-12-01T11:00:00.000Z';
+  incoming.toolSecurity = { allowRclone: true, allowRestic: true, rcloneReadOnlyPullOnly: false };
+  incoming.deletedIds = { 'dest:dest-old': '2026-12-01T11:00:00.000Z' };
+  incoming.destinations = [
+    {
+      id: 'dest-linux-dropbox',
+      name: 'Dropbox Linux',
+      type: 'dropbox',
+      enabled: true,
+      required: false,
+      subpath: 'Backup-Bridge',
+      retention: { mode: 'count', keepCount: 7 },
+      splitVolumeMb: 0,
+      encryptionOverride: 'inherit',
+      updatedAt: '2026-12-01T11:00:00.000Z',
+    },
+  ];
+
+  const merged = mergeProfileConfigs(local, incoming);
+  assert.ok(merged.destinations.some((d) => d.id === 'dest-win-usb'), 'Local destination preserved');
+  assert.ok(merged.destinations.some((d) => d.id === 'dest-linux-dropbox'), 'Incoming destination merged');
+  assert.ok(!merged.destinations.some((d) => d.id === 'dest-old'), 'Deleted tombstone respected');
+  // Local toolSecurity kill-switches must never be silently unlocked by remote pull
+  assert.equal(merged.toolSecurity.allowRclone, false);
+  assert.equal(merged.toolSecurity.allowRestic, false);
+});
+
+test('scanner never excludes directories inside .git while reporting excluded build directories', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-scan-dotgit-'));
+  try {
+    await fs.mkdir(path.join(tmp, 'repo-a', '.git', 'refs', 'heads', 'build'), { recursive: true });
+    await fs.mkdir(path.join(tmp, 'repo-a', 'build'), { recursive: true });
+    await fs.mkdir(path.join(tmp, 'repo-a', 'node_modules', 'pkg'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'repo-a', '.git', 'refs', 'heads', 'build', 'feature'), 'deadbeef\n');
+    await fs.writeFile(path.join(tmp, 'repo-a', 'build', 'artifact.bin'), 'ignored');
+    await fs.writeFile(path.join(tmp, 'repo-a', 'node_modules', 'pkg', 'index.js'), 'ignored');
+    await fs.writeFile(path.join(tmp, 'repo-a', 'src.ts'), 'export const x = 1;\n');
+
+    const scan = await scanSourceRoots([tmp], {
+      useExcludes: true,
+      excludeDirectories: ['build', 'node_modules'],
+      excludeFileNames: [],
+    });
+
+    const paths = new Set(scan.items.map((i) => i.relPath));
+    assert.ok(paths.has('repo-a/.git/refs/heads/build/feature'), 'Ref inside .git/refs/heads/build must NEVER be excluded');
+    assert.ok(!paths.has('repo-a/build/artifact.bin'), 'Normal build/ directory is excluded');
+    assert.ok(!paths.has('repo-a/node_modules/pkg/index.js'), 'node_modules/ directory is excluded');
+    assert.equal(scan.excludedDirCount, 2);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('pending delivery checkpoints resume verified archives and fleet status includes schedules', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-resume-fleet-'));
+  const prevHome = process.env.BACKUP_BRIDGE_HOME;
+  const prevPass = process.env.BACKUP_BRIDGE_PASSPHRASE;
+  const prevToasts = process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
+  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+  process.env.BACKUP_BRIDGE_PASSPHRASE = 'resume-strong-passphrase-2026!';
+  process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+
+  try {
+    const srcDir = path.join(tmp, 'src');
+    const onlineDst = path.join(tmp, 'online-dst');
+    const delayedDst = path.join(tmp, 'delayed-dst');
+    await fs.mkdir(srcDir, { recursive: true });
+    await fs.mkdir(onlineDst, { recursive: true });
+    await fs.writeFile(path.join(srcDir, 'important.txt'), 'resumable-data\n');
+
+    const cfg = await loadAppConfig();
+    cfg.machine.sourceBindings = { 'git-projects': [srcDir] };
+    cfg.machine.destinationBindings = {
+      'dest-online': onlineDst,
+      'dest-delayed': delayedDst, // Does not exist yet -> simulates offline drive!
+    };
+    cfg.profile.destinations = [
+      {
+        id: 'dest-online',
+        name: 'Online Cloud',
+        type: 'local-folder',
+        enabled: true,
+        required: false,
+        subpath: 'Backup-Bridge',
+        retention: { mode: 'count', keepCount: 5 },
+        splitVolumeMb: 0,
+        encryptionOverride: 'inherit',
+      },
+      {
+        id: 'dest-delayed',
+        name: 'Offline USB',
+        type: 'local-folder',
+        enabled: true,
+        required: false,
+        subpath: 'Backup-Bridge',
+        retention: { mode: 'count', keepCount: 5 },
+        splitVolumeMb: 0,
+        encryptionOverride: 'inherit',
+      },
+    ];
+    await saveAppConfig(cfg);
+
+    // Run 1: dest-delayed is offline -> creates a resumable pending checkpoint
+    await executeBackupRun({ trigger: 'manual-cli' });
+    const pendingBefore = await listPendingDeliveries();
+    assert.equal(pendingBefore.length, 1);
+    assert.deepEqual(pendingBefore[0]?.pendingDestinationIds, ['dest-delayed']);
+
+    // Now attach/create delayedDst and resume without re-scanning/re-encrypting!
+    await fs.mkdir(delayedDst, { recursive: true });
+    const resumed = await resumePendingDelivery();
+    assert.equal(resumed.resumed, 1);
+    assert.equal(resumed.remaining, 0);
+    assert.deepEqual(resumed.syncedDestinations, ['Offline USB']);
+
+    // Verify fleet status includes per-machine schedule status
+    const catalog = new BackupCatalog();
+    try {
+      const mockSchedules: ExternalScheduleInfo[] = [
+        {
+          id: 'BackupBridge-sched-nightly',
+          os: cfg.machine.os,
+          engine: cfg.machine.os === 'windows' ? 'windows-task-scheduler' : 'systemd-user',
+          taskName: cfg.machine.os === 'windows' ? 'BackupBridge-sched-nightly' : 'backup-bridge-sched-nightly.timer',
+          isManagedByBackupBridge: true,
+          isLegacyTask: false,
+          enabled: true,
+          state: 'Ready',
+          nextRunAt: '2026-12-02T01:30:00.000Z',
+          healthy: true,
+          issues: [],
+        },
+      ];
+      const fleet = buildLocalFleetStatus(cfg, catalog, 'abcd1234', mockSchedules);
+      assert.ok(fleet.schedules && fleet.schedules.length === 1);
+      assert.equal(fleet.schedules[0]?.registered, true);
+      assert.equal(fleet.schedules[0]?.healthy, true);
+    } finally {
+      catalog.close();
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
+    else process.env.BACKUP_BRIDGE_HOME = prevHome;
+    if (prevPass === undefined) delete process.env.BACKUP_BRIDGE_PASSPHRASE;
+    else process.env.BACKUP_BRIDGE_PASSPHRASE = prevPass;
+    if (prevToasts === undefined) delete process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
+    else process.env.BACKUP_BRIDGE_DISABLE_TOASTS = prevToasts;
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

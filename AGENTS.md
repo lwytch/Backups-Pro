@@ -7,9 +7,9 @@ This file is the **single source of truth** for all AI coding agents working in 
 **Backup Bridge** is a cross-platform (Windows & Linux) encrypted backup engine, headless CLI, and developer-styled Electron/React desktop application for Git repositories, local folders, cloud sync drives, and external USB drives.
 
 ### Monorepo Structure
-- `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/Restic/Bundle format drivers, opt-in verified plain folder copies for local/USB/NAS destinations, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`), 3-tier USB drive identity registry, cloud sync adapters, `rclone` cloud-to-local pull engine, conflict-free multi-machine fleet state, OS scheduler inspector/manager, and notification dispatcher.
+- `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/opt-in Restic/Bundle format drivers, opt-in verified resumable plain folder copies for local/USB/NAS destinations, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`) with conflict-free multi-machine profile merging, 3-tier USB drive identity registry, cloud sync adapters (including Dropbox on Windows & Linux), opt-in audited pull-only `rclone` cloud-to-local engine, unlimited multi-machine fleet & per-machine schedule status, resumable pending deliveries, OS scheduler inspector/manager, and cross-platform notification dispatcher.
 - `packages/cli`: Lightweight headless Node.js CLI invoked by terminals, Windows Task Scheduler, Linux `systemd --user` timers, or `cron` (never requires Electron/GUI).
-- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI. The Automatic jobs page registers the standalone Node CLI with the OS scheduler. Start-at-login controls the Windows tray independently. Software update checks use allowlisted upstream releases.
+- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI, in-app Help & Architecture Guide (`HelpPage.tsx`), and system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI. The Automatic jobs page registers the standalone Node CLI with the OS scheduler. Start-at-login controls Windows & Linux tray autostart independently. Software update checks use allowlisted upstream releases and opt-in kill-switches gate `rclone`/`restic`.
 - `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
 
 ## 2. Non-Negotiable Security & Privacy Invariants
@@ -43,9 +43,10 @@ npm run release:public       # Audit & export clean open-source release snapshot
 
 All agents MUST follow the shared skills in `.agents/skills/` (mirrored in `.claude/skills/`):
 
-1. **`feature-commit`** (`.agents/skills/feature-commit/SKILL.md`): After implementing ANY feature, fix, or refactor, ALWAYS run `npm run verify:all`, update `README.md` / `CHANGELOG.md` / `AGENTS.md` as needed, verify `git status` and `git diff --staged`, and create a clean Conventional Commit (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
+1. **`feature-commit`** (`.agents/skills/feature-commit/SKILL.md`): After implementing ANY feature, fix, or refactor, ALWAYS run `npm run verify:all`, update `README.md` / `CHANGELOG.md` / `AGENTS.md` / `HelpPage.tsx` as needed, verify `git status` and `git diff --staged`, and create a clean Conventional Commit (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
 2. **`docs-and-agents-sync`** (`.agents/skills/docs-and-agents-sync/SKILL.md`): Whenever commands, architecture, config schema, or agent workflows change, update `README.md`, `AGENTS.md`, `config.example.json`, and verify pointer parity in `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/backup-bridge.mdc`.
-3. **`security-audit`** (`.agents/skills/security-audit/SKILL.md`): Audit every crypto, credential, path, or destination change for secret leaks, PII leaks, CLI password exposure, path traversal, and cloud-sync guardrails.
+3. **`help-page-sync`** (`.agents/skills/help-page-sync/SKILL.md`): Whenever user-facing features, formats, security controls, cloud adapters, multi-machine sync, notifications, or CLI commands change, update the in-app Help & Guide (`packages/desktop/src/pages/HelpPage.tsx`) in the same commit.
+4. **`security-audit`** (`.agents/skills/security-audit/SKILL.md`): Audit every crypto, credential, path, tool-execution (`rclone`/`restic`), or destination change for secret leaks, PII leaks, CLI password exposure, path traversal, and cloud-sync guardrails.
 
 ## 5. Coding Conventions
 

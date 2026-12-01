@@ -22,6 +22,8 @@ import {
   inspectGitRepoHealth,
   listConfigVaultRevisions,
   listMountedVolumes,
+  listPendingDeliveries,
+  listRcloneAuditEntries,
   listRcloneRemotes,
   loadAppConfig,
   loadMasterPassphrase,
@@ -33,6 +35,7 @@ import {
   resolveAppDirectories,
   resolveRegisteredExternalDrives,
   restoreConfigFromBbcfgFile,
+  resumePendingDelivery,
   runCloudPullJob,
   saveAppConfig,
   saveMasterPassphrase,
@@ -74,6 +77,7 @@ Backup Bridge CLI (Headless Cross-Platform Engine)
 Usage:
   backup-bridge run [--groups id1,id2] [--force] [--scheduled] [--schedule-id <id>]
   backup-bridge dry-run [--groups id1,id2]
+  backup-bridge resume [--id <checkpointId>]
   backup-bridge status [--json]
   backup-bridge backups list [--machine <name>] [--limit <n>] [--json]
   backup-bridge restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
@@ -85,7 +89,7 @@ Usage:
   backup-bridge schedule inspect | sync | test <scheduleId> | remove-legacy
   backup-bridge config show | sync --push | sync --pull [--apply] | restore --from <bbcfg> [--apply]
   backup-bridge fleet [--json]
-  backup-bridge cloud-pull run [--job <id>] [--dry-run] | remotes
+  backup-bridge cloud-pull run [--job <id>] [--dry-run] | remotes | audit
   backup-bridge doctor
 `.trim());
 }
@@ -144,6 +148,11 @@ export async function runCli(argv: string[]): Promise<number> {
           console.log(
             `  Files: ${p.fileCount} | Dirs: ${p.directoryCount} | Repos: ${p.gitRepoCount} | Size: ${formatBytes(p.totalBytes)}`
           );
+          if (p.excludedDirCount > 0 || p.excludedFileCount > 0) {
+            console.log(
+              `  Excluded: ${p.excludedDirCount} build/dependency dir(s), ${p.excludedFileCount} file(s) (e.g. ${p.excludedSampleDirs.slice(0, 5).join(', ') || 'none'})`
+            );
+          }
           console.log(`  Unchanged since last verified: ${p.unchangedSinceLast ? 'YES (would skip)' : 'NO'}`);
           if (p.runningIdes.length > 0) console.log(`  Running IDEs: ${p.runningIdes.join(', ')}`);
           if (p.activeLockedRepos.length > 0) {
@@ -163,6 +172,19 @@ export async function runCli(argv: string[]): Promise<number> {
         for (const w of result.run.warnings) console.log(`  ! ${w}`);
       }
       return result.run.status === 'failed' ? 1 : 0;
+    }
+
+    case 'resume': {
+      const checkpointId = getFlag(allArgs, '--id');
+      const res = await resumePendingDelivery(checkpointId);
+      if (jsonMode) {
+        console.log(JSON.stringify(res, null, 2));
+        return 0;
+      }
+      console.log(`Resumed deliveries: ${res.resumed} | Remaining pending checkpoints: ${res.remaining}`);
+      if (res.syncedDestinations.length > 0) console.log(`Delivered to: ${res.syncedDestinations.join(', ')}`);
+      for (const w of res.warnings) console.log(`  ! ${w}`);
+      return res.remaining > 0 && res.resumed === 0 ? 1 : 0;
     }
 
     case 'status': {
@@ -525,23 +547,35 @@ export async function runCli(argv: string[]): Promise<number> {
       const catalog = new BackupCatalog();
       try {
         const cred = await loadMasterPassphrase();
-        const fleet = await collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase);
+        const externalSchedules = await inspectExternalSchedules(path.resolve(import.meta.dirname, 'index.js')).catch(() => []);
+        const fleet = await collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase, {
+          externalSchedules,
+          pullGitRepo: config.profile.configSync.gitRepo.enabled,
+        });
         if (jsonMode) {
           console.log(JSON.stringify(fleet, null, 2));
           return 0;
         }
         console.log(
           renderTable(
-            ['Machine', 'OS', 'Status', 'Last Backup', 'Snapshots', 'Key ID', 'Via'],
-            fleet.map((f) => [
-              f.machineName,
-              f.os,
-              f.lastRunStatus,
-              formatRelativeAge(f.lastSuccessfulBackupAt),
-              String(f.totalSnapshots),
-              f.keyId ?? '-',
-              f.discoveredVia ?? '-',
-            ])
+            ['Machine', 'OS', 'Status', 'Last Backup', 'Scheduled Jobs', 'Snapshots', 'Key ID', 'Via'],
+            fleet.map((f) => {
+              const scheds = f.schedules ?? [];
+              const enabledScheds = scheds.filter((s) => s.enabled);
+              const healthyScheds = enabledScheds.filter((s) => s.healthy);
+              const schedSummary =
+                enabledScheds.length === 0 ? '-' : `${healthyScheds.length}/${enabledScheds.length} OK`;
+              return [
+                f.machineName,
+                f.os,
+                f.lastRunStatus,
+                formatRelativeAge(f.lastSuccessfulBackupAt),
+                schedSummary,
+                String(f.totalSnapshots),
+                f.keyId ?? '-',
+                f.discoveredVia ?? '-',
+              ];
+            })
           )
         );
         return 0;
@@ -552,8 +586,36 @@ export async function runCli(argv: string[]): Promise<number> {
 
     case 'cloud-pull': {
       const config = await loadAppConfig();
+      if (sub === 'audit') {
+        const entries = await listRcloneAuditEntries(30);
+        if (jsonMode) {
+          console.log(JSON.stringify(entries, null, 2));
+          return 0;
+        }
+        if (entries.length === 0) {
+          console.log('No rclone activity recorded.');
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['Time', 'Job', 'Status', 'Mode', 'Source -> Target'],
+            entries.map((e) => [
+              e.ts.slice(0, 19).replace('T', ' '),
+              e.jobName,
+              e.status.toUpperCase(),
+              e.dryRun ? 'dry-run' : 'pull',
+              `${e.sourceSpec} -> ${e.targetPath || '-'}`,
+            ])
+          )
+        );
+        return 0;
+      }
       if (sub === 'remotes') {
-        const remotes = await listRcloneRemotes(config.machine.rclonePath);
+        if (!config.profile.toolSecurity?.allowRclone) {
+          console.log('rclone is disabled by Tool Security settings (enable allowRclone in config or Desktop GUI -> Software & Security).');
+          return 0;
+        }
+        const remotes = await listRcloneRemotes(config.machine.rclonePath, true);
         console.log(remotes.length ? remotes.join('\n') : 'No rclone remotes configured (run `rclone config`).');
         return 0;
       }
@@ -579,7 +641,7 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'doctor': {
       const config = await loadAppConfig();
       const dirs = resolveAppDirectories(config.machine.stagingPath);
-      const [pass, git, sevenZip, restic, rclone, freeStaging, detected, schedules] = await Promise.all([
+      const [pass, git, sevenZip, restic, rclone, freeStaging, detected, schedules, pending] = await Promise.all([
         getPassphraseStatus(),
         findGitExecutable(config.machine.gitPath),
         findSevenZipExecutable(config.machine.sevenZipPath),
@@ -588,6 +650,7 @@ export async function runCli(argv: string[]): Promise<number> {
         getAvailableDiskBytes(dirs.stagingDir),
         detectAvailableDestinations(),
         inspectExternalSchedules(),
+        listPendingDeliveries(),
       ]);
       const report = {
         node: process.version,
@@ -598,8 +661,10 @@ export async function runCli(argv: string[]): Promise<number> {
         stagingFreeBytes: freeStaging,
         passphrase: pass,
         tools: { git, sevenZip, restic, rclone },
+        toolSecurity: config.profile.toolSecurity,
         detectedDestinations: detected.length,
         osSchedules: schedules.length,
+        pendingDeliveries: pending.length,
       };
       if (jsonMode) {
         console.log(JSON.stringify(report, null, 2));
@@ -614,10 +679,11 @@ export async function runCli(argv: string[]): Promise<number> {
       console.log(`Passphrase:   ${pass.configured ? `SET (${pass.backend}, keyId=${pass.keyIdShort})` : 'NOT SET'}`);
       console.log(`Git:          ${git ?? 'missing'}`);
       console.log(`7-Zip:        ${sevenZip ?? 'optional (not found)'}`);
-      console.log(`Restic:       ${restic ?? 'optional (not found)'}`);
-      console.log(`Rclone:       ${rclone ?? 'optional (not found)'}`);
+      console.log(`Restic:       ${restic ?? 'optional (not found)'} [${config.profile.toolSecurity?.allowRestic ? 'ENABLED' : 'DISABLED by policy'}]`);
+      console.log(`Rclone:       ${rclone ?? 'optional (not found)'} [${config.profile.toolSecurity?.allowRclone ? 'ENABLED' : 'DISABLED by policy'}]`);
       console.log(`Destinations: ${detected.length} auto-detected on this machine`);
       console.log(`OS Schedules: ${schedules.length} task(s) detected`);
+      console.log(`Pending Jobs: ${pending.length} resumable delivery checkpoint(s)`);
       return 0;
     }
 

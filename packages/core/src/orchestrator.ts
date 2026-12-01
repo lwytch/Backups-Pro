@@ -44,15 +44,18 @@ import {
   isPathInside,
   resolveAppDirectories,
   sanitizeSlug,
+  toLongPath,
   writeFileAtomic,
 } from './paths.js';
 import { checkPlainDestination, copyPlainSnapshot } from './plain-copy.js';
 import { scanSourceRoots } from './scanner.js';
+import { inspectExternalSchedules } from './scheduler.js';
 import type {
   AppConfig,
   BackupRunRecord,
   DestinationCopyRecord,
   LiveRunState,
+  PendingDeliveryCheckpoint,
   RunStatus,
   RunTrigger,
   SafeManifest,
@@ -67,6 +70,7 @@ export interface BackupRunOptions {
   force?: boolean;
   scheduleId?: string;
   onProgress?: (state: LiveRunState) => void;
+  shouldSuppressOsToast?: () => boolean;
 }
 
 export interface DryRunGroupPreview {
@@ -77,6 +81,9 @@ export interface DryRunGroupPreview {
   directoryCount: number;
   symlinkCount: number;
   totalBytes: number;
+  excludedDirCount: number;
+  excludedFileCount: number;
+  excludedSampleDirs: string[];
   gitRepoCount: number;
   unreadableCount: number;
   activeLockedRepos: Array<{ repoPath: string; activeLocks: string[]; inProgressOps: string[] }>;
@@ -209,7 +216,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     await readLiveRunState(catalog);
     if (!dryRun) catalog.upsertRun(runRecord);
     await emitProgress('preflight', 5, 'Running pre-flight checks...');
-    if (!dryRun && config.profile.notifications.toastOnStart) {
+    if (!dryRun && config.profile.notifications.toastOnStart && !options.shouldSuppressOsToast?.()) {
       const job = config.profile.schedules.find(s => s.id === options.scheduleId);
       await dispatchBackupAlerts({ settings: config.profile.notifications, severity: 'info', machineName: config.machine.machineName,
         title: 'Backup Bridge started', body: job?.name ?? 'Manual backup', logPath: logger.logPath });
@@ -334,16 +341,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
       // 2. Scan source tree & compute content SHA-256
       await emitProgress('scanning', 25, `Scanning files in ${group.name}...`, runWarnings, group.name);
-      const excludeDirs = [...config.profile.defaultExcludeDirectories, ...group.excludeDirectories];
-      const excludeFiles = [...config.profile.defaultExcludeFileNames, ...group.excludeFileNames];
+      const useDefaultExcludes = group.useDefaultExcludes !== false;
+      const excludeDirs = [...(useDefaultExcludes ? config.profile.defaultExcludeDirectories : []), ...group.excludeDirectories];
+      const excludeFiles = [...(useDefaultExcludes ? config.profile.defaultExcludeFileNames : []), ...group.excludeFileNames];
       const scan = await scanSourceRoots(boundPaths, {
-        useExcludes: true,
+        useExcludes: excludeDirs.length > 0 || excludeFiles.length > 0,
         excludeDirectories: excludeDirs,
         excludeFileNames: excludeFiles,
         computeHashes: true,
         onProgress: (files, bytes, folder) => emitProgress('scanning', 25,
           `Scanned ${files.toLocaleString()} files · ${formatBytes(bytes)} read · ${folder}`, runWarnings, group.name),
       });
+      if (scan.excludedDirCount > 0 || scan.excludedFileCount > 0) {
+        logger.log(
+          'INFO',
+          `Exclusions applied for "${group.name}": skipped ${scan.excludedDirCount} excluded build/dependency folder(s) and ${scan.excludedFileCount} excluded file(s). Sample folders: ${scan.excludedSampleDirs.slice(0, 6).join(', ') || 'none'}`
+        );
+      }
 
       if (scan.unreadable.length > 0) {
         for (const u of scan.unreadable.slice(0, 20)) {
@@ -377,6 +391,9 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           directoryCount: scan.directoryCount,
           symlinkCount: scan.symlinkCount,
           totalBytes: scan.totalBytes,
+          excludedDirCount: scan.excludedDirCount,
+          excludedFileCount: scan.excludedFileCount,
+          excludedSampleDirs: scan.excludedSampleDirs,
           gitRepoCount: scan.gitRepoRelPaths.length,
           unreadableCount: scan.unreadable.length,
           activeLockedRepos: lockCheck.lockedRepos,
@@ -444,9 +461,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         );
       }
 
-      // Build archive ONCE in private staging (Archive-Once Fan-Out-Many)
+      // Build archive ONCE in private staging (Archive-Once Fan-Out-Many).
+      // Use compact staging directory names to preserve Windows MAX_PATH headroom during verification.
       const primaryFormat = group.format || config.profile.defaultFormat;
-      const workDir = path.join(dirs.stagingDir, `work-${crypto.randomUUID()}`);
+      const workDir = path.join(dirs.stagingDir, `w-${crypto.randomBytes(4).toString('hex')}`);
       await fsp.mkdir(workDir, { recursive: true });
 
       const originVol = await resolveOriginVolumeInfo(boundPaths[0]!, mountedVolumes);
@@ -493,14 +511,14 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             const extractionBytes = isSevenZip ? scan.totalBytes : 2 * scan.totalBytes;
             const needed = extractionBytes + (primaryFormat === '7z-aes256' ? 0 : created.archiveBytes);
             if (available !== null && available < needed) throw new Error(`Verification needs ${formatBytes(needed)} of free staging space; ${formatBytes(available)} available. Choose a larger staging drive.`);
-            const restoreDir = path.join(workDir, 'verify-extract');
+            const restoreDir = path.join(workDir, 'v');
             await emitProgress('verifying', 65, 'Extracting a temporary copy for verification', runWarnings, group.name);
             await extractEncryptedArchive({
               archivePath: created.primaryArchivePath,
               destDir: restoreDir,
               onProgress: percent => emitProgress('verifying', 65, `7-Zip verification extraction · ${percent}%`, runWarnings, group.name),
               passphrase,
-              workDir: path.join(workDir, 'verify-work'),
+              workDir: path.join(workDir, 'vw'),
               sevenZipPath: config.machine.sevenZipPath,
             });
             const restoredScan = await scanSourceRoots([restoreDir], {
@@ -513,20 +531,33 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             });
             if (restoredScan.contentSha256 !== scan.contentSha256) {
               const restoredByPath = new Map(restoredScan.items.map(item => [item.relPath, item]));
-              let missing = 0, changed = 0;
+              let missing = 0, changed = 0, liveModified = 0;
               const examples: string[] = [];
               for (const item of scan.items) {
                 const copy = restoredByPath.get(item.relPath);
-                if (!copy) { missing++; if (examples.length < 8) examples.push('Missing: ' + item.relPath); }
-                else if (copy.kind !== item.kind || copy.sha256 !== item.sha256 || copy.linkTarget !== item.linkTarget) {
-                  changed++; if (examples.length < 8) examples.push('Changed: ' + item.relPath);
+                if (!copy) {
+                  missing++;
+                  if (examples.length < 8) examples.push('Missing: ' + item.relPath);
+                } else if (copy.kind !== item.kind || copy.sha256 !== item.sha256 || copy.linkTarget !== item.linkTarget) {
+                  changed++;
+                  const curStat = item.kind === 'file' ? await fsp.lstat(toLongPath(item.absPath)).catch(() => null) : null;
+                  const modifiedLive = Boolean(
+                    curStat && (curStat.size !== item.size || Math.abs(curStat.mtimeMs - item.mtimeMs) > 50)
+                  );
+                  if (modifiedLive) liveModified++;
+                  if (examples.length < 8) {
+                    examples.push(`Changed${modifiedLive ? ' (modified live during run)' : ''}: ${item.relPath}`);
+                  }
                 }
                 restoredByPath.delete(item.relPath);
               }
               for (const name of restoredByPath.keys()) { if (examples.length >= 8) break; examples.push('Extra: ' + name); }
-              logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed, ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
+              const ideHint = liveModified > 0
+                ? ` ${liveModified} file(s) changed on disk while the backup ran (open IDE, build watcher, or GitHub Desktop).`
+                : '';
+              logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed (${liveModified} modified live), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
               throw new Error(
-                `Archive verification failed for "${group.name}": restored content hash mismatch (${restoredScan.fileCount} vs ${scan.fileCount} files). Nothing was uploaded.`
+                `Archive verification failed for "${group.name}": ${missing} missing, ${changed} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
               );
             }
             if (config.profile.requireGitFsck && scan.gitRepoRelPaths.length > 0) {
@@ -534,21 +565,65 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 throw new Error('Git is required to verify repository history (`requireGitFsck=true`).');
               }
               await emitProgress('verifying', 75, `Checking Git integrity in ${scan.gitRepoRelPaths.length} restored repositories`, runWarnings, group.name);
-              const restoreFsck = await runGitFsckTree(restoreDir, scan.gitRepoRelPaths, gitBin);
+              const restoreFsck = await runGitFsckTree(restoreDir, scan.gitRepoRelPaths, gitBin, {
+                onRepoProgress: (idx, total, rel) =>
+                  emitProgress('verifying', 75, `Checking Git integrity (${idx}/${total}): ${rel}`, runWarnings, group.name),
+              });
+              const externalWorktrees = Object.entries(restoreFsck).filter(([, r]) => r.externalWorktreeTarget);
+              if (externalWorktrees.length > 0) {
+                const msg = `Skipped git fsck on ${externalWorktrees.length} external worktree/submodule pointer(s): ${externalWorktrees.map(([rel]) => rel).join(', ')}`;
+                runWarnings.push(msg);
+                logger.log('WARN', msg);
+              }
               const damagedRepos = Object.entries(restoreFsck).filter(([, r]) => r.code !== 0);
               if (damagedRepos.length > 0) {
-                // Compare against live source to distinguish pre-existing repo damage vs archive corruption
+                // Map each restored relPath accurately back to its true live source directory (even with multiple bound roots)
+                const resolveLiveRepo = (rel: string): { baseDir: string; subRel: string } => {
+                  if (boundPaths.length === 1) return { baseDir: boundPaths[0]!, subRel: rel };
+                  for (let rIdx = 0; rIdx < scan.rootPrefixes.length; rIdx++) {
+                    const prefix = scan.rootPrefixes[rIdx]!;
+                    if (rel === prefix) return { baseDir: boundPaths[rIdx]!, subRel: '.' };
+                    if (rel.startsWith(`${prefix}/`)) {
+                      return { baseDir: boundPaths[rIdx]!, subRel: rel.slice(prefix.length + 1) };
+                    }
+                  }
+                  return { baseDir: boundPaths[0]!, subRel: rel };
+                };
+
                 let allAlreadyDamaged = true;
-                for (const [rel] of damagedRepos) {
-                  const srcBase = boundPaths.length === 1 ? boundPaths[0]! : path.dirname(boundPaths[0]!);
-                  const srcCheck = await runGitFsckTree(srcBase, [rel], gitBin);
-                  if (srcCheck[rel]?.code === 0) allAlreadyDamaged = false;
+                const failureSummaries: string[] = [];
+                for (const [rel, restoredRes] of damagedRepos) {
+                  const { baseDir, subRel } = resolveLiveRepo(rel);
+                  const srcCheckMap = await runGitFsckTree(baseDir, [subRel], gitBin);
+                  const srcRes = srcCheckMap[subRel];
+                  const firstDetail = (restoredRes.output || 'unknown error').split(/\r?\n/).find((l) => l.trim()) ?? 'unknown error';
+                  logger.log('ERROR', `git fsck failure in repo "${rel}"`, {
+                    repo: rel,
+                    restoredExitCode: restoredRes.code,
+                    restoredTimedOut: restoredRes.timedOut,
+                    restoredDurationMs: restoredRes.durationMs,
+                    restoredOutput: restoredRes.output.slice(0, 1500),
+                    liveSourceExitCode: srcRes?.code,
+                    liveSourceOutput: srcRes?.output?.slice(0, 500),
+                  });
+                  if (!srcRes || srcRes.code === 0) {
+                    allAlreadyDamaged = false;
+                    const reason = restoredRes.timedOut
+                      ? `timed out after ${Math.round(restoredRes.durationMs / 1000)}s`
+                      : firstDetail.slice(0, 180);
+                    failureSummaries.push(`${rel} (${reason})`);
+                  }
                 }
                 if (!allAlreadyDamaged) {
-                  throw new Error(`git fsck failed on restored copy for "${group.name}". Nothing was uploaded.`);
+                  throw new Error(
+                    `git fsck failed on ${failureSummaries.length} restored repo(s) in "${group.name}": ${failureSummaries.slice(0, 5).join('; ')}. Check the run log for full git fsck diagnostics. Nothing was uploaded.`
+                  );
                 }
                 gitFsckState = 'source-already-damaged';
-                runWarnings.push(`At least one Git repo in "${group.name}" was already damaged before backup (snapshot matches source).`);
+                const repoList = damagedRepos.map(([rel]) => rel).slice(0, 5).join(', ');
+                const msg = `Pre-existing Git repo damage detected in source (${repoList}) — restored copy matches source byte-for-byte.`;
+                runWarnings.push(msg);
+                logger.log('WARN', msg);
               } else {
                 gitFsckState = 'passed';
               }
@@ -699,7 +774,76 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             }
           }
 
-          // If ZERO destinations succeeded, preserve verified encrypted archive in local outbox
+          // If ANY archive target failed or was offline, preserve a resumable pending-delivery checkpoint
+          // so the user can resume copying the already-verified archive WITHOUT re-scanning or re-encrypting!
+          const pendingDestIds = copies
+            .filter((c) => c.status === 'failed' || c.status === 'offline-pending')
+            .map((c) => c.destinationId);
+          const completedDestIds = copies.filter((c) => c.status === 'synced').map((c) => c.destinationId);
+
+          if (archiveTargets.length > 0 && pendingDestIds.length > 0) {
+            const checkpointDir = path.join(dirs.pendingDeliveriesDir, snapId);
+            await fsp.mkdir(checkpointDir, { recursive: true });
+            const savedParts: string[] = [];
+            for (const partPath of created.outputFiles) {
+              const res = await copyVerifiedToDestination(partPath, checkpointDir, path.basename(partPath)).catch(() => null);
+              if (res) savedParts.push(res.finalPath);
+            }
+            const savedManifest = await copyVerifiedToDestination(manifestPath, checkpointDir, manifestName).catch(() => null);
+            if (savedParts.length === created.outputFiles.length && savedManifest) {
+              const checkpoint: PendingDeliveryCheckpoint = {
+                id: snapId,
+                snapshotId: snapId,
+                runId,
+                createdAt: safeManifest.createdAt,
+                sourceGroupId: group.id,
+                sourceGroupName: group.name,
+                archiveFiles: savedParts,
+                manifestFile: savedManifest.finalPath,
+                pendingDestinationIds: pendingDestIds,
+                completedDestinationIds: completedDestIds,
+                snapshot: {
+                  id: snapId,
+                  runId,
+                  createdAt: safeManifest.createdAt,
+                  machineId: config.machine.machineId,
+                  machineName: config.machine.machineName,
+                  os: config.machine.os,
+                  originVolumeId: originVol.originVolumeId,
+                  originVolumeLabel: originVol.originVolumeLabel,
+                  originPaths: boundPaths,
+                  sourceGroupId: group.id,
+                  sourceGroupName: group.name,
+                  format: safeManifest.format,
+                  encryption: safeManifest.encryption,
+                  keyId: safeManifest.keyId,
+                  archiveFile: primaryLeaf,
+                  splitParts: safeManifest.splitParts,
+                  archiveBytes: created.archiveBytes,
+                  archiveSha256: created.archiveSha256,
+                  contentSha256: scan.contentSha256,
+                  fileCount: scan.fileCount,
+                  directoryCount: scan.directoryCount,
+                  symlinkCount: scan.symlinkCount,
+                  totalBytes: scan.totalBytes,
+                  gitRepoCount: scan.gitRepoRelPaths.length,
+                  gitFsck: gitFsckState,
+                  verification: verificationKind,
+                  status: syncedCount === 0 ? 'partial' : 'warning',
+                  copies,
+                },
+              };
+              await writeFileAtomic(
+                path.join(dirs.pendingDeliveriesDir, `${snapId}.json`),
+                `${JSON.stringify(checkpoint, null, 2)}\n`
+              );
+              runWarnings.push(
+                `Verified archive preserved for resume (${pendingDestIds.length} destination(s) pending — click Resume Pending Delivery when target is ready).`
+              );
+            }
+          }
+
+          // If ZERO destinations succeeded, preserve verified encrypted archive in local outbox as well
           if (archiveTargets.length > 0 && syncedCount === 0) {
             for (const partPath of created.outputFiles) {
               await copyVerifiedToDestination(partPath, dirs.outboxDir, path.basename(partPath)).catch(() => {});
@@ -766,6 +910,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             tags: [config.machine.machineName, group.id],
             destType: dest.type,
             resticPath: config.machine.resticPath,
+            allowRestic: config.profile.toolSecurity?.allowRestic,
           });
           const storedAt = new Date().toISOString();
           const recordId = crypto.randomUUID();
@@ -796,9 +941,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       return { run: runRecord, snapshots: [], dryRunPreviews };
     }
 
-    // Write conflict-free Fleet Heartbeats + optional Private Config Git Repo encrypt-on-push
+    // Write conflict-free Fleet Heartbeats (including per-machine OS schedules) + optional Private Config Git Repo encrypt-on-push
     await emitProgress('config-sync', 92, 'Updating fleet heartbeats and encrypted config vault...', runWarnings);
-    const localFleet = buildLocalFleetStatus(config, catalog, keyIdHex);
+    const externalSchedules = await inspectExternalSchedules().catch(() => []);
+    const localFleet = buildLocalFleetStatus(config, catalog, keyIdHex, externalSchedules);
     catalog.upsertFleetStatus(localFleet);
 
     for (const dest of config.profile.destinations.filter((d) => heartbeatDestinations.has(d.id))) {
@@ -841,17 +987,19 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
     await emitProgress('done', 100, summary, runWarnings);
 
-    await dispatchBackupAlerts({
-      settings: config.profile.notifications,
-      severity: finalStatus === 'warning' ? 'warning' : 'success',
-      machineName: config.machine.machineName,
-      title:
-        finalStatus === 'warning'
-          ? 'Backup Bridge — Complete (With Warnings)'
-          : 'Backup Bridge — Backup Complete ✓',
-      body: finalStatus === 'warning' ? `${summary} (${runWarnings[0]})` : summary,
-      logPath: logger.logPath,
-    });
+    if (!options.shouldSuppressOsToast?.()) {
+      await dispatchBackupAlerts({
+        settings: config.profile.notifications,
+        severity: finalStatus === 'warning' ? 'warning' : 'success',
+        machineName: config.machine.machineName,
+        title:
+          finalStatus === 'warning'
+            ? 'Backup Bridge — Complete (With Warnings)'
+            : 'Backup Bridge — Backup Complete ✓',
+        body: finalStatus === 'warning' ? `${summary} (${runWarnings[0]})` : summary,
+        logPath: logger.logPath,
+      });
+    }
 
     return { run: runRecord, snapshots: createdSnapshots };
   } catch (err) {
@@ -864,14 +1012,16 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     runRecord.warnings = runWarnings;
     if (!dryRun) {
       catalog.upsertRun(runRecord);
-      await dispatchBackupAlerts({
-        settings: config.profile.notifications,
-        severity: 'error',
-        machineName: config.machine.machineName,
-        title: 'Backup Bridge — Backup Failed',
-        body: errMsg,
-        logPath: logger.logPath,
-      });
+      if (!options.shouldSuppressOsToast?.()) {
+        await dispatchBackupAlerts({
+          settings: config.profile.notifications,
+          severity: 'error',
+          machineName: config.machine.machineName,
+          title: 'Backup Bridge — Backup Failed',
+          body: errMsg,
+          logPath: logger.logPath,
+        });
+      }
     }
     throw err;
   } finally {
@@ -881,6 +1031,126 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     } finally {
       catalog.close();
     }
+  }
+}
+
+export async function listPendingDeliveries(): Promise<PendingDeliveryCheckpoint[]> {
+  const dirs = resolveAppDirectories();
+  if (!fs.existsSync(dirs.pendingDeliveriesDir)) return [];
+  const out: PendingDeliveryCheckpoint[] = [];
+  for (const name of await fsp.readdir(dirs.pendingDeliveriesDir)) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const parsed = JSON.parse(
+        await fsp.readFile(path.join(dirs.pendingDeliveriesDir, name), 'utf8')
+      ) as PendingDeliveryCheckpoint;
+      if (parsed.id && parsed.archiveFiles.every((f) => fs.existsSync(f))) {
+        out.push(parsed);
+      }
+    } catch {
+      // ignore corrupted checkpoint metadata
+    }
+  }
+  return out.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+}
+
+export async function discardPendingDelivery(checkpointId: string): Promise<void> {
+  const dirs = resolveAppDirectories();
+  const safeId = path.basename(checkpointId);
+  await fsp.rm(path.join(dirs.pendingDeliveriesDir, `${safeId}.json`), { force: true }).catch(() => {});
+  await fsp.rm(path.join(dirs.pendingDeliveriesDir, safeId), { recursive: true, force: true }).catch(() => {});
+}
+
+/**
+ * Resumes copying an already-verified encrypted archive to remaining pending/failed destinations
+ * without re-scanning, re-compressing, or re-verifying from scratch.
+ */
+export async function resumePendingDelivery(checkpointId?: string): Promise<{
+  resumed: number;
+  remaining: number;
+  syncedDestinations: string[];
+  warnings: string[];
+}> {
+  const pending = await listPendingDeliveries();
+  const targets = checkpointId ? pending.filter((p) => p.id === checkpointId) : pending;
+  if (targets.length === 0) {
+    return { resumed: 0, remaining: 0, syncedDestinations: [], warnings: ['No pending deliveries found.'] };
+  }
+
+  const config = await loadAppConfig();
+  const dirs = resolveAppDirectories(config.machine.stagingPath);
+  const catalog = new BackupCatalog(dirs.catalogDbPath);
+  const cred = await loadMasterPassphrase();
+  const mountedVolumes = await listMountedVolumes();
+  const syncedDestinations: string[] = [];
+  const warnings: string[] = [];
+  let resumed = 0;
+
+  try {
+    for (const cp of targets) {
+      const stillPending: string[] = [];
+      for (const destId of cp.pendingDestinationIds) {
+        const dest = config.profile.destinations.find((d) => d.id === destId);
+        if (!dest || !dest.enabled) continue;
+        const resolved = await resolveDestinationTarget(dest, config, cp.sourceGroupName, mountedVolumes);
+        if (!resolved.available || !resolved.targetDir || !resolved.backupBridgeRoot) {
+          stillPending.push(destId);
+          warnings.push(`${dest.name}: ${resolved.reasonIfUnavailable ?? 'still offline'}`);
+          continue;
+        }
+        try {
+          let verifiedSha = '';
+          for (const partPath of cp.archiveFiles) {
+            const res = await copyVerifiedToDestination(partPath, resolved.targetDir, path.basename(partPath));
+            if (!verifiedSha) verifiedSha = res.sha256;
+          }
+          if (fs.existsSync(cp.manifestFile)) {
+            await copyVerifiedToDestination(cp.manifestFile, resolved.targetDir, path.basename(cp.manifestFile));
+          }
+          await applyRetentionInDirectory(resolved.targetDir, dest.retention);
+          if (cred && config.profile.configSync.syncToDestinations) {
+            await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, cred.passphrase).catch(() => {});
+          }
+          catalog.upsertDestinationCopy({
+            id: `${cp.snapshotId}:${dest.id}`,
+            snapshotId: cp.snapshotId,
+            destinationId: dest.id,
+            destinationName: dest.name,
+            destinationType: dest.type,
+            driveId: dest.driveId,
+            mountPath: resolved.rootPath,
+            relativePath: path.posix.join(
+              sanitizeSlug(config.machine.machineName),
+              sanitizeSlug(cp.sourceGroupName),
+              path.basename(cp.archiveFiles[0]!)
+            ),
+            status: 'synced',
+            verifiedSha256: verifiedSha,
+            updatedAt: new Date().toISOString(),
+          });
+          syncedDestinations.push(dest.name);
+          cp.completedDestinationIds.push(destId);
+          resumed++;
+        } catch (err) {
+          stillPending.push(destId);
+          warnings.push(`${dest.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      if (stillPending.length === 0) {
+        await discardPendingDelivery(cp.id);
+      } else {
+        cp.pendingDestinationIds = stillPending;
+        await writeFileAtomic(
+          path.join(dirs.pendingDeliveriesDir, `${cp.id}.json`),
+          `${JSON.stringify(cp, null, 2)}\n`
+        );
+      }
+    }
+    const remaining = (await listPendingDeliveries()).length;
+    return { resumed, remaining, syncedDestinations, warnings };
+  } finally {
+    catalog.close();
   }
 }
 

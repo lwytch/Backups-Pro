@@ -14,6 +14,7 @@ import type {
   DestinationConfig,
   DestinationType,
   DetectedDestination,
+  RcloneAuditEntry,
   ResolvedExternalDrive,
 } from '@backup-bridge/core';
 import { ProviderLogo } from '../components/BrandLogos';
@@ -21,9 +22,10 @@ import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi, formatTimeAgo } from '../types/bridge';
 
 const CLOUD_TEMPLATES: Array<{ type: DestinationType; name: string; defaultSplitMb: number; hint: string }> = [
-  { type: 'google-drive', name: 'Google Drive', defaultSplitMb: 0, hint: 'Auto-detects Google Drive for Desktop (e.g. G:\\My Drive)' },
+  { type: 'google-drive', name: 'Google Drive', defaultSplitMb: 0, hint: 'Auto-detects Google Drive for Desktop (e.g. G:\\My Drive) or Linux custom sync folder' },
   { type: 'onedrive-personal', name: 'OneDrive Personal', defaultSplitMb: 0, hint: 'Files On-Demand safe — never hydrates old archives' },
   { type: 'onedrive-business', name: 'OneDrive for Business', defaultSplitMb: 0, hint: 'Supports multi-tenant business sync folders' },
+  { type: 'dropbox', name: 'Dropbox', defaultSplitMb: 0, hint: 'Auto-detects Windows & Linux Dropbox desktop folders (zero OAuth stored in Backup Bridge)' },
   { type: 'icloud', name: 'iCloud Drive', defaultSplitMb: 500, hint: '500 MB split volumes recommended for iCloud reliability' },
   { type: 'nordlocker', name: 'NordLocker', defaultSplitMb: 0, hint: 'Detects locked vault; keeps Backup Bridge encryption ON' },
   { type: 'local-folder', name: 'Custom Local / NAS', defaultSplitMb: 0, hint: 'Any local folder, SMB share, or Linux mount point' },
@@ -33,10 +35,11 @@ export const DestinationsPage: React.FC<{
   config: AppConfig;
   externalDrives: ResolvedExternalDrive[];
   rcloneAvailable: boolean;
+  rcloneAudit: RcloneAuditEntry[];
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onRefresh: () => Promise<void>;
   onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, externalDrives, rcloneAvailable, onSaveConfig, onRefresh, onToast }) => {
+}> = ({ config, externalDrives, rcloneAvailable, rcloneAudit, onSaveConfig, onRefresh, onToast }) => {
   const [detected, setDetected] = useState<DetectedDestination[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [driveNickname, setDriveNickname] = useState('');
@@ -61,6 +64,7 @@ export const DestinationsPage: React.FC<{
 
   const addDestination = async (type: DestinationType, name: string, rootPath?: string, splitMb = 0) => {
     const id = `dest-${type}-${Date.now().toString(36).slice(-4)}`;
+    const nowIso = new Date().toISOString();
     const newDest: DestinationConfig = {
       id,
       name,
@@ -74,10 +78,12 @@ export const DestinationsPage: React.FC<{
           : { mode: 'count', keepCount: 7 },
       splitVolumeMb: splitMb,
       encryptionOverride: 'inherit',
+      updatedAt: nowIso,
     };
     const next: AppConfig = {
       profile: {
         ...config.profile,
+        updatedAt: nowIso,
         destinations: [...config.profile.destinations, newDest],
       },
       machine: {
@@ -107,10 +113,12 @@ export const DestinationsPage: React.FC<{
   };
 
   const updateDest = async (id: string, patch: Partial<DestinationConfig>, pathBinding?: string) => {
+    const nowIso = new Date().toISOString();
     const next: AppConfig = {
       profile: {
         ...config.profile,
-        destinations: config.profile.destinations.map((d) => (d.id === id ? { ...d, ...patch } : d)),
+        updatedAt: nowIso,
+        destinations: config.profile.destinations.map((d) => (d.id === id ? { ...d, ...patch, updatedAt: nowIso } : d)),
       },
       machine:
         pathBinding !== undefined
@@ -124,11 +132,14 @@ export const DestinationsPage: React.FC<{
   };
 
   const deleteDest = async (id: string) => {
+    const nowIso = new Date().toISOString();
     const bindings = { ...config.machine.destinationBindings };
     delete bindings[id];
     const next: AppConfig = {
       profile: {
         ...config.profile,
+        updatedAt: nowIso,
+        deletedIds: { ...(config.profile.deletedIds ?? {}), [`dest:${id}`]: nowIso },
         destinations: config.profile.destinations.filter((d) => d.id !== id),
       },
       machine: { ...config.machine, destinationBindings: bindings },
@@ -236,7 +247,7 @@ export const DestinationsPage: React.FC<{
       )}
 
       {/* Quick Add Cloud Provider Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
         {CLOUD_TEMPLATES.map((tpl) => (
           <button
             key={tpl.type}
@@ -410,13 +421,44 @@ export const DestinationsPage: React.FC<{
           <div className="flex items-center gap-2.5">
             <CloudDownload className="h-5 w-5 text-sky-400" />
             <div>
-              <h2 className="text-sm font-semibold">Cloud-to-Local Pull (Zero C: Mirroring)</h2>
+              <h2 className="text-sm font-semibold">Cloud-to-Local Pull (Zero C: Mirroring · Opt-In Audited rclone)</h2>
               <p className="text-[11px] text-slate-400">
-                Stream Google Drive, OneDrive Personal/Business, or iCloud directly to an External Hard Drive via `rclone` with `--backup-dir` deleted-file versioning
+                Streams Google Drive, OneDrive, Dropbox, or iCloud straight from the cloud API over TLS to an External HDD via `rclone` with `--backup-dir` versioning (never syncs through `C:` and never runs automatically unless you invoke or schedule it).
               </p>
             </div>
           </div>
-          <StatusBadge label={rcloneAvailable ? 'rclone READY' : 'rclone NOT INSTALLED'} tone={rcloneAvailable ? 'emerald' : 'amber'} />
+          <div className="flex items-center gap-2">
+            <StatusBadge
+              label={config.profile.toolSecurity.allowRclone ? 'rclone ENABLED' : 'rclone DISABLED (Safe)'}
+              tone={config.profile.toolSecurity.allowRclone ? 'amber' : 'emerald'}
+            />
+            <StatusBadge label={rcloneAvailable ? 'Binary Found' : 'Not Installed'} tone={rcloneAvailable ? 'sky' : 'slate'} dot={false} />
+          </div>
+        </div>
+
+        {/* Security Kill-Switch right here so user can toggle rclone on ONLY when needed */}
+        <div className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.profile.toolSecurity.allowRclone}
+              onChange={(e) =>
+                void onSaveConfig({
+                  ...config,
+                  profile: {
+                    ...config.profile,
+                    toolSecurity: { ...config.profile.toolSecurity, allowRclone: e.target.checked },
+                  },
+                })
+              }
+            />
+            <span>
+              <strong>Allow rclone execution on {config.machine.machineName}</strong> (strictly one-way Cloud → Local pull only; keep OFF unless actively pulling)
+            </span>
+          </label>
+          <span className="text-[10px] font-mono text-slate-400">
+            Every command is recorded in local logs/rclone-audit.jsonl
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
@@ -434,6 +476,7 @@ export const DestinationsPage: React.FC<{
             <option value="google-drive">Google Drive (A+ rclone)</option>
             <option value="onedrive-personal">OneDrive Personal (A+ rclone)</option>
             <option value="onedrive-business">OneDrive Business (A+ rclone)</option>
+            <option value="dropbox">Dropbox (A+ rclone)</option>
             <option value="icloud">iCloud Drive (Experimental 2FA)</option>
             <option value="nordlocker">NordLocker (Unlocked Local Only)</option>
           </select>
@@ -468,35 +511,79 @@ export const DestinationsPage: React.FC<{
 
         {config.profile.cloudPullJobs.length > 0 && (
           <div className="space-y-2">
-            {config.profile.cloudPullJobs.map((job) => (
-              <div key={job.id} className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2.5">
-                  <ProviderLogo type={job.provider} className="h-5 w-5" />
-                  <div>
-                    <div className="font-semibold">{job.name}</div>
-                    <div className="text-[11px] font-mono text-slate-400">
-                      {job.rcloneRemote} → Backup-Bridge/Cloud-Pull/{job.targetSubfolder} (versioned={String(job.versionDeletedFiles)})
+            {config.profile.cloudPullJobs.map((job) => {
+              const remoteClean = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
+              const cmdPreview = `rclone sync ${remoteClean}${job.remoteSubpath || ''} <ExternalDrive>/Backup-Bridge/Cloud-Pull/${job.targetSubfolder}/current --transfers 4 --checkers 8${job.versionDeletedFiles ? ' --backup-dir .../versions/<stamp>' : ''}`;
+              return (
+                <div key={job.id} className="bb-elevated rounded-lg p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <ProviderLogo type={job.provider} className="h-5 w-5" />
+                      <div>
+                        <div className="font-semibold">{job.name}</div>
+                        <div className="text-[11px] font-mono text-slate-400">
+                          {job.rcloneRemote} → Backup-Bridge/Cloud-Pull/{job.targetSubfolder} (versioned={String(job.versionDeletedFiles)})
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        disabled={!config.profile.toolSecurity.allowRclone}
+                        onClick={() => void runPullJob(job.id, true)}
+                        className="rounded border border-slate-700 px-2.5 py-1 text-[11px] font-mono hover:bg-slate-800 disabled:opacity-40"
+                      >
+                        Dry Run
+                      </button>
+                      <button
+                        disabled={!config.profile.toolSecurity.allowRclone}
+                        onClick={() => void runPullJob(job.id, false)}
+                        className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-mono text-sky-300 hover:bg-sky-500/20 disabled:opacity-40 flex items-center gap-1"
+                      >
+                        <Play className="h-3 w-3" /> Pull Now
+                      </button>
                     </div>
                   </div>
+                  <div className="text-[10px] font-mono text-slate-500 bg-slate-950/60 rounded px-2 py-1 break-all">
+                    Exact command: {cmdPreview}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => void runPullJob(job.id, true)}
-                    className="rounded border border-slate-700 px-2.5 py-1 text-[11px] font-mono hover:bg-slate-800"
-                  >
-                    Dry Run
-                  </button>
-                  <button
-                    onClick={() => void runPullJob(job.id, false)}
-                    className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-mono text-sky-300 hover:bg-sky-500/20 flex items-center gap-1"
-                  >
-                    <Play className="h-3 w-3" /> Pull Now
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
+
+        {/* Recent rclone Activity Audit Log */}
+        <details className="bb-elevated rounded-lg p-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-300">
+            rclone Activity Audit Log ({rcloneAudit.length} recent record(s))
+          </summary>
+          {rcloneAudit.length === 0 ? (
+            <p className="mt-2 text-[11px] font-mono text-slate-500">
+              No rclone invocations recorded on this machine.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto font-mono text-[10px]">
+              {rcloneAudit.map((entry, idx) => (
+                <div key={idx} className="border-b border-slate-800/80 pb-1.5 space-y-0.5">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span className="text-slate-200">
+                      [{entry.status.toUpperCase()}] {entry.jobName} ({entry.dryRun ? 'dry-run' : 'pull'})
+                    </span>
+                    <span className="text-slate-500">{entry.ts.slice(0, 19).replace('T', ' ')}</span>
+                  </div>
+                  <div className="text-slate-400 break-all">
+                    {entry.command} {entry.args.join(' ')}
+                  </div>
+                  {(entry.error || entry.summary) && (
+                    <div className={entry.error ? 'text-rose-300' : 'text-emerald-300'}>
+                      {entry.error || entry.summary}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </details>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  BookOpen,
   CalendarClock, Download,
   Cloud,
   Command,
@@ -18,13 +19,14 @@ import { ToastContainer } from './components/ToastContainer';
 import { BackupsPage } from './pages/BackupsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DestinationsPage } from './pages/DestinationsPage';
+import { HelpPage } from './pages/HelpPage';
 import { RestoreSettingsPage } from './pages/RestoreSettingsPage';
 import { SoftwarePage } from './pages/SoftwarePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
 import type { BootstrapPayload, UiToast } from './types/bridge';
 
-type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'schedules' | 'software' | 'settings';
+type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'schedules' | 'software' | 'settings' | 'help';
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('dashboard');
@@ -49,7 +51,9 @@ export const App: React.FC = () => {
 
   const refresh = useCallback(async () => {
     if (!window.backupBridge) {
-      setError('Electron IPC bridge not detected. Launch via `npm run dev:desktop` or the installed Backup Bridge desktop app.');
+      setError(
+        'Backup Bridge is a local desktop application (not a browser website). Launch it with `npm start` or `npm run dev:desktop`, or open Backup Bridge from your Start menu / system tray.'
+      );
       return;
     }
     try {
@@ -117,6 +121,7 @@ export const App: React.FC = () => {
         setData((prev) => (prev ? { ...prev, config: next } : prev));
       } catch (err) {
         pushToast('Configuration Rejected', err instanceof Error ? err.message : String(err), 'error');
+        throw err;
       }
     },
     [pushToast]
@@ -141,7 +146,12 @@ export const App: React.FC = () => {
       const res = await window.backupBridge.runBackup({ dryRun: true });
       const totalFiles = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.fileCount, 0);
       const totalRepos = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.gitRepoCount, 0);
-      pushToast('Dry Run Passed ✓', `Ready to snapshot ${totalFiles} file(s) across ${totalRepos} Git repo(s).`, 'success');
+      const excludedDirs = (res.dryRunPreviews ?? []).reduce((s, p) => s + (p.excludedDirCount ?? 0), 0);
+      pushToast(
+        'Dry Run Passed ✓',
+        `Ready to snapshot ${totalFiles.toLocaleString()} file(s) across ${totalRepos} Git repo(s)${excludedDirs > 0 ? ` (${excludedDirs} rebuildable build/dep folders excluded)` : ''}.`,
+        'success'
+      );
       await refresh();
     } catch (err) {
       pushToast('Dry Run Failed', err instanceof Error ? err.message : String(err), 'error');
@@ -175,8 +185,9 @@ export const App: React.FC = () => {
       { id: 'nav-src', label: 'Go to Sources & Repo Health', category: 'Navigate', run: () => setTab('sources') },
       { id: 'nav-dst', label: 'Go to Destinations & Cloud Pull', category: 'Navigate', run: () => setTab('destinations') },
       { id: 'nav-sch', label: 'Manage automatic jobs', category: 'Navigate', run: () => setTab('schedules') },
-      { id: 'nav-tools', label: 'Software & downloads', category: 'Navigate', run: () => setTab('software') },
+      { id: 'nav-tools', label: 'Software, Security & Downloads', category: 'Navigate', run: () => setTab('software') },
       { id: 'nav-set', label: 'Go to Restore Wizard & Vault', category: 'Navigate', run: () => setTab('settings') },
+      { id: 'nav-help', label: 'Open Help & Architecture Guide', category: 'Navigate', run: () => setTab('help') },
     ],
     [handleDryRun, handleRunBackup, theme]
   );
@@ -187,8 +198,9 @@ export const App: React.FC = () => {
     { id: 'sources', label: 'Sources & Git', icon: <FolderGit2 className="h-4 w-4" /> },
     { id: 'destinations', label: 'Destinations', icon: <Cloud className="h-4 w-4" /> },
     { id: 'schedules', label: 'Automatic jobs', icon: <CalendarClock className="h-4 w-4" /> },
-    { id: 'software', label: 'Software & downloads', icon: <Download className="h-4 w-4" /> },
+    { id: 'software', label: 'Software & Security', icon: <Download className="h-4 w-4" /> },
     { id: 'settings', label: 'Restore & Vault', icon: <Settings className="h-4 w-4" /> },
+    { id: 'help', label: 'Help & Guide', icon: <BookOpen className="h-4 w-4" /> },
   ];
 
   return (
@@ -259,7 +271,7 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto p-6">
           {error ? (
             <div className="bb-card border-rose-500/40 p-6 max-w-xl mx-auto mt-10 space-y-2">
-              <div className="text-sm font-semibold text-rose-400">Desktop Bridge Unavailable</div>
+              <div className="text-sm font-semibold text-rose-400">Open Backup Bridge in the Desktop App</div>
               <p className="text-xs font-mono text-slate-300">{error}</p>
             </div>
           ) : !data ? (
@@ -295,6 +307,7 @@ export const App: React.FC = () => {
                   config={data.config}
                   externalDrives={data.externalDrives}
                   rcloneAvailable={Boolean(data.tools.rcloneBin)}
+                  rcloneAudit={data.rcloneAudit}
                   onSaveConfig={handleSaveConfig}
                   onRefresh={refresh}
                   onToast={pushToast}
@@ -309,7 +322,9 @@ export const App: React.FC = () => {
                   onRefresh={refresh}
                 />
               )}
-              {tab === 'software' && <SoftwarePage />}
+              {tab === 'software' && (
+                <SoftwarePage config={data.config} onSaveConfig={handleSaveConfig} />
+              )}
               {tab === 'settings' && (
                 <RestoreSettingsPage
                   config={data.config}
@@ -322,6 +337,7 @@ export const App: React.FC = () => {
                   onToast={pushToast}
                 />
               )}
+              {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} />}
             </>
           )}
         </main>

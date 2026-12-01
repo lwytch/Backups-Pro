@@ -288,7 +288,7 @@ export const RestoreSettingsPage: React.FC<{
               />
             </div>
             <p className="text-[11px] text-slate-400">
-              Use the exact same passphrase on all 3 machines (2 Windows + 1 Linux). Stored only in OS DPAPI / Linux Keyring — never in Git or Cloud.
+              Use the exact same passphrase on all your Windows &amp; Linux machines. Stored only in OS DPAPI / Linux Keyring — never in Git or Cloud.
             </p>
             <div className="space-y-2">
               <input
@@ -514,7 +514,7 @@ export const RestoreSettingsPage: React.FC<{
               </label>
             </div>
             <p className="text-[11px] text-slate-400">
-              Automatically encrypts `.bbcfg` on push and decrypts on pull (plaintext NEVER touches Git). Ideal for syncing your 2 Windows PCs &amp; Linux MacBook using existing `git` auth.
+              Create a <strong>separate empty Private GitHub repo</strong> (e.g. <code>backup-bridge-config</code>) — never your app source repo. Backup Bridge encrypts <code>.bbcfg</code> on push, merges edits conflict-free across unlimited Windows &amp; Linux machines, keeps local paths per-machine, and syncs each machine&apos;s backup &amp; scheduled job status into the Dashboard Fleet panel. Zero plaintext or OAuth tokens ever touch Git.
             </p>
             <input
               value={config.machine.configGitRemoteUrl}

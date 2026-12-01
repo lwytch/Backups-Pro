@@ -1,0 +1,306 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BookOpen,
+  CalendarClock,
+  Cloud,
+  HardDrive,
+  KeyRound,
+  RotateCcw,
+  Search,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import type { AppConfig, AppDirectories } from '@backup-bridge/core';
+
+interface HelpSection {
+  id: string;
+  title: string;
+  category: string;
+  icon: React.ReactNode;
+  keywords: string;
+  summary: string;
+  items: Array<{ heading: string; body: string; code?: string }>;
+}
+
+export const HelpPage: React.FC<{
+  config: AppConfig;
+  dirs: AppDirectories;
+}> = ({ config, dirs }) => {
+  const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const sections: HelpSection[] = useMemo(
+    () => [
+      {
+        id: 'architecture',
+        title: 'Where Settings, Logs & Backups Live (Windows & Linux)',
+        category: 'Basics',
+        icon: <HardDrive className="h-4 w-4 text-sky-400" />,
+        keywords: 'appdata xdg config profile machine catalog sqlite logs self backup repo folder',
+        summary: 'All runtime state lives outside this Git repository so backing up your code folder is always safe.',
+        items: [
+          {
+            heading: 'Split Configuration Files (Zero Secrets in Git)',
+            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention) and machine.json (machine-local folder paths, drive mounts, staging folder, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service / chmod 600 keyfile.',
+            code: `Current machine (${config.machine.machineName} · ${config.machine.os}):\nConfig Dir:  ${dirs.configDir}\nState Dir:   ${dirs.stateDir}\nStaging Dir: ${dirs.stagingDir}\nLogs Dir:    ${dirs.logsDir}`,
+          },
+          {
+            heading: 'Backing Up a Folder That Contains the Backup Bridge Repo',
+            body: 'It is safe to keep the backup-bridge source checkout inside your Git projects root. Backup Bridge is strictly read-only on source folders, keeps all staging/SQLite/log/credential files strictly outside the repository, excludes node_modules and dist by default, and enforces a hard guardrail blocking staging or destination directories from ever living inside a source folder.',
+          },
+          {
+            heading: 'Special Dot-Folders Like .github Inside a Projects Folder',
+            body: 'If you have a cloned GitHub profile or organization repository named ".github" inside your projects root (containing its own .git folder), Backup Bridge scans and backs it up cleanly alongside your other repositories. It does not interfere with sibling repositories.',
+          },
+        ],
+      },
+      {
+        id: 'formats-exclusions',
+        title: 'Backup Formats, Presets & Why Backup Size Is Smaller Than Disk Size',
+        category: 'Backups',
+        icon: <ShieldCheck className="h-4 w-4 text-emerald-400" />,
+        keywords: 'size 6gb 20gb missing exclusions node_modules target dist build venv plain copy tar zst bbx 7z',
+        summary: 'Understand AEAD encryption, Plain File Copy, and default rebuildable-folder exclusions.',
+        items: [
+          {
+            heading: 'Why a 20+ GB Dev Folder Often Backs Up as ~6 GB',
+            body: 'By default, Backup Bridge excludes rebuildable dependency and build-cache directories (node_modules, target, dist, build, .venv, venv, __pycache__, .next, .turbo, .cache, bin, obj, etc.) to keep backups fast and compact. ALL source files, docs, hidden config files (.env), and complete .git history are ALWAYS included (and exclusions are never applied inside .git/). You can inspect excluded counts in Dry Run or uncheck "Exclude rebuildable dependency/build folders" on any Source Group in Sources & Git if you want a 100% raw copy.',
+          },
+          {
+            heading: 'Supported Backup Formats',
+            body: '• AEAD .tar.zst.bbx (Default): Pure Node.js PAX tar + Zstd compression + scrypt + AES-256-GCM authenticated chunks. Zero external dependencies, preserves Linux permissions/symlinks, supports split volumes (e.g. 500 MB for iCloud Drive), and works identically on Windows and Linux.\n• AEAD .7z.bbx / Classic .7z: Uses 7-Zip for compression (wrapped in AEAD for zero CLI passphrase leaks).\n• Plain File Copy (Unencrypted): Writes a dated, readable folder directly onto Local, USB, or NAS storage (blocked on cloud sync folders). Verified byte-for-byte before publishing.\n• Restic (Opt-In): Encrypted deduplicated snapshots for Local/USB/NAS only (hard-blocked on desktop cloud sync folders to prevent chunk corruption; disabled by default under Tool Security).',
+          },
+          {
+            heading: 'Verification Modes (Balanced vs Thorough / Paranoid)',
+            body: 'Balanced mode verifies the full AEAD cryptographic stream on every run and performs a full extract + hash + git fsck check every 7 days. Thorough/Paranoid mode extracts the archive into staging, verifies every restored file SHA-256, and runs git fsck on every single repository on every run. Note: Thorough extraction requires ~2x source size of free space on your Staging drive.',
+          },
+        ],
+      },
+      {
+        id: 'verification-resume',
+        title: 'Verification, Open IDEs / GitHub Desktop & Resuming Halfway Jobs',
+        category: 'Reliability',
+        icon: <RotateCcw className="h-4 w-4 text-violet-400" />,
+        keywords: 'failed verification git fsck ide github desktop lock timeout resume halfway interrupted',
+        summary: 'Why verification fails when files change mid-run, how telemetry pinpoints exact repos, and how interrupted jobs recover.',
+        items: [
+          {
+            heading: 'Do I Need to Close IDEs or GitHub Desktop?',
+            body: 'Backup Bridge detects running IDEs (VS Code, Cursor, Antigravity, JetBrains, Visual Studio) and GitHub Desktop, and waits for transient .git/index.lock files before starting. However, if a long backup runs while an IDE, dev server, or GitHub Desktop background fetch actively edits files or runs git gc inside your source folder, files read later in the run may differ from the initial scan hash. Closing GitHub Desktop / build watchers during multi-gigabyte Thorough runs avoids live-mutation verification mismatches.',
+          },
+          {
+            heading: 'Pinpointing Exact Repos or Files on Verification Failure',
+            body: 'Whenever content verification or git fsck fails, Backup Bridge logs and reports the exact failing repository path(s), git fsck output, whether a repo timed out (timeout is 5 minutes per repo with Windows core.longpaths=true enabled), and whether mismatched files changed live on disk during the run. External Git worktree/submodule pointers outside the archive are warned cleanly instead of causing false failures.',
+          },
+          {
+            heading: 'Recovering Halfway / Interrupted Jobs',
+            body: '• Encrypted Archives: Once an archive finishes verification, if delivery fails partway (e.g. USB drive disconnected or cloud offline), Backup Bridge saves a durable checkpoint in state/pending/. Click "Resume All Pending" on the Dashboard (or run `npm run cli -- resume`) to finish copying the verified archive without re-scanning, re-compressing, or re-verifying.\n• Plain File Copies: Plain copies stage into a deterministic `.bb-resume-<group>` folder on the target drive. If interrupted halfway, the next run automatically reuses already-copied files whose size and timestamp match, copies only remaining files, verifies 100% of SHA-256 hashes, and then publishes the completed folder.',
+          },
+        ],
+      },
+      {
+        id: 'multi-machine-sync',
+        title: 'Multi-Machine Config Sync & Fleet Status (Windows + Linux)',
+        category: 'Multi-Machine',
+        icon: <Server className="h-4 w-4 text-sky-400" />,
+        keywords: 'sync fleet 2 windows linux multiple machines github private config repo merge schedule status',
+        summary: 'Sync settings cleanly across any number of Windows and Linux machines and monitor every machine’s backups & automatic jobs from one panel.',
+        items: [
+          {
+            heading: 'Should I Create a Separate Private GitHub Repo for Config Sync?',
+            body: 'YES — create ONE separate, empty, PRIVATE repository on GitHub (for example, `backup-bridge-config`) dedicated strictly to encrypted config & fleet heartbeats. Do NOT point config sync at your `backup-bridge` application source repo. Backup Bridge manages its own isolated local clone inside LocalAppData / XDG state (outside your source folders) so plaintext JSON never touches your Git working tree.',
+          },
+          {
+            heading: 'Step-by-Step Setup Across 2+ Windows & Linux Machines',
+            body: '1. Create an empty Private repo on GitHub (e.g. `git@github.com:<user>/backup-bridge-config.git` or HTTPS with your existing Git credential helper).\n2. On Machine #1 (Windows): Set your master passphrase in Restore & Vault -> Security & Vault. Enable "Channel B — Private Config Git Repo", paste the private config repo URL, and click "Encrypt & Push".\n3. On Machine #2 (Windows) and Machine #3+ (Linux): Set the EXACT SAME master passphrase (verify the 8-char Key ID matches!), enable Channel B, enter the same private config repo URL, and click "Pull & Decrypt".\n4. Adjust each machine’s local folder bindings in Sources & Git and Destinations (stored locally in `machine.json` — Windows paths like `C:\\Path\\To\\Projects` and Linux paths like `~/projects` never overwrite each other).',
+          },
+          {
+            heading: 'Conflict-Free Merging & Viewing All Scheduled Jobs in One Panel',
+            body: 'When multiple machines edit or sync concurrently, Backup Bridge fetches remote changes first, decrypts `fleet-profile.bbcfg`, merges Source Groups, Destinations, Schedules, Cloud Pull Jobs, and External Drives by stable ID + timestamp (respecting deletions via tombstones), and re-encrypts before pushing — eliminating binary Git conflicts. Each machine writes its own namespaced heartbeat (`fleet/<machine>_<id>.status.bbcfg`) containing BOTH its backup status AND its per-machine OS scheduled job status (last run, next run, healthy/issue) so Dashboard -> Multi-Machine Fleet Status shows every machine at a glance.',
+          },
+          {
+            heading: 'Channel A (Drive/Cloud Vault) vs Channel B (Private Config Git Repo)',
+            body: 'Channel A automatically writes encrypted `_config/*.bbcfg` revisions (last 5) alongside backups on every cloud/USB destination for offline recovery without GitHub. Channel B adds instant cross-machine sync and live multi-machine fleet/schedule visibility even across machines that do not share the same cloud drive.',
+          },
+        ],
+      },
+      {
+        id: 'cloud-security',
+        title: 'Cloud Connections, Encryption, Dropbox & Zero-OAuth Guarantee',
+        category: 'Cloud & Privacy',
+        icon: <Cloud className="h-4 w-4 text-emerald-400" />,
+        keywords: 'cloud encryption tls oauth secrets dropbox google drive onedrive icloud nordlocker linux windows',
+        summary: 'How Backup Bridge protects your backups in transit and at rest on both Windows and Linux without storing OAuth tokens.',
+        items: [
+          {
+            heading: 'Zero Secrets or OAuth Tokens Leave Your Machine',
+            body: 'For standard Local -> Cloud backups (Google Drive, OneDrive Personal/Business, Dropbox, iCloud Drive, NordLocker), Backup Bridge stores ZERO OAuth tokens, ZERO cloud passwords, and makes ZERO direct cloud API calls. It writes client-side encrypted `.bbx` archives into your already-signed-in local sync folder, and your official desktop sync client uploads those already-encrypted files over HTTPS/TLS. Cloud providers only see random ciphertext and a filename-free `.manifest.json`.',
+          },
+          {
+            heading: 'Windows vs Linux Cloud Connections',
+            body: '• Windows: Auto-detects Google Drive for Desktop (`G:\\My Drive`), OneDrive Personal & Business (registry + profile, Files On-Demand safe), Dropbox (`info.json` + folder), iCloud Drive (500 MB split volumes), and NordLocker (locked-vault check).\n• Linux: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`) and common sync mounts (`~/GoogleDrive`, `~/OneDrive`, etc.). Because Google Drive, iCloud, and NordLocker do not ship native official Linux desktop clients, Linux users can bind any custom folder synced by Dropbox, `abraunegg/onedrive`, Insync, NAS/SMB/SSHFS mount, or External USB Drives (which work identically on both OSes via 3-tier drive identity).',
+          },
+          {
+            heading: 'Are Connections to Cloud Services Properly Encrypted?',
+            body: 'YES — with TWO independent layers of encryption:\n1. End-to-End Client-Side Encryption (at rest & before upload): Backup Bridge encrypts archives locally using scrypt + AES-256-GCM (`.tar.zst.bbx` / `.7z.bbx`) BEFORE files ever enter a cloud folder. Even if a cloud account is compromised, attackers only see authenticated ciphertext.\n2. Transport Encryption (in transit): Desktop sync clients, `git` over SSH/HTTPS, and `rclone` (when explicitly enabled) all communicate exclusively over TLS/HTTPS or SSH.',
+          },
+        ],
+      },
+      {
+        id: 'rclone-restic-security',
+        title: 'rclone & restic Security Model, Visibility, Updates & Cloud-to-Local Pull',
+        category: 'Security',
+        icon: <ShieldAlert className="h-4 w-4 text-amber-400" />,
+        keywords: 'rclone restic breach extract exfiltrate disable audit log updates cloud pull c drive sync',
+        summary: 'How to lock down rclone/restic, audit every command, stay alerted on updates, and understand Cloud-to-Local Pull.',
+        items: [
+          {
+            heading: 'Why rclone & restic Are Disabled by Default (and How to Toggle Them)',
+            body: 'Backup Bridge does NOT need rclone or restic for normal encrypted backups or plain copies. Because rclone can hold cloud API OAuth tokens in its own config file (`rclone.conf`) and could be abused by malware if your OS account were ever compromised, BOTH `rclone` and `restic` are locked OFF by default in Backup Bridge (`Software & Security` and `Destinations`). Enable them ONLY when you explicitly need them, and disable them again immediately afterwards. For maximum defense-in-depth if you do not use Cloud-to-Local Pull, do not install `rclone` at all — or if you do use it, encrypt `rclone.conf` with a configuration password (`rclone config` -> Set configuration password) and restrict remotes to read-only scopes where supported (e.g., Google Drive `drive.readonly`).',
+          },
+          {
+            heading: 'Full Visibility Into What rclone Is Doing',
+            body: 'Backup Bridge enforces a Pull-Only guardrail (blocking local-to-cloud uploads via rclone), displays the exact `rclone` command and flags before execution, and records every invocation (timestamp, exact arguments, source remote, local destination, dry-run flag, duration, and status — including blocked attempts) in `logs/rclone-audit.jsonl`, viewable directly in Destinations -> rclone Activity Audit Log or via `npm run cli -- cloud-pull audit`.',
+          },
+          {
+            heading: 'How Cloud-to-Local Pull Avoids Hitting Your C: Drive (and Does It Auto-Sync?)',
+            body: 'Unlike Google Drive / OneDrive desktop apps (which mirror or cache files onto `C:`), `rclone sync <remote>: <ExternalDrive>\\Backup-Bridge\\Cloud-Pull\\<provider>\\current --backup-dir ...` downloads files straight from the cloud API over HTTPS in memory buffers and writes directly onto your plugged-in External Hard Drive — zero bytes are mirrored on `C:`. Deleted or overwritten cloud files are moved into `versions/<timestamp>/` instead of being permanently lost. Cloud-to-Local Pull does NOT continuously watch/auto-sync actively changing cloud files; it runs ONLY when you manually click "Pull Now" or run `backup-bridge cloud-pull run` on a schedule while your external drive is attached.',
+          },
+          {
+            heading: 'Software Update Awareness (rclone, restic, Git, 7-Zip)',
+            body: 'Open `Software & downloads` and click "Check installed versions and updates" anytime to compare your installed versions against official allowlisted GitHub releases (`rclone/rclone`, `restic/restic`, `git-for-windows/git` / `git/git`, `ip7z/7zip`). When the desktop app launches, it also runs a quiet background check and shows a toast alert whenever an installed tool (such as `rclone`) has a newer upstream release available.',
+          },
+        ],
+      },
+      {
+        id: 'schedules-notifications',
+        title: 'Automatic Jobs, System Tray & Windows / Linux Toast Notifications',
+        category: 'Automation',
+        icon: <CalendarClock className="h-4 w-4 text-sky-400" />,
+        keywords: 'schedule task scheduler systemd cron tray startup login toast notification popup checkbox',
+        summary: 'Set up reliable background schedules and OS popups on both Windows 11 and Linux.',
+        items: [
+          {
+            heading: 'Automatic Jobs Run Without the Desktop Window Open',
+            body: 'In Automatic jobs, after editing jobs or toggling Enabled, click "Save & apply jobs" to register them with Windows Task Scheduler (Daily/Weekly + Logon + Unlock catch-up + 3x retry) or Linux `systemd --user` timers (`Persistent=true` + `OnBootSec=2min`, with `cron` fallback). Background jobs invoke the standalone Node CLI directly.',
+          },
+          {
+            heading: 'Start in Tray on Sign-In & Native OS Popups (Windows & Linux)',
+            body: 'The "Start Backup Bridge in the tray when I sign in" toggle configures Windows `HKCU\\...\\Run` or Linux `~/.config/autostart/backup-bridge.desktop` independently of scheduled tasks. Under Job notifications, toggling Job started, Job completed, Warning, or Failure saves immediately and triggers native Windows 11 / Linux (`notify-send` / desktop) popups even while Backup Bridge is minimized to the tray. Use "Send test notification" to confirm popups appear on your desktop.',
+          },
+        ],
+      },
+      {
+        id: 'recovery-cli',
+        title: 'Emergency Offline Recovery & Headless CLI Commands',
+        category: 'Recovery',
+        icon: <KeyRound className="h-4 w-4 text-emerald-400" />,
+        keywords: 'restore decrypt bbx bbcfg offline recovery kit cli commands doctor',
+        summary: 'Restore a full snapshot or single repo safely — even on a clean machine without Backup Bridge installed.',
+        items: [
+          {
+            heading: 'Safe Restore Rules',
+            body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via Restore & Vault -> Restore Wizard (supports browsing contents and single-repo selective restore) or CLI, verify files, and then move them across.',
+            code: `npm run cli -- doctor\nnpm run cli -- dry-run\nnpm run cli -- run\nnpm run cli -- resume\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
+          },
+        ],
+      },
+    ],
+    [config.machine.machineName, config.machine.os, dirs.configDir, dirs.logsDir, dirs.stagingDir, dirs.stateDir]
+  );
+
+  const categories = useMemo(() => ['All', ...new Set(sections.map((s) => s.category))], [sections]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return sections.filter((s) => {
+      if (selectedCategory !== 'All' && s.category !== selectedCategory) return false;
+      if (!q) return true;
+      const haystack = `${s.title} ${s.category} ${s.summary} ${s.keywords} ${s.items.map((i) => `${i.heading} ${i.body}`).join(' ')}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [query, sections, selectedCategory]);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
+            <BookOpen className="h-5 w-5 text-sky-400" />
+            Help &amp; Architecture Guide
+          </h1>
+          <p className="text-xs text-slate-400">
+            Maintained alongside every feature via the repository <code>help-page-sync</code> skill — complete offline reference for Windows &amp; Linux.
+          </p>
+        </div>
+
+        <div className="relative">
+          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search help (e.g. rclone, 6 GB, sync, Linux, fsck)..."
+            className="rounded-md border border-slate-700 bg-slate-900/80 pl-8 pr-3 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-72"
+          />
+        </div>
+      </div>
+
+      {/* Category Filter Pills */}
+      <div className="flex flex-wrap gap-1.5">
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            onClick={() => setSelectedCategory(cat)}
+            className={`rounded-full px-3 py-1 text-xs font-mono border transition-colors ${
+              selectedCategory === cat
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="bb-card p-8 text-center text-xs font-mono text-slate-500">
+          No help topics match &quot;{query}&quot;. Try searching for &quot;rclone&quot;, &quot;sync&quot;, &quot;exclusions&quot;, or &quot;restore&quot;.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {filtered.map((section) => (
+            <section key={section.id} className="bb-card p-5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  {section.icon}
+                  <div>
+                    <h2 className="text-sm font-semibold">{section.title}</h2>
+                    <p className="text-xs text-slate-400">{section.summary}</p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono text-slate-500 border border-slate-800 rounded px-2 py-0.5 shrink-0">
+                  {section.category}
+                </span>
+              </div>
+
+              <div className="space-y-3 pt-1">
+                {section.items.map((item, idx) => (
+                  <div key={idx} className="bb-elevated rounded-lg p-3.5 space-y-1.5">
+                    <h3 className="text-xs font-semibold text-sky-300">{item.heading}</h3>
+                    <p className="text-xs text-slate-300 whitespace-pre-line leading-relaxed">{item.body}</p>
+                    {item.code && (
+                      <pre className="mt-2 rounded bg-slate-950/80 border border-slate-800 p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto">
+                        {item.code}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

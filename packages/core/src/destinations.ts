@@ -144,19 +144,45 @@ export async function detectAvailableDestinations(
             suggestedName: 'Dropbox',
             rootPath: full,
             available: true,
+            notes: 'Uses your local Dropbox desktop sync folder (zero OAuth tokens stored in Backup Bridge).',
           });
         }
       }
     } catch {
       // ignore
     }
+
+    // Dropbox info.json detection on Windows (supports custom drive locations & personal/business accounts)
+    for (const infoFile of [
+      path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Dropbox', 'info.json'),
+      path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Dropbox', 'info.json'),
+    ]) {
+      try {
+        if (!fs.existsSync(infoFile)) continue;
+        const parsed = JSON.parse(await fsp.readFile(infoFile, 'utf8')) as Record<string, { path?: string }>;
+        for (const [acctKind, acct] of Object.entries(parsed)) {
+          if (acct?.path && fs.existsSync(acct.path)) {
+            addUnique({
+              type: 'dropbox',
+              suggestedName: acctKind === 'business' ? 'Dropbox Business' : 'Dropbox',
+              rootPath: acct.path,
+              available: true,
+              accountHint: acctKind,
+              notes: 'Detected from local Dropbox desktop app (zero OAuth stored in Backup Bridge).',
+            });
+          }
+        }
+      } catch {
+        // ignore unreadable info.json
+      }
+    }
   } else {
     // Linux common mount/sync locations (adjustable by user)
     const linuxHints: Array<{ type: DetectedDestination['type']; name: string; rels: string[]; note: string }> = [
-      { type: 'google-drive', name: 'Google Drive', rels: ['GoogleDrive', 'Google Drive', 'My Drive', 'gdrive'], note: 'Linux custom sync/rclone folder' },
-      { type: 'onedrive-personal', name: 'OneDrive Personal', rels: ['OneDrive', 'onedrive'], note: 'Linux OneDrive sync folder' },
+      { type: 'google-drive', name: 'Google Drive', rels: ['GoogleDrive', 'Google Drive', 'My Drive', 'gdrive'], note: 'Linux custom sync folder (Insync, GNOME Online Accounts, or mounted folder)' },
+      { type: 'onedrive-personal', name: 'OneDrive Personal', rels: ['OneDrive', 'onedrive'], note: 'Linux OneDrive sync folder (abraunegg/onedrive or custom sync)' },
       { type: 'onedrive-business', name: 'OneDrive Business', rels: ['OneDriveBusiness', 'OneDrive-Business'], note: 'Linux OneDrive Business sync folder' },
-      { type: 'dropbox', name: 'Dropbox', rels: ['Dropbox'], note: 'Dropbox Linux sync folder' },
+      { type: 'dropbox', name: 'Dropbox', rels: ['Dropbox'], note: 'Dropbox Linux desktop sync folder (zero OAuth stored in Backup Bridge)' },
     ];
     for (const hint of linuxHints) {
       for (const rel of hint.rels) {
@@ -171,6 +197,28 @@ export async function detectAvailableDestinations(
           });
         }
       }
+    }
+
+    // Dropbox info.json detection on Linux (~/.dropbox/info.json)
+    const linuxDropboxInfo = path.join(home, '.dropbox', 'info.json');
+    try {
+      if (fs.existsSync(linuxDropboxInfo)) {
+        const parsed = JSON.parse(await fsp.readFile(linuxDropboxInfo, 'utf8')) as Record<string, { path?: string }>;
+        for (const [acctKind, acct] of Object.entries(parsed)) {
+          if (acct?.path && fs.existsSync(acct.path)) {
+            addUnique({
+              type: 'dropbox',
+              suggestedName: acctKind === 'business' ? 'Dropbox Business' : 'Dropbox',
+              rootPath: acct.path,
+              available: true,
+              accountHint: acctKind,
+              notes: 'Detected from local Dropbox Linux desktop app (zero OAuth stored in Backup Bridge).',
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore
     }
   }
 

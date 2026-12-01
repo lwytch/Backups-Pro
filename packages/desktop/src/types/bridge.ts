@@ -12,6 +12,8 @@ import type {
   LiveRunState,
   PassphraseStatus,
   PassphraseStrength,
+  PendingDeliveryCheckpoint,
+  RcloneAuditEntry,
   ResolvedExternalDrive,
   SnapshotRecord,
   TarListItem,
@@ -29,6 +31,8 @@ export interface BootstrapPayload {
   externalDrives: ResolvedExternalDrive[];
   fleet: FleetMachineStatus[];
   externalSchedules: ExternalScheduleInfo[];
+  pendingDeliveries: PendingDeliveryCheckpoint[];
+  rcloneAudit: RcloneAuditEntry[];
   recentLogs: Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>;
   tools: {
     gitBin: string | null;
@@ -71,6 +75,7 @@ export interface BackupBridgeApi {
   software: (updates: boolean) => Promise<SoftwareStatus[]>;
   openSoftwareDownload: (id: SoftwareId) => Promise<void>;
   startup: (enabled?: boolean) => Promise<boolean>;
+  testToast: () => Promise<{ ok: boolean }>;
   syncSchedules: (schedules?: ScheduleConfig[]) => Promise<{ synced: string[]; engine: string; notes: string[] }>;
   inspectSchedules: () => Promise<ExternalScheduleInfo[]>;
   testSchedule: (scheduleId: string) => Promise<{ started: boolean; taskName: string }>;
@@ -79,7 +84,11 @@ export interface BackupBridgeApi {
   listVaultRevisions: (dirPath: string) => Promise<Array<{ filePath: string; fileName: string; kind: string; modifiedAt: string; sizeBytes: number }>>;
   restoreVaultConfig: (filePath: string, applyToDisk?: boolean) => Promise<{ kind: string; machineName: string; savedAt: string }>;
   cloudPullRemotes: () => Promise<string[]>;
-  cloudPullRun: (jobId: string, dryRun?: boolean) => Promise<{ success: boolean; targetPath?: string; error?: string; output: string }>;
+  cloudPullRun: (jobId: string, dryRun?: boolean) => Promise<{ success: boolean; targetPath?: string; error?: string; output: string; commandPreview?: string; blockedByPolicy?: boolean }>;
+  rcloneAudit: () => Promise<RcloneAuditEntry[]>;
+  listPendingDeliveries: () => Promise<PendingDeliveryCheckpoint[]>;
+  resumePendingDelivery: (checkpointId?: string) => Promise<{ resumed: number; remaining: number; syncedDestinations: string[]; warnings: string[] }>;
+  discardPendingDelivery: (checkpointId: string) => Promise<{ ok: boolean }>;
   readLog: (logPath: string) => Promise<Array<{ ts: string; level: string; message: string }>>;
   openPath: (targetPath: string) => Promise<void>;
   onLiveState: (cb: (state: LiveRunState) => void) => () => void;

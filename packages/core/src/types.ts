@@ -54,10 +54,12 @@ export interface SourceGroupConfig {
   format: BackupFormat;
   backupPreset?: 'inherit' | 'fast' | 'balanced' | 'thorough';
   includeGitHealth: boolean;
+  useDefaultExcludes?: boolean;
   excludeDirectories: string[];
   excludeFileNames: string[];
   destinationIds: string[];
   includeGitBundleSupplement?: boolean;
+  updatedAt?: string;
 }
 
 export interface DestinationConfig {
@@ -74,6 +76,7 @@ export interface DestinationConfig {
   accountHint?: string;
   autoCatchUpOnAttach?: boolean;
   formatOverride?: BackupFormat;
+  updatedAt?: string;
 }
 
 export interface ScheduleConfig {
@@ -88,6 +91,7 @@ export interface ScheduleConfig {
   skipIfAlreadyBackedUpToday: boolean;
   sourceGroupIds: string[];
   maxRuntimeHours: number;
+  updatedAt?: string;
 }
 
 export interface ConfigGitSyncSettings {
@@ -104,7 +108,36 @@ export interface ConfigSyncSettings {
   gitRepo: ConfigGitSyncSettings;
 }
 
-export type CloudPullProvider = 'google-drive' | 'onedrive-personal' | 'onedrive-business' | 'icloud' | 'nordlocker';
+export type CloudPullProvider =
+  | 'google-drive'
+  | 'onedrive-personal'
+  | 'onedrive-business'
+  | 'dropbox'
+  | 'icloud'
+  | 'nordlocker';
+
+export interface ToolSecurityConfig {
+  allowRclone: boolean;
+  allowRestic: boolean;
+  rcloneReadOnlyPullOnly: boolean;
+}
+
+export interface RcloneAuditEntry {
+  ts: string;
+  jobId: string;
+  jobName: string;
+  provider: CloudPullProvider;
+  direction: 'cloud-to-local-pull';
+  dryRun: boolean;
+  command: string;
+  args: string[];
+  sourceSpec: string;
+  targetPath: string;
+  status: 'started' | 'succeeded' | 'failed' | 'blocked';
+  durationMs?: number;
+  summary?: string;
+  error?: string;
+}
 
 export interface CloudPullJobConfig {
   id: string;
@@ -119,6 +152,7 @@ export interface CloudPullJobConfig {
   encryptAtRest: boolean;
   bandwidthLimit?: string; // e.g. "10M"
   localSourceOverride?: string; // for NordLocker unlocked local pull on Windows
+  updatedAt?: string;
 }
 
 export interface ExternalDriveRegistryEntry {
@@ -138,6 +172,8 @@ export interface ExternalDriveRegistryEntry {
 
 export interface ProfileConfig {
   schemaVersion: number;
+  updatedAt?: string;
+  deletedIds?: Record<string, string>;
   defaultFormat: BackupFormat;
   compressionLevel: number;
   verificationMode: VerificationMode;
@@ -151,6 +187,7 @@ export interface ProfileConfig {
   externalDriveStaleDays: number;
   cpuPriority: 'normal' | 'below-normal';
   maxThreads: number;
+  toolSecurity: ToolSecurityConfig;
   notifications: NotificationSettings;
   defaultExcludeDirectories: string[];
   defaultExcludeFileNames: string[];
@@ -340,6 +377,36 @@ export interface ExternalScheduleInfo {
   issues: string[];
 }
 
+export interface FleetScheduleSummary {
+  id: string;
+  name: string;
+  enabled: boolean;
+  registered: boolean;
+  engine?: ExternalScheduleInfo['engine'];
+  state: string;
+  nextRunAt?: string;
+  lastRunAt?: string;
+  lastResult?: string;
+  lastRunStatus?: RunStatus;
+  lastRunSummary?: string;
+  healthy: boolean;
+  issues: string[];
+}
+
+export interface PendingDeliveryCheckpoint {
+  id: string;
+  snapshotId: string;
+  runId: string;
+  createdAt: string;
+  sourceGroupId: string;
+  sourceGroupName: string;
+  archiveFiles: string[];
+  manifestFile: string;
+  pendingDestinationIds: string[];
+  completedDestinationIds: string[];
+  snapshot: SnapshotRecord;
+}
+
 export interface FleetMachineStatus {
   schemaVersion: 2;
   machineId: string;
@@ -347,6 +414,7 @@ export interface FleetMachineStatus {
   os: PlatformOS;
   updatedAt: string;
   lastRunStatus: RunStatus;
+  lastRunSummary?: string;
   lastSuccessfulBackupAt?: string;
   nextScheduledAt?: string;
   totalSnapshots: number;
@@ -361,6 +429,7 @@ export interface FleetMachineStatus {
     lastSyncedAt?: string;
     snapshotCount: number;
   }>;
+  schedules?: FleetScheduleSummary[];
   warnings: string[];
   discoveredVia?: string;
 }

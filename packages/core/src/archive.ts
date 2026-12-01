@@ -391,7 +391,13 @@ export async function runResticBackup(params: {
   tags: string[];
   destType: DestinationType;
   resticPath?: string;
+  allowRestic?: boolean;
 }): Promise<{ snapshotId: string; summaryOutput: string }> {
+  if (params.allowRestic === false) {
+    throw new Error(
+      'Restic is currently disabled by Tool Security settings. Enable "Allow restic deduplicated repositories" in Software & Security to run restic backups.'
+    );
+  }
   assertFormatAllowedForDestination('restic', params.destType, true);
   const restic = await findResticExecutable(params.resticPath);
   if (!restic) {
