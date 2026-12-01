@@ -90,6 +90,22 @@ Desktop backups run in a separate background process. You can quit and reopen th
 3. In **Restore & Vault**, set your master passphrase if needed and keep an offline copy. You need it to restore on another machine.
 4. On the **Dashboard**, select **Dry Run**, then **Back Up Now**. Check the copy in **Backups** and try restoring it to an empty folder. When ready for automatic runs, use `npm run cli -- schedule sync` from this checkout and confirm with `npm run cli -- schedule inspect`.
 
+### Backup formats and presets
+
+In **Sources & Git**, choose a format and destinations for each source group. The native encrypted format is the default. For encrypted archives, **Fast** uses low compression, **Balanced** uses standard compression, and **Thorough** checks every archive by restoring it. The profile can also require a full check for all runs.
+
+**Plain file copy (unencrypted)** writes a dated folder to local, USB or NAS storage. The engine applies your exclusions, verifies the copied tree against the scan, and publishes the folder only after verification. Each changed snapshot gets its own folder. Earlier file copies remain until you remove them. Select **Open verified folder** in **Backups** to browse or recover individual files.
+
+### Automatic jobs and notifications
+
+In **Automatic jobs**, choose the source groups, time, daily or weekly frequency, catch-up triggers, and runtime limit. **Save & apply jobs** registers enabled jobs with the operating system and removes paused or deleted registrations. The page shows registration status, the latest result and available run times. On Windows, registered jobs run through the CLI while you are signed in, including with the desktop app closed. **Start Backup Bridge in the tray when I sign in to Windows** controls the desktop window separately.
+
+Choose alerts for starts, completions, warnings, and failures. Interrupted workers appear in the run history when the app next detects their exit. The dashboard and local logs report the failing stage. When archive content differs from the scan, the local log includes counts and examples.
+
+### Software and downloads
+
+**Software & downloads** explains Git, 7-Zip, rclone and restic, shows installed versions, and opens their official download pages. **Check installed versions and updates** compares installed tools with their upstream releases. rclone handles cloud-to-local transfers. restic stores encrypted, deduplicated backups. Plain copies and native encrypted archives use the built-in engine.
+
 ### Private use and Git
 
 The application runs entirely from a local checkout. Use `main` for the working version and optional feature branches for changes you want to review. To host the source privately, point `origin` at an empty **private** GitHub repository and push `main` normally. An existing checkout with the app committed can skip the history-reset guide.

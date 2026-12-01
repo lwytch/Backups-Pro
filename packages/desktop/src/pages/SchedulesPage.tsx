@@ -1,271 +1,380 @@
-import React, { useState } from 'react';
-import { AlertTriangle, CalendarClock, CheckCircle2, Play, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react';
-import type { AppConfig, ExternalScheduleInfo, ScheduleConfig } from '@backup-bridge/core';
+import React, { useEffect, useState } from 'react';
+import type {
+  AppConfig,
+  BackupRunRecord,
+  ExternalScheduleInfo,
+  LiveRunState,
+  NotificationSettings,
+  ScheduleConfig,
+} from '@backup-bridge/core';
 import { StatusBadge } from '../components/StatusBadge';
 
-export const SchedulesPage: React.FC<{
+const field = 'rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
+const button = 'rounded border border-slate-600 px-3 py-1.5 text-xs hover:bg-slate-800 disabled:opacity-40';
+const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const localTime = (v?: string) => (v ? new Date(v).toLocaleString() : '—');
+const alertLabels = {
+  toastOnStart: 'Job started',
+  toastOnSuccess: 'Job completed',
+  toastOnWarning: 'Warning',
+  toastOnFailure: 'Failure or interruption',
+  desktopNoteOnFailure: 'Write a failure note to Desktop',
+  desktopNoteOnWarning: 'Write a warning note to Desktop',
+} as const;
+
+export function SchedulesPage({
+  config,
+  externalSchedules,
+  liveState,
+  runs,
+  onSaveConfig,
+  onRefresh,
+}: {
   config: AppConfig;
   externalSchedules: ExternalScheduleInfo[];
+  liveState: LiveRunState;
+  runs: BackupRunRecord[];
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onRefresh: () => Promise<void>;
-  onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, externalSchedules, onSaveConfig, onRefresh, onToast }) => {
-  const [syncing, setSyncing] = useState(false);
-
-  const updateSchedule = async (id: string, patch: Partial<ScheduleConfig>) => {
-    const next: AppConfig = {
-      ...config,
-      profile: {
-        ...config.profile,
-        schedules: config.profile.schedules.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-      },
-    };
-    await onSaveConfig(next);
-  };
-
-  const addSchedule = async () => {
-    const next: AppConfig = {
-      ...config,
-      profile: {
-        ...config.profile,
-        schedules: [
-          ...config.profile.schedules,
-          {
-            id: `sched-${Date.now().toString(36).slice(-4)}`,
-            name: 'Weekly Deep Backup',
-            enabled: true,
-            cadence: 'weekly',
-            dayOfWeek: 0,
-            time: '02:00',
-            catchUpOnLogon: true,
-            catchUpOnUnlock: true,
-            skipIfAlreadyBackedUpToday: true,
-            sourceGroupIds: config.profile.sourceGroups.map((g) => g.id),
-            maxRuntimeHours: 6,
-          },
-        ],
-      },
-    };
-    await onSaveConfig(next);
-  };
-
-  const syncToOs = async () => {
-    if (!window.backupBridge) return;
-    setSyncing(true);
+}) {
+  const [jobs, setJobs] = useState(config.profile.schedules);
+  const [tasks, setTasks] = useState(externalSchedules);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [startup, setStartup] = useState<boolean | null>(null);
+  const [inspected, setInspected] = useState(false);
+  const dirty = JSON.stringify(jobs) !== JSON.stringify(config.profile.schedules);
+  const bridge = window.backupBridge!;
+  const windows = config.machine.os === 'windows';
+  const inspect = async () => {
     try {
-      const res = await window.backupBridge.syncSchedules();
-      await onRefresh();
-      onToast('OS Schedules Synced ✓', `Registered ${res.synced.length} task(s) via ${res.engine}.`, 'success');
+      setTasks(await bridge.inspectSchedules());
+      setInspected(true);
+      setError('');
     } catch (err) {
-      onToast('Schedule Sync Failed', err instanceof Error ? err.message : String(err), 'error');
+      setInspected(false);
+      setError(String(err));
+    }
+  };
+  useEffect(() => {
+    void inspect();
+    if (windows)
+      void bridge
+        .startup()
+        .then(setStartup)
+        .catch((e) => setError(String(e)));
+    const timer = setInterval(() => void inspect(), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const edit = (id: string, patch: Partial<ScheduleConfig>) =>
+    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
+  const add = () =>
+    setJobs((prev) => [
+      ...prev,
+      {
+        id: 'job-' + crypto.randomUUID().slice(0, 8),
+        name: 'New backup job',
+        enabled: true,
+        cadence: 'daily',
+        time: '01:30',
+        dayOfWeek: 0,
+        sourceGroupIds: [],
+        catchUpOnLogon: false,
+        catchUpOnUnlock: false,
+        skipIfAlreadyBackedUpToday: true,
+        maxRuntimeHours: 6,
+      },
+    ]);
+  const action = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      await work();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSyncing(false);
+      setBusy(false);
     }
   };
-
-  const testScheduleEndToEnd = async (id: string) => {
-    if (!window.backupBridge) return;
-    try {
-      const res = await window.backupBridge.testSchedule(id);
-      onToast('Triggered OS Schedule', `Started "${res.taskName}" via native OS scheduler — watch live progress!`, 'info');
-    } catch (err) {
-      onToast('Test Failed', err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
-
-  const removeLegacy = async () => {
-    if (!window.backupBridge) return;
-    const res = await window.backupBridge.removeLegacySchedules();
-    await onRefresh();
-    onToast('Legacy Schedule Removed', `Cleaned up: ${res.removed.join(', ')}`, 'success');
-  };
-
-  const legacyTasks = externalSchedules.filter((s) => s.isLegacyTask);
-
+  const apply = () =>
+    action(async () => {
+      const result = await bridge.syncSchedules(jobs);
+      await onRefresh();
+      await inspect();
+      setMessage(`Applied to ${result.engine}. ${result.synced.length} active jobs.`);
+    });
+  const alertChange = (key: keyof NotificationSettings, checked: boolean) =>
+    action(async () => {
+      await onSaveConfig({
+        ...config,
+        profile: { ...config.profile, notifications: { ...config.profile.notifications, [key]: checked } },
+      });
+    });
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">Schedules & External OS Inspector</h1>
+          <h1 className="text-lg font-semibold">Automatic jobs</h1>
           <p className="text-xs text-slate-400">
-            5-layer miss-proof scheduling (Daily/Weekly + Logon + Workstation Unlock + Retry) with direct inspection of real OS tasks
+            {windows
+              ? 'Windows Task Scheduler runs saved jobs while you are signed in, even with Backup Bridge closed.'
+              : 'systemd user timers or cron run saved jobs independently of the desktop window.'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => void addSchedule()}
-            className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Schedule
+        <div className="flex gap-2">
+          <button className={button} onClick={add} disabled={busy}>
+            Add job
           </button>
-          <button
-            onClick={() => void syncToOs()}
-            disabled={syncing}
-            className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-1.5 text-xs flex items-center gap-1.5"
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            {syncing ? 'Syncing...' : 'Sync / Repair OS Schedules'}
+          <button className={button} onClick={() => void apply()} disabled={busy}>
+            Save &amp; apply jobs
           </button>
         </div>
       </div>
-
-      {/* Configured Backup Bridge Schedules */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {config.profile.schedules.map((s) => (
-          <div key={s.id} className="bb-card p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <CalendarClock className="h-4 w-4 text-sky-400" />
+      {dirty && (
+        <p className="text-xs text-amber-300">
+          Pending changes. Save &amp; apply jobs to update the operating system.
+        </p>
+      )}
+      {message && (
+        <p role="status" className="text-sm text-emerald-300">
+          {message}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-rose-300">
+          {error}
+        </p>
+      )}
+      <div className="bb-card p-4">
+        <h2 className="font-semibold">{liveState.active ? 'Running now' : 'No backup running'}</h2>
+        {liveState.active && (
+          <p className="text-sm">
+            {jobs.find((j) => j.id === liveState.scheduleId)?.name ?? liveState.trigger} · {liveState.stage} ·{' '}
+            {liveState.message}
+          </p>
+        )}
+        {runs[0] && (
+          <p className="mt-2 text-xs text-slate-400">
+            Latest run · {localTime(runs[0].startedAt)} · {runs[0].status} · {runs[0].summary}
+          </p>
+        )}
+      </div>
+      {runs.length > 0 && (
+        <details className="bb-card p-4">
+          <summary className="cursor-pointer text-sm font-semibold">Recent job history</summary>
+          <div className="mt-3 space-y-2">
+            {runs.slice(0, 12).map((run) => (
+              <div key={run.id} className="text-xs">
+                <strong>
+                  {jobs.find((j) => j.id === run.scheduleId)?.name ?? run.scheduleId ?? run.trigger}
+                </strong>{' '}
+                · {localTime(run.startedAt)} · {run.status}
+                <div className="text-slate-400 break-words">{run.error || run.summary}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {jobs.map((job) => {
+        const task = tasks.find(
+          (t) =>
+            t.taskName === 'BackupBridge-' + job.id ||
+            t.taskName === 'backup-bridge-' + job.id + '.timer' ||
+            t.id === 'cron:' + job.id,
+        );
+        return (
+          <fieldset disabled={busy} key={job.id} className="bb-card p-4 space-y-3">
+            <div className="flex flex-wrap justify-between gap-2">
+              <label className="text-xs">
+                Job name{' '}
                 <input
-                  value={s.name}
-                  onChange={(e) => void updateSchedule(s.id, { name: e.target.value })}
-                  className="bg-transparent text-sm font-semibold outline-none border-b border-transparent focus:border-sky-500"
+                  className={field}
+                  value={job.name}
+                  onChange={(e) => edit(job.id, { name: e.target.value })}
                 />
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => void updateSchedule(s.id, { enabled: !s.enabled })}
-                  className={`rounded border px-2 py-0.5 text-[11px] font-mono ${
-                    s.enabled ? 'border-emerald-500/40 text-emerald-300' : 'border-slate-700 text-slate-500'
-                  }`}
-                >
-                  {s.enabled ? 'ENABLED' : 'PAUSED'}
-                </button>
-                <button
-                  onClick={() => void testScheduleEndToEnd(s.id)}
-                  className="rounded border border-sky-500/40 px-2 py-0.5 text-[11px] font-mono text-sky-300 hover:bg-sky-500/15 flex items-center gap-1"
-                  title="Trigger actual OS task end-to-end"
-                >
-                  <Play className="h-3 w-3" /> Test OS
-                </button>
-              </div>
+              </label>
+              <StatusBadge
+                label={!inspected ? 'Checking scheduler' : task ? task.state : 'Not registered'}
+                tone={task?.healthy ? 'emerald' : 'slate'}
+              />
             </div>
-
-            <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
-              <label className="space-y-1">
-                <span className="text-[10px] text-slate-400">Cadence</span>
+            <div className="flex flex-wrap gap-3 text-xs items-end">
+              <label>
+                Frequency{' '}
                 <select
-                  value={s.cadence}
-                  onChange={(e) => void updateSchedule(s.id, { cadence: e.target.value as 'daily' | 'weekly' })}
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1"
+                  className={field}
+                  value={job.cadence}
+                  onChange={(e) => edit(job.id, { cadence: e.target.value as ScheduleConfig['cadence'] })}
                 >
                   <option value="daily">Daily</option>
                   <option value="weekly">Weekly</option>
                 </select>
               </label>
-              <label className="space-y-1">
-                <span className="text-[10px] text-slate-400">Local Time (24h HH:MM)</span>
+              {job.cadence === 'weekly' && (
+                <label>
+                  Day{' '}
+                  <select
+                    className={field}
+                    value={job.dayOfWeek ?? 0}
+                    onChange={(e) => edit(job.id, { dayOfWeek: Number(e.target.value) })}
+                  >
+                    {dayNames.map((d, i) => (
+                      <option key={d} value={i}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Local time{' '}
                 <input
+                  className={field}
                   type="time"
-                  value={s.time}
-                  onChange={(e) => void updateSchedule(s.id, { time: e.target.value })}
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1"
+                  value={job.time}
+                  onChange={(e) => edit(job.id, { time: e.target.value })}
+                />
+              </label>
+              <label>
+                Runtime limit (hours){' '}
+                <input
+                  className={field + ' w-16'}
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={job.maxRuntimeHours}
+                  onChange={(e) => edit(job.id, { maxRuntimeHours: Number(e.target.value) })}
                 />
               </label>
             </div>
-
-            <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={s.catchUpOnLogon}
-                  onChange={(e) => void updateSchedule(s.id, { catchUpOnLogon: e.target.checked })}
-                />
-                Catch-up on Logon (+2m)
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={s.catchUpOnUnlock}
-                  onChange={(e) => void updateSchedule(s.id, { catchUpOnUnlock: e.target.checked })}
-                />
-                Catch-up on Workstation Unlock
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={s.skipIfAlreadyBackedUpToday}
-                  onChange={(e) => void updateSchedule(s.id, { skipIfAlreadyBackedUpToday: e.target.checked })}
-                />
-                Deduplicate same day
-              </label>
+            <label className="block text-xs">
+              Source groups{' '}
+              <select
+                multiple
+                className={field + ' block mt-1 w-full'}
+                value={job.sourceGroupIds}
+                onChange={(e) =>
+                  edit(job.id, { sourceGroupIds: Array.from(e.target.selectedOptions, (x) => x.value) })
+                }
+              >
+                {config.profile.sourceGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <span className="text-slate-400">An empty selection includes all enabled groups.</span>
+            </label>
+            <div className="flex flex-wrap gap-3 text-xs">
+              {(
+                [
+                  ['enabled', 'Enabled'],
+                  ['catchUpOnLogon', windows ? 'On sign-in' : 'On startup'],
+                  ...(windows ? [['catchUpOnUnlock', 'On unlock']] : []),
+                  ['skipIfAlreadyBackedUpToday', 'Skip groups already backed up today'],
+                ] as [keyof ScheduleConfig, string][]
+              ).map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(job[key])}
+                    onChange={(e) => edit(job.id, { [key]: e.target.checked })}
+                  />{' '}
+                  {label}
+                </label>
+              ))}
             </div>
+            {task && (
+              <div className="text-xs text-slate-400">
+                Next {localTime(task.nextRunAt)} · Last {localTime(task.lastRunAt)} · Result{' '}
+                {task.lastResult ?? '—'} {task.issues.join(' ')}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <button
+                className={button}
+                disabled={dirty || !task?.enabled || liveState.active || task.engine === 'cron'}
+                onClick={() =>
+                  void action(async () => {
+                    await bridge.testSchedule(job.id);
+                    setMessage('Run requested from the operating system.');
+                    await inspect();
+                  })
+                }
+              >
+                Run registered job now
+              </button>
+              <button
+                className={button}
+                onClick={() => setJobs((prev) => prev.filter((s) => s.id !== job.id))}
+              >
+                Remove job
+              </button>
+            </div>
+          </fieldset>
+        );
+      })}
+      <div className="bb-card p-4 space-y-2">
+        <div className="flex justify-between">
+          <h2 className="font-semibold">Operating system registrations</h2>
+          <button className={button} onClick={() => void inspect()}>
+            Refresh status
+          </button>
+        </div>
+        {inspected && !tasks.length && <p className="text-xs text-slate-400">No registered backup jobs.</p>}
+        {tasks.map((t) => (
+          <div key={t.id} className="text-xs break-words">
+            {t.taskName} · {t.engine} · {t.state} {t.issues.join(' ')}
           </div>
         ))}
-      </div>
-
-      {/* Live External OS Schedule Inspector */}
-      <div className="bb-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold">Live External OS Schedule Inspector</h2>
-            <p className="text-[11px] text-slate-400">
-              Queried directly from Windows Task Scheduler / Linux systemd --user & crontab — exposes drift, errors, and legacy tasks configured outside this app
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {legacyTasks.length > 0 && (
-              <button
-                onClick={() => void removeLegacy()}
-                className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1.5 text-xs font-mono text-amber-300 flex items-center gap-1.5"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Remove Legacy Task
-              </button>
-            )}
-            <button
-              onClick={() => void onRefresh()}
-              className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1.5"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Re-Query OS
-            </button>
-          </div>
-        </div>
-
-        {externalSchedules.length === 0 ? (
-          <div className="bb-elevated rounded-lg p-5 text-center text-xs font-mono text-slate-400">
-            No OS scheduled tasks are currently registered. Click <span className="text-sky-400">&quot;Sync / Repair OS Schedules&quot;</span> above so backups run automatically even when Backup Bridge is closed.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {externalSchedules.map((task) => (
-              <div
-                key={task.id}
-                className={`bb-elevated rounded-lg p-3.5 border ${
-                  task.healthy ? 'border-emerald-500/30' : 'border-amber-500/40'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {task.healthy ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    ) : (
-                      <AlertTriangle className="h-4 w-4 text-amber-400" />
-                    )}
-                    <span className="text-xs font-mono font-semibold">{task.taskName}</span>
-                    <StatusBadge label={task.engine} tone="slate" dot={false} />
-                    {task.isLegacyTask && <StatusBadge label="LEGACY" tone="amber" />}
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
-                    <span>State: {task.state}</span>
-                    {task.lastResult && <span>LastResult: {task.lastResult}</span>}
-                    {task.nextRunAt && <span>Next: {task.nextRunAt.slice(0, 16).replace('T', ' ')}</span>}
-                  </div>
-                </div>
-                {task.commandLine && (
-                  <div className="mt-1.5 text-[10px] font-mono text-slate-500 truncate">{task.commandLine}</div>
-                )}
-                {task.issues.length > 0 && (
-                  <ul className="mt-2 space-y-1 text-[11px] text-amber-300">
-                    {task.issues.map((issue, idx) => (
-                      <li key={idx}>• {issue}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </div>
+        {tasks.some((t) => t.isLegacyTask) && (
+          <button
+            className={button}
+            onClick={() =>
+              void action(async () => {
+                await bridge.removeLegacySchedules();
+                await inspect();
+              })
+            }
+          >
+            Remove legacy schedule
+          </button>
         )}
       </div>
+      <div className="bb-card p-4 space-y-3">
+        <h2 className="font-semibold">Job notifications</h2>
+        <div className="flex flex-wrap gap-4 text-xs">
+          {(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map((key) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={Boolean(config.profile.notifications[key])}
+                onChange={(e) => void alertChange(key, e.target.checked)}
+              />{' '}
+              {alertLabels[key]}
+            </label>
+          ))}
+        </div>
+      </div>
+      {windows && (
+        <div className="bb-card p-4 text-sm">
+          <label>
+            <input
+              type="checkbox"
+              disabled={busy || startup === null}
+              checked={startup ?? false}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                void action(async () => setStartup(await bridge.startup(enabled)));
+              }}
+            />{' '}
+            Start Backup Bridge in the tray when I sign in to Windows
+          </label>
+        </div>
+      )}
     </div>
   );
-};
+}

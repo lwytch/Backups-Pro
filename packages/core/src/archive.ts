@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { promisify } from 'node:util';
+import { resolveAppDirectories } from './paths.js';
+import { execFileAsync } from './process.js';
 import zlib from 'node:zlib';
 import {
   BBX_MAGIC,
@@ -13,12 +14,50 @@ import {
   PayloadCodec,
   sha256File,
 } from './crypto.js';
+import { copyScannedTree } from './copy-tree.js';
 import { formatBytes, isPathInside, toLongPath } from './paths.js';
 import type { ScannedItem } from './scanner.js';
 import { createPaxTarFile, extractPaxTarFile, listPaxTarFile, type TarListItem } from './tar.js';
 import type { BackupFormat, DestinationType } from './types.js';
 
-const execFileAsync = promisify(execFile);
+
+async function runSevenZip(
+  bin: string, args: string[], options: { cwd?: string; timeout: number }, password?: string,
+  onProgress?: (percent: number) => Promise<void>
+): Promise<void> {
+  if (!password && !onProgress) {
+    await execFileAsync(bin, args, options);
+    return;
+  }
+  const flags = args.map(arg => onProgress && arg === '-bsp0' ? '-bsp1' : arg);
+  const child = spawn(bin, flags, { ...options, windowsHide: true, stdio: 'pipe' });
+  let detail = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { detail = (detail + chunk).slice(-8192); });
+  const exited = new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`7-Zip stopped (${signal ?? code}). ${detail.trim()}`));
+    });
+    child.stdin.on('error', (err: NodeJS.ErrnoException) => { if (err.code !== 'EPIPE') reject(err); });
+  });
+  child.stdin.end(password ? password + '\n' + password + '\n' : undefined, 'utf8');
+  const report = async () => {
+    let nextReport = 0;
+    let tail = '';
+    for await (const chunk of child.stdout) {
+      const text = tail + chunk.toString();
+      const progress = Array.from(text.matchAll(/\b(\d{1,3})%/g)).at(-1);
+      tail = text.slice(-3);
+      if (progress && onProgress && Date.now() >= nextReport) {
+        await onProgress(Number(progress[1]));
+        nextReport = Date.now() + 2000;
+      }
+    }
+  };
+  try { await Promise.all([exited, report()]); }
+  catch (err) { child.kill(); throw err; }
+}
 
 const CLOUD_SYNC_DEST_TYPES = new Set<DestinationType>([
   'google-drive',
@@ -75,7 +114,7 @@ export async function findSevenZipExecutable(configured?: string): Promise<strin
 }
 
 export async function findResticExecutable(configured?: string): Promise<string | null> {
-  const candidates = [configured?.trim(), 'restic'].filter((v): v is string => Boolean(v));
+  const candidates = [configured?.trim(), 'restic', path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'restic.exe' : 'restic')].filter((v): v is string => Boolean(v));
   for (const bin of candidates) {
     try {
       await execFileAsync(bin, ['version'], { timeout: 5000 });
@@ -214,36 +253,26 @@ export async function createEncryptedArchive(params: {
       throw new Error('7-Zip executable not found. Install 7-Zip or switch format to "tar-zst-bbx" (zero external dependencies).');
     }
 
-    // For multi-root groups, stage via PAX tar first if >1 root, or pass member list directly for single root
-    const singleRoot = roots.length === 1;
-    const listFile = path.join(workDir, 'members.txt');
-    const stagingTree = singleRoot ? roots[0]! : path.join(workDir, 'multi-root-stage');
-
-    if (singleRoot) {
-      const members = items.map((i) => i.relPath);
-      await fsp.writeFile(listFile, `\uFEFF${members.join('\n')}\n`, 'utf8');
-    } else {
-      // Build PAX tar first and compress with 7z cleanly without duplicating files via raw copies
-      const plainTar = path.join(workDir, 'payload.tar');
-      await createPaxTarFile(items, plainTar);
-      await fsp.writeFile(listFile, `\uFEFFpayload.tar\n`, 'utf8');
-      await fsp.mkdir(stagingTree, { recursive: true });
-      await fsp.rename(plainTar, path.join(stagingTree, 'payload.tar'));
-    }
-
+    // 7-Zip recursively enumerates directory arguments. Give it a tree containing
+    // only scanned members so excluded descendants can never enter the archive.
+    const stagingTree = await fsp.mkdtemp(path.join(workDir, '7z-input-'));
     const inner7z = path.join(workDir, format === '7z-bbx' ? 'plain.7z' : `${archiveBaseName}.7z`);
     const args = ['a', '-t7z', `-mx=${compressionLevel}`, '-snl', '-y', '-bso0', '-bsp0'];
     if (format === '7z-aes256') {
-      // Legacy compatibility mode: note that 7z CLI accepts -p on argv
-      args.push('-mhe=on', `-p${passphrase}`);
+      // A bare -p prompts for the secret on standard input.
+      args.push('-mhe=on', '-p');
       if (splitVolumeMb && splitVolumeMb > 0) args.push(`-v${splitVolumeMb}m`);
     }
-    args.push(`-w${workDir}`, inner7z, `@${listFile}`);
+    args.push(`-w${workDir}`, inner7z, '.');
 
     try {
-      await execFileAsync(sevenZip, args, { cwd: stagingTree, timeout: 4 * 60 * 60 * 1000 });
-      await fsp.rm(listFile, { force: true }).catch(() => {});
-      if (!singleRoot) await fsp.rm(stagingTree, { recursive: true, force: true }).catch(() => {});
+      await copyScannedTree(items, stagingTree, async (files) => {
+        await params.onProgress?.(`Preparing 7-Zip input · ${files.toLocaleString()} files copied`);
+      });
+      await params.onProgress?.('Compressing the scanned files with 7-Zip');
+      await runSevenZip(sevenZip, args, { cwd: stagingTree, timeout: 4 * 60 * 60 * 1000 },
+        format === '7z-aes256' ? passphrase : undefined, async percent => params.onProgress?.(`7-Zip compression · ${percent}%`));
+      await fsp.rm(stagingTree, { recursive: true, force: true });
 
       if (format === '7z-bbx') {
         const destBase = path.join(workDir, `${archiveBaseName}.7z.bbx`);
@@ -283,9 +312,8 @@ export async function createEncryptedArchive(params: {
         keyIdHex: '',
       };
     } finally {
-      await fsp.rm(listFile, { force: true }).catch(() => {});
       if (format === '7z-bbx') await fsp.rm(inner7z, { force: true }).catch(() => {});
-      if (!singleRoot) await fsp.rm(stagingTree, { recursive: true, force: true }).catch(() => {});
+      await fsp.rm(stagingTree, { recursive: true, force: true }).catch(() => {});
     }
   }
 
@@ -384,7 +412,7 @@ export async function runResticBackup(params: {
   args.push(...params.sourcePaths);
 
   const { stdout } = await execFileAsync(restic, args, { env, timeout: 4 * 60 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
-  let snapshotId = 'latest';
+  let snapshotId = '';
   for (const line of stdout.trim().split(/\r?\n/).reverse()) {
     try {
       const obj = JSON.parse(line) as { message_type?: string; snapshot_id?: string };
@@ -396,6 +424,8 @@ export async function runResticBackup(params: {
       // skip
     }
   }
+  if (!snapshotId) throw new Error('Restic finished without reporting a snapshot ID.');
+  await execFileAsync(restic, ['cat', 'snapshot', snapshotId], { env, timeout: 60_000 });
   return { snapshotId, summaryOutput: stdout };
 }
 
@@ -419,7 +449,7 @@ export async function verifyEncryptedArchiveStream(
   if (lower.endsWith('.7z') || /\.7z\.\d{3}$/.test(lower)) {
     const sevenZip = await findSevenZipExecutable(sevenZipPath);
     if (!sevenZip) throw new Error('7-Zip is required to test .7z archives.');
-    await execFileAsync(sevenZip, ['t', `-p${passphrase}`, '-y', archivePath], { timeout: 60 * 60 * 1000 });
+    await runSevenZip(sevenZip, ['t', '-y', archivePath], { timeout: 60 * 60 * 1000 }, passphrase);
     return { verified: true, details: '7-Zip archive test (CRC + AES decryption) passed.' };
   }
   throw new Error(`Unsupported archive type for stream verification: ${path.basename(archivePath)}`);
@@ -465,6 +495,7 @@ export async function extractEncryptedArchive(params: {
   onlyPrefix?: string;
   sevenZipPath?: string;
   liveSourcePathsToProtect?: string[];
+  onProgress?: (percent: number) => Promise<void>;
 }): Promise<void> {
   const { archivePath, destDir, passphrase, workDir, onlyPrefix, sevenZipPath, liveSourcePathsToProtect } = params;
 
@@ -499,7 +530,7 @@ export async function extractEncryptedArchive(params: {
         if (!sevenZip) throw new Error('7-Zip is required to extract .7z.bbx archives.');
         const args = ['x', `-o${destDir}`, '-snl', '-y', '-bso0', '-bsp0', decFile];
         if (onlyPrefix) args.push(onlyPrefix, `${onlyPrefix}/*`);
-        await execFileAsync(sevenZip, args, { timeout: 4 * 60 * 60 * 1000 });
+        await runSevenZip(sevenZip, args, { timeout: 4 * 60 * 60 * 1000 }, undefined, params.onProgress);
         return;
       }
       throw new Error(`Unsupported payload codec ${res.header.codec} in .bbx archive.`);
@@ -512,9 +543,9 @@ export async function extractEncryptedArchive(params: {
   if (lower.endsWith('.7z') || /\.7z\.\d{3}$/.test(lower)) {
     const sevenZip = await findSevenZipExecutable(sevenZipPath);
     if (!sevenZip) throw new Error('7-Zip is required to extract .7z archives.');
-    const args = ['x', `-o${destDir}`, `-p${passphrase}`, '-snl', '-y', '-bso0', '-bsp0', archivePath];
+    const args = ['x', `-o${destDir}`, '-snl', '-y', '-bso0', '-bsp0', archivePath];
     if (onlyPrefix) args.push(onlyPrefix, `${onlyPrefix}/*`);
-    await execFileAsync(sevenZip, args, { timeout: 4 * 60 * 60 * 1000 });
+    await runSevenZip(sevenZip, args, { timeout: 4 * 60 * 60 * 1000 }, passphrase, params.onProgress);
     return;
   }
 

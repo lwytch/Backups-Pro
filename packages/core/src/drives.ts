@@ -1,14 +1,12 @@
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import { sha256Buffer } from './crypto.js';
 import { writeFileAtomic } from './paths.js';
 import type { ExternalDriveRegistryEntry } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 export const DRIVE_MARKER_FILENAME = '.backup-bridge-drive.json';
 

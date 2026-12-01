@@ -10,11 +10,12 @@ import {
   Tray,
 } from 'electron';
 import fs from 'node:fs';
-import { fork } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import type { WorkerResult } from './backup-worker.js';
 import {
   BackupCatalog,
+  software, checkSoftware, type SoftwareId, type ScheduleConfig,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
   discoverGitRepos,
@@ -93,6 +94,7 @@ function showDesktopToast(title: string, body: string, severity: 'success' | 'wa
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
+    show: !process.argv.includes('--start-in-tray'),
     width: 1360,
     height: 860,
     minWidth: 1040,
@@ -175,9 +177,8 @@ async function triggerBackupFromMain(opts: {
   dryRun?: boolean;
 }) {
   return new Promise<BackupExecutionResult>((resolve, reject) => {
-    const worker = fork(path.join(import.meta.dirname, 'backup-worker.js'), [], {
-      execPath: process.env.npm_node_execpath || 'node',
-      execArgv: [],
+    const worker = spawn(process.env.npm_node_execpath || 'node', [path.join(import.meta.dirname, 'backup-worker.js')], {
+      windowsHide: true,
       detached: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
@@ -207,17 +208,10 @@ function startBackgroundMonitors(): void {
 
       // Detect headless background backup completion and alert user right inside GUI + OS toast!
       if (lastObservedActive && !state.active && state.runId && state.runId === lastObservedRunId) {
-        const isErr = state.stage === 'error';
-        const hasWarn = state.warnings.length > 0;
-        showDesktopToast(
-          isErr
-            ? 'Backup Bridge — Run Failed'
-            : hasWarn
-              ? 'Backup Bridge — Run Complete (Warnings)'
-              : 'Backup Bridge — Backup Complete ✓',
-          state.message,
-          isErr ? 'error' : hasWarn ? 'warning' : 'success'
-        );
+        // The headless engine sends completion alerts. An interrupted worker cannot.
+        if (state.interrupted && (await loadAppConfig()).profile.notifications.toastOnFailure) {
+          showDesktopToast('Backup Bridge — Run interrupted', state.message, 'error');
+        }
         mainWindow?.webContents.send('bb:catalog-updated');
       }
       lastObservedActive = state.active;
@@ -340,11 +334,6 @@ function registerIpcHandlers(): void {
       dryRun: opts?.dryRun,
     });
     if (!opts?.dryRun) {
-      showDesktopToast(
-        res.run.status === 'warning' ? 'Backup Complete (With Warnings)' : 'Backup Complete ✓',
-        res.run.summary,
-        res.run.status === 'warning' ? 'warning' : 'success'
-      );
       mainWindow?.webContents.send('bb:catalog-updated');
     }
     return res;
@@ -463,13 +452,39 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('bb:sync-schedules', async () => {
+  ipcMain.handle('bb:software', async (_event, updates: boolean) => checkSoftware((await loadAppConfig()).machine, updates === true));
+  ipcMain.handle('bb:software-download', async (_event, id: SoftwareId) => {
+    if (!Object.hasOwn(software, id)) throw new Error('Unknown software');
+    await shell.openExternal(software[id].url);
+  });
+  ipcMain.handle('bb:startup', (_event, enabled?: boolean) => {
+    if (process.platform !== 'win32') return false;
+    const options = { path: process.execPath, args: [app.getAppPath(), '--start-in-tray'], name: 'Backup Bridge' };
+    if (typeof enabled === 'boolean') app.setLoginItemSettings({ ...options, openAtLogin: enabled });
+    return app.getLoginItemSettings({ path: options.path, args: options.args }).openAtLogin;
+  });
+
+  ipcMain.handle('bb:sync-schedules', async (_ev, jobs?: ScheduleConfig[]) => {
     const config = await loadAppConfig();
-    return syncSchedulesToOs(config.profile.schedules, getCliEntryPath());
+    const previous = config.profile.schedules;
+    const next = jobs ?? previous;
+    if (!Array.isArray(next) || new Set(next.map(s => s.id)).size !== next.length) throw new Error('Job IDs must be unique.');
+    for (const job of next) {
+      if (job.enabled && job.sourceGroupIds.some(id => !config.profile.sourceGroups.some(g => g.id === id))) {
+        throw new Error(`Choose existing source groups for ${job.name}.`);
+      }
+    }
+    const removed = previous.filter(s => !next.some(n => n.id === s.id)).map(s => ({ ...s, enabled: false }));
+    const result = await syncSchedulesToOs([...next, ...removed], getCliEntryPath());
+    if (jobs) {
+      config.profile.schedules = next;
+      await saveAppConfig(config);
+    }
+    return result;
   });
 
   ipcMain.handle('bb:inspect-schedules', async () => {
-    return inspectExternalSchedules(getCliEntryPath());
+    return inspectExternalSchedules(getCliEntryPath(), true);
   });
 
   ipcMain.handle('bb:test-schedule', async (_ev, scheduleId: string) => {

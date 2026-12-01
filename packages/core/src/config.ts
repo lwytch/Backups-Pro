@@ -67,6 +67,8 @@ export function createDefaultProfileConfig(): ProfileConfig {
     cpuPriority: 'below-normal',
     maxThreads: Math.max(1, Math.min(4, os.cpus().length)),
     notifications: {
+      toastOnStart: false,
+      desktopNoteOnWarning: true,
       toastOnSuccess: true,
       toastOnWarning: true,
       toastOnFailure: true,

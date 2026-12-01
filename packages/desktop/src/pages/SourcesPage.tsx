@@ -101,6 +101,11 @@ export const SourcesPage: React.FC<{
     await onSaveConfig(next);
   };
 
+  const changeGroup = async (groupId: string, patch: Partial<AppConfig['profile']['sourceGroups'][number]>) => {
+    await onSaveConfig({ ...config, profile: {...config.profile,
+      sourceGroups: config.profile.sourceGroups.map(group => group.id === groupId ? {...group, ...patch} : group) } });
+  };
+
   const deleteGroup = async (groupId: string) => {
     const nextBindings = { ...config.machine.sourceBindings };
     delete nextBindings[groupId];
@@ -235,7 +240,8 @@ export const SourcesPage: React.FC<{
                     <option value="7z-bbx">AEAD .7z.bbx (Zero CLI leak)</option>
                     <option value="7z-aes256">Classic .7z AES-256</option>
                     <option value="restic">Restic (External/Local only)</option>
-                    <option value="git-bundle-bbx">Git Bundle .bundle.bbx</option>
+                    <option value="plain-copy">Plain file copy (unencrypted)</option>
+                    {group.format === 'git-bundle-bbx' && <option value="git-bundle-bbx">Git bundle (legacy selection)</option>}
                   </select>
                   {config.profile.sourceGroups.length > 1 && (
                     <button
@@ -249,6 +255,18 @@ export const SourcesPage: React.FC<{
                 </div>
               </div>
 
+              {group.format === 'plain-copy' ? <p className="text-xs text-amber-300">Writes a dated, readable folder on local, USB or NAS storage. Files are verified before publication. Previous copies are kept until you remove them.</p> :
+                group.format !== 'restic' && <label className="block text-xs">Backup preset
+                  <select className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-1" value={group.backupPreset ?? 'inherit'}
+                    onChange={e=>void changeGroup(group.id,{backupPreset:e.target.value as typeof group.backupPreset})}>
+                    <option value="inherit">Use profile settings</option><option value="fast">Fast · low compression</option>
+                    <option value="balanced">Balanced · standard compression</option><option value="thorough">Thorough · full restore check every run</option>
+                  </select></label>}
+              <label className="block text-xs">Destinations for this group
+                <select multiple className="block w-full rounded border border-slate-700 bg-slate-900 p-1 mt-1" value={group.destinationIds}
+                  onChange={e=>void changeGroup(group.id,{destinationIds:Array.from(e.target.selectedOptions,o=>o.value)})}>
+                  {config.profile.destinations.map(d=><option key={d.id} value={d.id}>{d.name}{d.enabled ? '' : ' (disabled)'}</option>)}
+                </select><span className="text-slate-400">Empty selection uses all enabled destinations.</span></label>
               <div className="space-y-1.5">
                 {boundPaths.length === 0 ? (
                   <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">

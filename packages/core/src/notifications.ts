@@ -57,7 +57,7 @@ export async function sendOsToastNotification(
         execFile(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-          { timeout: 8000, env: { ...process.env, BB_TOAST_TITLE: title, BB_TOAST_BODY: body } },
+          { windowsHide: true, timeout: 8000, env: { ...process.env, BB_TOAST_TITLE: title, BB_TOAST_BODY: body } },
           () => resolve()
         );
       });
@@ -123,6 +123,7 @@ export async function dispatchBackupAlerts(params: {
 }): Promise<void> {
   const { settings, severity, machineName, title, body, logPath } = params;
   const shouldToast =
+    (severity === 'info' && settings.toastOnStart) ||
     (severity === 'success' && settings.toastOnSuccess) ||
     (severity === 'warning' && settings.toastOnWarning) ||
     (severity === 'error' && settings.toastOnFailure);
@@ -133,7 +134,7 @@ export async function dispatchBackupAlerts(params: {
 
   if (severity === 'error' && settings.desktopNoteOnFailure) {
     await writeDesktopAlertNote('FAILED', machineName, body, logPath);
-  } else if (severity === 'warning') {
+  } else if (severity === 'warning' && settings.desktopNoteOnWarning !== false) {
     await writeDesktopAlertNote('WARNING', machineName, body, logPath);
   } else if (severity === 'success') {
     await clearDesktopAlertNotes();

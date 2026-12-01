@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import { computeKeyIdHex, evaluatePassphraseStrength } from './crypto.js';
 import { ensureAppDirectories, resolveAppDirectories, writeFileAtomic } from './paths.js';
 
-const execFileAsync = promisify(execFile);
 
 export interface PassphraseStatus {
   configured: boolean;
@@ -29,7 +28,7 @@ async function runPowerShellWithStdin(script: string, stdinText: string): Promis
     const child = execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { maxBuffer: 2 * 1024 * 1024 },
+      { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
       (error, stdout, stderr) => {
         resolve({
           code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -63,7 +62,7 @@ async function saveWindowsDpapi(passphrase: string): Promise<void> {
     const child = execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { env: childEnv },
+      { windowsHide: true, env: childEnv },
       (error, _stdout, stderr) => {
         resolve({
           code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -99,7 +98,7 @@ async function readWindowsDpapi(): Promise<string | null> {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { env: { ...process.env, BB_DPAPI_PATH: dpapiPath } },
+      { windowsHide: true, env: { ...process.env, BB_DPAPI_PATH: dpapiPath } },
       (error, stdout) => {
         resolve({
           code: error ? 1 : 0,

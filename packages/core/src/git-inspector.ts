@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import { sleep, toLongPath } from './paths.js';
 import type { GitRepoHealth } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 const KNOWN_IDE_PROCESSES = [
   'code',

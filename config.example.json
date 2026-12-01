@@ -16,6 +16,8 @@
     "cpuPriority": "below-normal",
     "maxThreads": 4,
     "notifications": {
+      "toastOnStart": false,
+      "desktopNoteOnWarning": true,
       "toastOnSuccess": true,
       "toastOnWarning": true,
       "toastOnFailure": true,
@@ -65,6 +67,7 @@
         "description": "Primary active Git repositories",
         "enabled": true,
         "format": "tar-zst-bbx",
+        "backupPreset": "inherit",
         "includeGitHealth": true,
         "excludeDirectories": [],
         "excludeFileNames": [],

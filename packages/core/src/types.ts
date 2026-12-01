@@ -5,6 +5,7 @@ export type BackupFormat =
   | '7z-bbx'
   | '7z-aes256'
   | 'restic'
+  | 'plain-copy'
   | 'encrypted-mirror'
   | 'git-bundle-bbx';
 
@@ -36,6 +37,8 @@ export type RetentionPolicy =
     };
 
 export interface NotificationSettings {
+  toastOnStart?: boolean;
+  desktopNoteOnWarning?: boolean;
   toastOnSuccess: boolean;
   toastOnWarning: boolean;
   toastOnFailure: boolean;
@@ -49,6 +52,7 @@ export interface SourceGroupConfig {
   description?: string;
   enabled: boolean;
   format: BackupFormat;
+  backupPreset?: 'inherit' | 'fast' | 'balanced' | 'thorough';
   includeGitHealth: boolean;
   excludeDirectories: string[];
   excludeFileNames: string[];
@@ -254,12 +258,13 @@ export interface SnapshotRecord {
   totalBytes: number;
   gitRepoCount: number;
   gitFsck: 'passed' | 'source-already-damaged' | 'skipped';
-  verification: 'passed-full' | 'passed-stream';
+  verification: 'passed-full' | 'passed-stream' | 'restic-metadata';
   status: RunStatus;
   copies: DestinationCopyRecord[];
 }
 
 export interface BackupRunRecord {
+  scheduleId?: string;
   id: string;
   startedAt: string;
   finishedAt?: string;
@@ -275,6 +280,8 @@ export interface BackupRunRecord {
 }
 
 export interface LiveRunState {
+  scheduleId?: string;
+  interrupted?: boolean;
   active: boolean;
   logFile?: string;
   runId?: string;

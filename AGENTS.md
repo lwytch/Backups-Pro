@@ -7,9 +7,9 @@ This file is the **single source of truth** for all AI coding agents working in 
 **Backup Bridge** is a cross-platform (Windows & Linux) encrypted backup engine, headless CLI, and developer-styled Electron/React desktop application for Git repositories, local folders, cloud sync drives, and external USB drives.
 
 ### Monorepo Structure
-- `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/Restic/Bundle format drivers, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`), 3-tier USB drive identity registry, cloud sync adapters, `rclone` cloud-to-local pull engine, conflict-free multi-machine fleet state, OS scheduler inspector/manager, and notification dispatcher.
+- `packages/core`: Shared TypeScript backup engine, AEAD/7-Zip/Restic/Bundle format drivers, opt-in verified plain folder copies for local/USB/NAS destinations, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`), 3-tier USB drive identity registry, cloud sync adapters, `rclone` cloud-to-local pull engine, conflict-free multi-machine fleet state, OS scheduler inspector/manager, and notification dispatcher.
 - `packages/cli`: Lightweight headless Node.js CLI invoked by terminals, Windows Task Scheduler, Linux `systemd --user` timers, or `cron` (never requires Electron/GUI).
-- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI.
+- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI & system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI. The Automatic jobs page registers the standalone Node CLI with the OS scheduler. Start-at-login controls the Windows tray independently. Software update checks use allowlisted upstream releases.
 - `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
 
 ## 2. Non-Negotiable Security & Privacy Invariants

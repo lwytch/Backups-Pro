@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import { getPlatformOS, sanitizeSlug, writeFileAtomic } from './paths.js';
 import type { ExternalScheduleInfo, ScheduleConfig } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 export const LEGACY_WINDOWS_TASK_NAME = 'GitProjectsSnapshotBackup';
 export const LEGACY_LINUX_UNIT_NAME = 'git-projects-backup.timer';
@@ -25,13 +24,13 @@ function getLinuxUnitStem(scheduleId: string): string {
  * Reads ACTUAL tasks/timers directly from Windows Task Scheduler or Linux systemd/cron,
  * flags drift, broken binary paths, exit errors, and legacy `GitProjectsSnapshotBackup` tasks.
  */
-export async function inspectExternalSchedules(expectedCliPath?: string): Promise<ExternalScheduleInfo[]> {
+export async function inspectExternalSchedules(expectedCliPath?: string, reportErrors = false): Promise<ExternalScheduleInfo[]> {
   const platform = getPlatformOS();
   const out: ExternalScheduleInfo[] = [];
 
   if (platform === 'windows') {
     const psScript = `
-      $tasks = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+      $tasks = Get-ScheduledTask -ErrorAction Stop | Where-Object {
         $_.TaskName -like 'BackupBridge*' -or $_.TaskName -eq '${LEGACY_WINDOWS_TASK_NAME}'
       }
       $res = foreach ($t in $tasks) {
@@ -101,8 +100,9 @@ export async function inspectExternalSchedules(expectedCliPath?: string): Promis
           });
         }
       }
-    } catch {
-      // Sandbox or restricted Task Scheduler environment; return empty gracefully
+    } catch (error) {
+      if (reportErrors) throw new Error('Could not read Windows Task Scheduler: ' + String(error));
+      // Background diagnostics tolerate a restricted scheduler.
     }
     return out;
   }
@@ -150,7 +150,7 @@ export async function inspectExternalSchedules(expectedCliPath?: string): Promis
       if (trimmed.includes('backup-bridge') || trimmed.includes('git-projects-backup')) {
         const isLegacy = trimmed.includes('git-projects-backup');
         out.push({
-          id: `cron:${trimmed.slice(0, 32)}`,
+          id: `cron:${trimmed.match(/--schedule-id '([a-zA-Z0-9_-]+)'/)?.[1] ?? trimmed.slice(0, 32)}`,
           os: 'linux',
           engine: 'cron',
           taskName: isLegacy ? 'cron (legacy git-projects-backup)' : 'cron (backup-bridge)',
@@ -176,12 +176,25 @@ export async function inspectExternalSchedules(expectedCliPath?: string): Promis
  * - Windows: Task Scheduler with Daily/Weekly + AtLogOn (+2m) + OnWorkstationUnlock (StateChange=8) + RestartOnFailure!
  * - Linux: `systemd --user` timers with `Persistent=true` + `OnBootSec=2min` (or `cron` + `@reboot` fallback).
  */
+export function validateSchedule(job: ScheduleConfig): void {
+  if (!/^[a-zA-Z0-9_-]{1,32}$/.test(job.id) || !job.name.trim() || /[\r\n\0]/.test(job.name) ||
+      !['daily', 'weekly'].includes(job.cadence) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(job.time) ||
+      !Number.isInteger(job.maxRuntimeHours) || job.maxRuntimeHours < 1 || job.maxRuntimeHours > 168 ||
+      (job.dayOfWeek !== undefined && (!Number.isInteger(job.dayOfWeek) || job.dayOfWeek < 0 || job.dayOfWeek > 6)) ||
+      !Array.isArray(job.sourceGroupIds) || job.sourceGroupIds.some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
+    throw new Error(`Invalid automatic job settings for "${job.name}". Check its time, groups and runtime limit.`);
+  }
+}
+
 export async function syncSchedulesToOs(
   schedules: ScheduleConfig[],
   cliEntryScriptPath: string
 ): Promise<{ synced: string[]; engine: string; notes: string[] }> {
   const platform = getPlatformOS();
-  const nodeBin = process.execPath;
+  const nodeBin = process.versions.electron
+    ? (await execFileAsync(process.env.npm_node_execpath || 'node', ['-p', 'process.execPath'], { timeout: 5000 })).stdout.trim()
+    : process.execPath;
+  for (const job of schedules) validateSchedule(job);
   const resolvedCli = path.resolve(cliEntryScriptPath);
   const synced: string[] = [];
   const notes: string[] = [];
@@ -192,9 +205,9 @@ export async function syncSchedulesToOs(
       if (!sched.enabled) {
         await execFileAsync(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', `Unregister-ScheduledTask -TaskName '${taskName}' -Confirm:$false -ErrorAction SilentlyContinue`],
+          ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; if (Get-ScheduledTask -TaskName '${taskName}' -TaskPath '\\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName '${taskName}' -TaskPath '\\' -Confirm:$false }`],
           { timeout: 10_000 }
-        ).catch(() => {});
+        );
         continue;
       }
 
@@ -276,7 +289,12 @@ export async function syncSchedulesToOs(
     for (const sched of schedules) {
       const stem = getLinuxUnitStem(sched.id);
       if (!sched.enabled) {
-        await execFileAsync('systemctl', ['--user', 'disable', '--now', `${stem}.timer`]).catch(() => {});
+        if (fs.existsSync(path.join(unitDir, `${stem}.timer`))) {
+          await execFileAsync('systemctl', ['--user', 'disable', '--now', `${stem}.timer`]);
+          await fsp.rm(path.join(unitDir, `${stem}.timer`));
+          await fsp.rm(path.join(unitDir, `${stem}.service`), { force: true });
+          await execFileAsync('systemctl', ['--user', 'daemon-reload']);
+        }
         continue;
       }
       const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
@@ -331,8 +349,8 @@ export async function syncSchedulesToOs(
   try {
     const { stdout } = await execFileAsync('crontab', ['-l']);
     existing = stdout;
-  } catch {
-    existing = '';
+  } catch (error) {
+    if (!/no crontab for/i.test(String((error as { stderr?: string }).stderr))) throw error;
   }
   const cleanedLines: string[] = [];
   let skipping = false;

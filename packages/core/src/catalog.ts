@@ -32,6 +32,13 @@ export class BackupCatalog {
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.initSchema();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!this.db.prepare('PRAGMA table_info(runs)').all().some(col => col.name === 'schedule_id')) {
+        this.db.exec('ALTER TABLE runs ADD COLUMN schedule_id TEXT');
+      }
+      this.db.exec('COMMIT');
+    } catch (err) { this.db.exec('ROLLBACK'); this.db.close(); throw err; }
   }
 
   private initSchema(): void {
@@ -171,8 +178,8 @@ export class BackupCatalog {
 
   upsertRun(run: BackupRunRecord): void {
     const stmt = this.db.prepare(`
-      INSERT INTO runs (id, started_at, finished_at, trigger, status, machine_id, machine_name, source_group_ids, summary, warnings, error, log_file)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO runs (id, started_at, finished_at, trigger, status, machine_id, machine_name, source_group_ids, summary, warnings, error, log_file, schedule_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         finished_at=excluded.finished_at,
         status=excluded.status,
@@ -193,7 +200,7 @@ export class BackupCatalog {
       run.summary,
       JSON.stringify(run.warnings),
       run.error ?? null,
-      run.logFile ?? null
+      run.logFile ?? null, run.scheduleId ?? null
     );
   }
 
@@ -205,6 +212,7 @@ export class BackupCatalog {
       id: String(r.id),
       startedAt: String(r.started_at),
       finishedAt: r.finished_at ? String(r.finished_at) : undefined,
+      scheduleId: r.schedule_id ? String(r.schedule_id) : undefined,
       trigger: String(r.trigger) as BackupRunRecord['trigger'],
       status: String(r.status) as BackupRunRecord['status'],
       machineId: String(r.machine_id),
@@ -501,6 +509,7 @@ export async function readLiveRunState(catalog?: BackupCatalog): Promise<LiveRun
     const stopped: LiveRunState = {
       ...parsed,
       active: false,
+      interrupted: !outcome || outcome.status === 'failed',
       stage: outcome && outcome.status !== 'failed' ? 'done' : 'error',
       message: outcome?.summary ?? interrupted,
     };

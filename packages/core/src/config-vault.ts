@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import {
   computeConfigHash,
   computeMachineHashForSync,
@@ -25,7 +24,6 @@ import {
 } from './paths.js';
 import type { AppConfig, FleetMachineStatus, MachineConfig, ProfileConfig } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 export interface ConfigVaultBundle {
   kind: 'fleet-profile' | 'machine-bindings' | 'fleet-status';

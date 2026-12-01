@@ -22,12 +22,14 @@ export const DashboardPage: React.FC<{
   onNavigate: (tab: string) => void;
 }> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate }) => {
   const { config, liveState, passStatus, compliance, snapshots, runs, externalDrives, fleet, externalSchedules, freeStagingBytes } = data;
+  const requiresKey = config.profile.sourceGroups.some(g => g.enabled && g.format !== 'plain-copy');
+  const missingKey = requiresKey && !passStatus.configured;
   const latest = snapshots[0];
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
   const lowStaging = freeStagingBytes !== null && freeStagingBytes < 25 * 1024 * 1024 * 1024;
 
   const overallHealthy =
-    passStatus.configured &&
+    !missingKey &&
     Boolean(latest) &&
     latest.status !== 'failed' &&
     liveState.stage !== 'error' &&
@@ -40,7 +42,7 @@ export const DashboardPage: React.FC<{
         <div className="flex items-start gap-3.5">
           <div
             className={`mt-0.5 rounded-lg p-2.5 border ${
-              !passStatus.configured
+              missingKey
                 ? 'bg-rose-500/12 border-rose-500/30 text-rose-400'
                 : overallHealthy
                   ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-400'
@@ -52,14 +54,14 @@ export const DashboardPage: React.FC<{
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-lg font-semibold tracking-tight">
-                {!passStatus.configured
+                {missingKey
                   ? 'Master Passphrase Required'
                   : overallHealthy
-                    ? 'All Backups Verified & Encrypted'
+                    ? 'Latest Backup Verified'
                     : 'Action Needed — Check Setup or Warnings'}
               </h1>
               <StatusBadge
-                label={passStatus.configured ? `KEY ${passStatus.keyIdShort}` : 'NO KEY'}
+                label={passStatus.configured ? `KEY ${passStatus.keyIdShort}` : (requiresKey ? 'NO KEY' : 'PLAIN COPY')}
                 tone={passStatus.configured ? 'emerald' : 'rose'}
               />
               <StatusBadge label={`${config.machine.machineName} (${config.machine.os})`} tone="sky" dot={false} />
@@ -90,7 +92,7 @@ export const DashboardPage: React.FC<{
           </button>
           <button
             onClick={() => onRunBackup(false)}
-            disabled={liveState.active || !passStatus.configured}
+            disabled={liveState.active || missingKey}
             className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
@@ -100,9 +102,9 @@ export const DashboardPage: React.FC<{
       </div>
 
       {/* Proactive Alerts Strip (Low Staging Disk / Legacy Task / Missing Key) */}
-      {(lowStaging || hasLegacyTask || !passStatus.configured) && (
+      {(lowStaging || hasLegacyTask || missingKey) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {!passStatus.configured && (
+          {missingKey && (
             <div className="bb-card border-rose-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs">
                 <div className="font-semibold text-rose-400">Passphrase not configured</div>
@@ -165,6 +167,9 @@ export const DashboardPage: React.FC<{
             <span className="font-mono text-slate-400">Updated {new Date(liveState.updatedAt).toLocaleTimeString()}</span>
           </div>
           <div className="break-words text-sm font-mono">{liveState.message}</div>
+          <div className="text-xs text-slate-400">{liveState.scheduleId ? (config.profile.schedules.find(s => s.id === liveState.scheduleId)?.name ?? liveState.scheduleId) : 'Manual or background run'}
+            {liveState.startedAt && ` · Running for ${Math.max(0,Math.floor((Date.now()-Date.parse(liveState.startedAt))/60000))} min`}</div>
+          {liveState.warnings.length > 0 && <p className="text-xs text-amber-300">{liveState.warnings.at(-1)}</p>}
         </div>
       )}
 

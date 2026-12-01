@@ -105,11 +105,19 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'dry-run': {
       const dryRun = cmd === 'dry-run' || hasFlag(allArgs, '--dry-run');
       const groupsRaw = getFlag(allArgs, '--groups') ?? getFlag(allArgs, '--group');
-      const sourceGroupIds = groupsRaw ? groupsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+      let sourceGroupIds = groupsRaw ? groupsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
       const scheduled = hasFlag(allArgs, '--scheduled');
       const force = hasFlag(allArgs, '--force');
       const scheduleId = getFlag(allArgs, '--schedule-id');
 
+      if (scheduled && scheduleId) {
+        const job = (await loadAppConfig()).profile.schedules.find(s => s.id === scheduleId);
+        if (!job?.enabled) {
+          console.log(`Scheduled job ${scheduleId} is paused or removed. Skipped.`);
+          return 0;
+        }
+        sourceGroupIds = job.sourceGroupIds;
+      }
       const result = await executeBackupRun({
         trigger: scheduled ? 'scheduled-os' : 'manual-cli',
         sourceGroupIds,

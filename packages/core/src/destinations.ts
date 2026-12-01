@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './process.js';
 import { sha256File } from './crypto.js';
 import { listMountedVolumes, resolveRegisteredExternalDrives, type MountedVolumeInfo } from './drives.js';
 import { atomicMoveWithRetry, expandUserPath, sanitizeSlug, sleep, toLongPath } from './paths.js';
@@ -14,7 +13,6 @@ import type {
   RetentionPolicy,
 } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 /**
  * Auto-detects locally authenticated desktop cloud sync folders (Google Drive, OneDrive Personal,

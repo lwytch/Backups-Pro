@@ -1,13 +1,12 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { resolveAppDirectories } from './paths.js';
+import { execFileAsync } from './process.js';
 import { resolveDestinationTarget } from './destinations.js';
 import { sanitizeSlug } from './paths.js';
 import type { AppConfig, CloudPullJobConfig, CloudPullProvider } from './types.js';
 
-const execFileAsync = promisify(execFile);
 
 export interface CloudPullRunResult {
   jobId: string;
@@ -22,7 +21,7 @@ export interface CloudPullRunResult {
 }
 
 export async function findRcloneExecutable(configured?: string): Promise<string | null> {
-  const candidates = [configured?.trim(), 'rclone'].filter((v): v is string => Boolean(v));
+  const candidates = [configured?.trim(), 'rclone', path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'rclone.exe' : 'rclone')].filter((v): v is string => Boolean(v));
   for (const bin of candidates) {
     try {
       await execFileAsync(bin, ['version'], { timeout: 5000 });

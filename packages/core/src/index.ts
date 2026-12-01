@@ -1,5 +1,6 @@
 export * from './types.js';
 export * from './paths.js';
+export * from './software.js';
 export * from './crypto.js';
 export * from './tar.js';
 export * from './credentials.js';

@@ -33,6 +33,7 @@ export const BackupsPage: React.FC<{
     const sep = synced.mountPath.includes('\\') ? '\\' : '/';
     const base = synced.mountPath.replace(/[\\/]+$/, '');
     const rel = synced.relativePath.replace(/\//g, sep);
+    if (snap.format === 'plain-copy' || snap.format === 'restic') return base + sep + rel;
     return base.endsWith('Backup-Bridge') ? `${base}${sep}${rel}` : `${base}${sep}Backup-Bridge${sep}${rel}`;
   };
 
@@ -132,7 +133,7 @@ export const BackupsPage: React.FC<{
                         </td>
                         <td className="px-3.5 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <StatusBadge label={s.verification === 'passed-full' ? 'FULL ✓' : 'AEAD ✓'} tone="emerald" dot={false} />
+                            <StatusBadge label={s.verification === 'restic-metadata' ? 'RESTIC ID ✓' : s.verification === 'passed-full' ? 'FULL ✓' : 'STREAM ✓'} tone="emerald" dot={false} />
                             {s.gitFsck === 'passed' && <StatusBadge label="fsck ✓" tone="sky" dot={false} />}
                           </div>
                         </td>
@@ -160,7 +161,7 @@ export const BackupsPage: React.FC<{
                   <div className="text-xs font-mono text-sky-400">{selected.sourceGroupName}</div>
                   <div className="text-sm font-mono font-semibold break-all mt-0.5">{selected.archiveFile}</div>
                 </div>
-                <StatusBadge label={`key:${selected.keyId}`} tone="violet" dot={false} />
+                <StatusBadge label={selected.format === 'plain-copy' ? 'Plain file copy' : `key:${selected.keyId}`} tone="violet" dot={false} />
               </div>
 
               <div className="bb-elevated rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
@@ -189,14 +190,14 @@ export const BackupsPage: React.FC<{
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Raw → Compressed</span>
+                  <span className="text-slate-400">{selected.format === 'restic' ? 'Source size' : selected.format === 'plain-copy' ? 'Source → Copied' : 'Raw → Compressed'}</span>
                   <span>
-                    {formatBytesUi(selected.totalBytes)} → {formatBytesUi(selected.archiveBytes)}
+                    {selected.format === 'restic' ? formatBytesUi(selected.totalBytes) : `${formatBytesUi(selected.totalBytes)} → ${formatBytesUi(selected.archiveBytes)}`}
                   </span>
                 </div>
                 <div className="pt-1 border-t border-slate-800">
-                  <div className="text-slate-500">Archive SHA-256</div>
-                  <div className="text-[10px] text-emerald-400 break-all">{selected.archiveSha256}</div>
+                  <div className="text-slate-500">{selected.format === 'restic' ? 'Scanned source tree SHA-256' : selected.format === 'plain-copy' ? 'Verified tree SHA-256' : 'Archive SHA-256'}</div>
+                  <div className="text-[10px] text-emerald-400 break-all">{selected.archiveSha256 || selected.contentSha256}</div>
                 </div>
               </div>
 
@@ -222,6 +223,7 @@ export const BackupsPage: React.FC<{
               <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                 {(() => {
                   const archivePath = resolveFirstMountedArchivePath(selected);
+                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-sky-300" onClick={() => archivePath && window.backupBridge?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
                   return (
                     <>
                       <button

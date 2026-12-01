@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  CalendarClock,
+  CalendarClock, Download,
   Cloud,
   Command,
   FolderGit2,
@@ -19,11 +19,12 @@ import { BackupsPage } from './pages/BackupsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DestinationsPage } from './pages/DestinationsPage';
 import { RestoreSettingsPage } from './pages/RestoreSettingsPage';
+import { SoftwarePage } from './pages/SoftwarePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
 import type { BootstrapPayload, UiToast } from './types/bridge';
 
-type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'schedules' | 'settings';
+type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'schedules' | 'software' | 'settings';
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('dashboard');
@@ -173,7 +174,8 @@ export const App: React.FC = () => {
       { id: 'nav-bak', label: 'Go to Backups Ledger', category: 'Navigate', run: () => setTab('backups') },
       { id: 'nav-src', label: 'Go to Sources & Repo Health', category: 'Navigate', run: () => setTab('sources') },
       { id: 'nav-dst', label: 'Go to Destinations & Cloud Pull', category: 'Navigate', run: () => setTab('destinations') },
-      { id: 'nav-sch', label: 'Go to Schedules & OS Inspector', category: 'Navigate', run: () => setTab('schedules') },
+      { id: 'nav-sch', label: 'Manage automatic jobs', category: 'Navigate', run: () => setTab('schedules') },
+      { id: 'nav-tools', label: 'Software & downloads', category: 'Navigate', run: () => setTab('software') },
       { id: 'nav-set', label: 'Go to Restore Wizard & Vault', category: 'Navigate', run: () => setTab('settings') },
     ],
     [handleDryRun, handleRunBackup, theme]
@@ -184,7 +186,8 @@ export const App: React.FC = () => {
     { id: 'backups', label: 'Backups', icon: <Archive className="h-4 w-4" /> },
     { id: 'sources', label: 'Sources & Git', icon: <FolderGit2 className="h-4 w-4" /> },
     { id: 'destinations', label: 'Destinations', icon: <Cloud className="h-4 w-4" /> },
-    { id: 'schedules', label: 'Schedules', icon: <CalendarClock className="h-4 w-4" /> },
+    { id: 'schedules', label: 'Automatic jobs', icon: <CalendarClock className="h-4 w-4" /> },
+    { id: 'software', label: 'Software & downloads', icon: <Download className="h-4 w-4" /> },
     { id: 'settings', label: 'Restore & Vault', icon: <Settings className="h-4 w-4" /> },
   ];
 
@@ -300,12 +303,13 @@ export const App: React.FC = () => {
               {tab === 'schedules' && (
                 <SchedulesPage
                   config={data.config}
+                  liveState={data.liveState} runs={data.runs}
                   externalSchedules={data.externalSchedules}
                   onSaveConfig={handleSaveConfig}
                   onRefresh={refresh}
-                  onToast={pushToast}
                 />
               )}
+              {tab === 'software' && <SoftwarePage />}
               {tab === 'settings' && (
                 <RestoreSettingsPage
                   config={data.config}

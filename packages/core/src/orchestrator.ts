@@ -19,6 +19,7 @@ import { computeKeyIdHex } from './crypto.js';
 import {
   applyRetentionInDirectory,
   copyVerifiedToDestination,
+  detectAvailableDestinations,
   resolveDestinationTarget,
   waitForDestinationReady,
 } from './destinations.js';
@@ -45,6 +46,7 @@ import {
   sanitizeSlug,
   writeFileAtomic,
 } from './paths.js';
+import { checkPlainDestination, copyPlainSnapshot } from './plain-copy.js';
 import { scanSourceRoots } from './scanner.js';
 import type {
   AppConfig,
@@ -135,6 +137,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   const logger = new RunLogger(dryRun ? 'dry-run' : 'backup');
   const catalog = new BackupCatalog(dirs.catalogDbPath);
 
+  let currentStage: LiveRunState['stage'] = 'preflight';
   const emitProgress = async (
     stage: LiveRunState['stage'],
     percent: number,
@@ -142,7 +145,9 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     warnings: string[] = [],
     sourceGroupName?: string
   ): Promise<void> => {
+    currentStage = stage;
     const state: LiveRunState = {
+      scheduleId: options.scheduleId,
       active: stage !== 'idle' && stage !== 'done' && stage !== 'error',
       logFile: logger.logPath,
       runId,
@@ -164,6 +169,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   const startedAt = new Date().toISOString();
   const runWarnings: string[] = [];
   const createdSnapshots: SnapshotRecord[] = [];
+  const heartbeatDestinations = new Set<string>();
   const dryRunPreviews: DryRunGroupPreview[] = [];
 
   const targetGroups: SourceGroupConfig[] = config.profile.sourceGroups.filter((g) => {
@@ -182,6 +188,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     machineId: config.machine.machineId,
     machineName: config.machine.machineName,
     sourceGroupIds: targetGroups.map((g) => g.id),
+    scheduleId: options.scheduleId,
     summary: 'Starting backup run...',
     warnings: runWarnings,
     logFile: logger.logPath,
@@ -202,6 +209,11 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     await readLiveRunState(catalog);
     if (!dryRun) catalog.upsertRun(runRecord);
     await emitProgress('preflight', 5, 'Running pre-flight checks...');
+    if (!dryRun && config.profile.notifications.toastOnStart) {
+      const job = config.profile.schedules.find(s => s.id === options.scheduleId);
+      await dispatchBackupAlerts({ settings: config.profile.notifications, severity: 'info', machineName: config.machine.machineName,
+        title: 'Backup Bridge started', body: job?.name ?? 'Manual backup', logPath: logger.logPath });
+    }
     logger.log('INFO', `Backup run started (${trigger}, dryRun=${dryRun}) on ${config.machine.machineName}`);
 
     if (targetGroups.length === 0) {
@@ -210,12 +222,14 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
     if (!dryRun) {
       const cred = await loadMasterPassphrase();
-      if (!cred) {
+      if (!cred && targetGroups.some(g => g.format !== 'plain-copy')) {
         throw new Error('Master passphrase is not configured on this machine. Run `backup-bridge passphrase set` or configure in Settings.');
       }
-      passphrase = cred.passphrase;
-      keyIdHex = computeKeyIdHex(passphrase);
-      logger.addSecretToRedact(passphrase);
+      if (cred) {
+        passphrase = cred.passphrase;
+        keyIdHex = computeKeyIdHex(passphrase);
+        logger.addSecretToRedact(passphrase);
+      }
     }
 
     const gitBin = await findGitExecutable(config.machine.gitPath);
@@ -246,7 +260,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         ? config.profile.schedules.find((s) => s.id === options.scheduleId)
         : undefined;
       const latestSnap = catalog.getLatestSnapshotForGroup(group.id, config.machine.machineId);
-      if (!dryRun && !options.force && sched?.skipIfAlreadyBackedUpToday && latestSnap && isSameLocalDate(latestSnap.createdAt)) {
+      if (!dryRun && !options.force && sched?.skipIfAlreadyBackedUpToday && latestSnap?.format === group.format && isSameLocalDate(latestSnap.createdAt)) {
         const hasSyncedCopy = latestSnap.copies.some((c) => c.status === 'synced');
         if (hasSyncedCopy) {
           logger.log('INFO', `Source group "${group.name}" already has a verified snapshot today — skipping.`);
@@ -274,7 +288,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             }
           }
         }
+        if (group.format !== 'plain-copy') heartbeatDestinations.add(dest.id);
         resolvedDests.push({ dest, resolved, formatForDest });
+      }
+
+      if (group.format === 'plain-copy') {
+        if (!resolvedDests.length) throw new Error('Choose a local, USB or NAS destination for plain file copies.');
+        const cloudRoots = (await detectAvailableDestinations(mountedVolumes))
+          .filter(d => !['local-folder', 'nas', 'external-drive'].includes(d.type)).map(d => d.rootPath);
+        for (const dest of config.profile.destinations) {
+          const bound = config.machine.destinationBindings[dest.id];
+          if (bound && !['local-folder', 'nas', 'external-drive'].includes(dest.type)) cloudRoots.push(expandUserPath(bound));
+        }
+        for (const { resolved } of resolvedDests) await checkPlainDestination(resolved, boundPaths, cloudRoots);
+      } else if (group.format === 'restic' && !resolvedDests.length) {
+        throw new Error('Choose a local, USB or NAS destination for a restic repository.');
+      } else if (resolvedDests.some(d => d.formatForDest === 'plain-copy')) {
+        throw new Error('Select plain file copies explicitly on the source group.');
       }
 
       // 1. Pre-flight Git lock & IDE check
@@ -334,7 +364,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
       const unchangedSinceLast = Boolean(
         latestSnap &&
-          latestSnap.contentSha256 === scan.contentSha256 &&
+          latestSnap.format === group.format && latestSnap.contentSha256 === scan.contentSha256 &&
           latestSnap.copies.some((c) => c.status === 'synced')
       );
 
@@ -378,6 +408,18 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         continue;
       }
 
+      if (group.format === 'plain-copy') {
+        const snapshot = await copyPlainSnapshot({ config, group, roots: boundPaths, targets: resolvedDests.map(d => d.resolved),
+          scan, runId, warnings: runWarnings, onProgress: message => emitProgress('distributing', 80, message, runWarnings, group.name) });
+        const missing = groupDestinations.filter(dest => dest.required &&
+          !snapshot.copies.some(copy => copy.destinationId === dest.id && copy.status === 'synced'));
+        if (missing.length) snapshot.status = 'partial';
+        catalog.insertSnapshot(snapshot);
+        createdSnapshots.push(snapshot);
+        if (missing.length) throw new Error('Required plain copy failed: ' + missing.map(dest => dest.name).join(', ') + '. ' + runWarnings.join(' '));
+        continue;
+      }
+
       // Validate cloud-sync format guardrails against actual Git repo presence
       for (const { dest, formatForDest } of resolvedDests) {
         assertFormatAllowedForDestination(formatForDest, dest.type, scan.gitRepoRelPaths.length > 0);
@@ -389,15 +431,16 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         ? (Date.now() - new Date(lastFullVerify).getTime()) / (86400 * 1000)
         : Infinity;
       const shouldDoFullExtractVerify =
-        config.profile.verificationMode === 'paranoid' ||
+        group.backupPreset === 'thorough' || config.profile.verificationMode === 'paranoid' ||
         daysSinceFullVerify >= (config.profile.fullVerifyIntervalDays || 7);
 
       const freeStaging = await getAvailableDiskBytes(dirs.stagingDir);
-      const neededFactor = shouldDoFullExtractVerify ? 2.1 : 1.2;
+      const isSevenZip = group.format === '7z-bbx' || group.format === '7z-aes256';
+      const neededFactor = isSevenZip || shouldDoFullExtractVerify ? 2.1 : 2;
       const neededBytes = Math.ceil(scan.totalBytes * neededFactor);
-      if (freeStaging !== null && freeStaging < neededBytes) {
+      if (resolvedDests.some(d => d.formatForDest !== 'restic') && freeStaging !== null && freeStaging < neededBytes) {
         throw new Error(
-          `Insufficient free space on staging disk (${formatBytes(freeStaging)} free, ~${formatBytes(neededBytes)} needed for "${group.name}"). Configure a larger staging drive in Settings or switch to Balanced verification.`
+          `Insufficient free space on staging disk (${formatBytes(freeStaging)} free, ~${formatBytes(neededBytes)} needed for "${group.name}"). Choose a larger staging drive or select plain file copies for a local, USB or NAS destination.`
         );
       }
 
@@ -435,7 +478,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             archiveBaseName,
             onProgress: (message) => emitProgress('archiving', 45, message, runWarnings, group.name),
             passphrase,
-            compressionLevel: config.profile.compressionLevel,
+            compressionLevel: group.backupPreset === 'fast' ? 1 : group.backupPreset === 'balanced' ? 5 : config.profile.compressionLevel,
             splitVolumeMb: effectiveSplitMb,
             sevenZipPath: config.machine.sevenZipPath,
           });
@@ -446,11 +489,16 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           let verificationKind: SnapshotRecord['verification'] = 'passed-stream';
 
           if (shouldDoFullExtractVerify) {
+            const available = await getAvailableDiskBytes(dirs.stagingDir);
+            const extractionBytes = isSevenZip ? scan.totalBytes : 2 * scan.totalBytes;
+            const needed = extractionBytes + (primaryFormat === '7z-aes256' ? 0 : created.archiveBytes);
+            if (available !== null && available < needed) throw new Error(`Verification needs ${formatBytes(needed)} of free staging space; ${formatBytes(available)} available. Choose a larger staging drive.`);
             const restoreDir = path.join(workDir, 'verify-extract');
             await emitProgress('verifying', 65, 'Extracting a temporary copy for verification', runWarnings, group.name);
             await extractEncryptedArchive({
               archivePath: created.primaryArchivePath,
               destDir: restoreDir,
+              onProgress: percent => emitProgress('verifying', 65, `7-Zip verification extraction · ${percent}%`, runWarnings, group.name),
               passphrase,
               workDir: path.join(workDir, 'verify-work'),
               sevenZipPath: config.machine.sevenZipPath,
@@ -464,6 +512,19 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 `Checked ${files.toLocaleString()} restored files · ${formatBytes(bytes)} read`, runWarnings, group.name),
             });
             if (restoredScan.contentSha256 !== scan.contentSha256) {
+              const restoredByPath = new Map(restoredScan.items.map(item => [item.relPath, item]));
+              let missing = 0, changed = 0;
+              const examples: string[] = [];
+              for (const item of scan.items) {
+                const copy = restoredByPath.get(item.relPath);
+                if (!copy) { missing++; if (examples.length < 8) examples.push('Missing: ' + item.relPath); }
+                else if (copy.kind !== item.kind || copy.sha256 !== item.sha256 || copy.linkTarget !== item.linkTarget) {
+                  changed++; if (examples.length < 8) examples.push('Changed: ' + item.relPath);
+                }
+                restoredByPath.delete(item.relPath);
+              }
+              for (const name of restoredByPath.keys()) { if (examples.length >= 8) break; examples.push('Extra: ' + name); }
+              logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed, ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
               throw new Error(
                 `Archive verification failed for "${group.name}": restored content hash mismatch (${restoredScan.fileCount} vs ${scan.fileCount} files). Nothing was uploaded.`
               );
@@ -695,7 +756,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             continue;
           }
           const repoDir = path.join(resolved.targetDir, 'restic-repo');
-          await runResticBackup({
+          await emitProgress('archiving', 45, `Restic is backing up to ${dest.name}`, runWarnings, group.name);
+          const restic = await runResticBackup({
             repoDir,
             sourcePaths: boundPaths,
             excludeDirs,
@@ -705,6 +767,21 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             destType: dest.type,
             resticPath: config.machine.resticPath,
           });
+          const storedAt = new Date().toISOString();
+          const recordId = crypto.randomUUID();
+          const snap: SnapshotRecord = {
+            id: recordId, runId, createdAt: storedAt, machineId: config.machine.machineId, machineName: config.machine.machineName,
+            os: config.machine.os, originPaths: boundPaths, originVolumeId: originVol.originVolumeId, originVolumeLabel: originVol.originVolumeLabel,
+            sourceGroupId: group.id, sourceGroupName: group.name, format: 'restic', encryption: 'restic', keyId: keyIdHex.slice(0,8),
+            archiveFile: restic.snapshotId, splitParts: [], archiveBytes: 0, archiveSha256: '', contentSha256: scan.contentSha256,
+            fileCount: scan.fileCount, directoryCount: scan.directoryCount, symlinkCount: scan.symlinkCount, totalBytes: scan.totalBytes,
+            gitRepoCount: scan.gitRepoRelPaths.length, gitFsck: 'skipped', verification: 'restic-metadata', status: 'success',
+            copies: [{ id: recordId+':'+dest.id, snapshotId: recordId, destinationId: dest.id, destinationName: dest.name,
+              destinationType: dest.type, driveId: dest.driveId, mountPath: resolved.targetDir, relativePath: 'restic-repo', status: 'synced', updatedAt: storedAt }],
+          };
+          catalog.insertSnapshot(snap);
+          createdSnapshots.push(snap);
+          logger.log('INFO', `Restic snapshot ${restic.snapshotId} recorded on ${dest.name}`);
         }
       } finally {
         await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -724,7 +801,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     const localFleet = buildLocalFleetStatus(config, catalog, keyIdHex);
     catalog.upsertFleetStatus(localFleet);
 
-    for (const dest of config.profile.destinations.filter((d) => d.enabled)) {
+    for (const dest of config.profile.destinations.filter((d) => heartbeatDestinations.has(d.id))) {
       const target = await resolveDestinationTarget(dest, config, 'fleet', mountedVolumes);
       if (target.available && target.backupBridgeRoot) {
         await writeFleetHeartbeatToDestination(target.backupBridgeRoot, localFleet, {
@@ -733,7 +810,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       }
     }
 
-    if (config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPushAfterBackup) {
+    if (passphrase && config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPushAfterBackup) {
       await pushConfigToPrivateGitRepo(config, passphrase, localFleet).catch((err) => {
         runWarnings.push(`Private config Git repo sync skipped: ${err instanceof Error ? err.message : String(err)}`);
       });
@@ -778,7 +855,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
     return { run: runRecord, snapshots: createdSnapshots };
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = `Stopped during ${currentStage}: ${err instanceof Error ? err.message : String(err)}`;
+    await emitProgress('error', 100, errMsg, runWarnings);
     runRecord.status = 'failed';
     runRecord.finishedAt = new Date().toISOString();
     runRecord.error = errMsg;
@@ -795,7 +873,6 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         logPath: logger.logPath,
       });
     }
-    await emitProgress('error', 100, errMsg, runWarnings);
     throw err;
   } finally {
     passphrase = '';

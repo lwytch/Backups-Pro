@@ -1,5 +1,5 @@
 import type {
-  AppConfig,
+  AppConfig, SoftwareId, SoftwareStatus, ScheduleConfig,
   AppDirectories,
   BackupExecutionResult,
   BackupRunRecord,
@@ -68,7 +68,10 @@ export interface BackupBridgeApi {
     onlyPrefix?: string;
     forceNonEmpty?: boolean;
   }) => Promise<{ destination: string; manifestChecked: boolean; gitReposChecked: number; warnings: string[] }>;
-  syncSchedules: () => Promise<{ synced: string[]; engine: string; notes: string[] }>;
+  software: (updates: boolean) => Promise<SoftwareStatus[]>;
+  openSoftwareDownload: (id: SoftwareId) => Promise<void>;
+  startup: (enabled?: boolean) => Promise<boolean>;
+  syncSchedules: (schedules?: ScheduleConfig[]) => Promise<{ synced: string[]; engine: string; notes: string[] }>;
   inspectSchedules: () => Promise<ExternalScheduleInfo[]>;
   testSchedule: (scheduleId: string) => Promise<{ started: boolean; taskName: string }>;
   removeLegacySchedules: () => Promise<{ removed: string[] }>;

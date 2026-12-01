@@ -23,7 +23,10 @@ const api = {
     onlyPrefix?: string;
     forceNonEmpty?: boolean;
   }) => ipcRenderer.invoke('bb:restore-archive', payload),
-  syncSchedules: () => ipcRenderer.invoke('bb:sync-schedules'),
+  software: (updates: boolean) => ipcRenderer.invoke('bb:software', updates),
+  openSoftwareDownload: (id: string) => ipcRenderer.invoke('bb:software-download', id),
+  startup: (enabled?: boolean) => ipcRenderer.invoke('bb:startup', enabled),
+  syncSchedules: (schedules?: unknown) => ipcRenderer.invoke('bb:sync-schedules', schedules),
   inspectSchedules: () => ipcRenderer.invoke('bb:inspect-schedules'),
   testSchedule: (scheduleId: string) => ipcRenderer.invoke('bb:test-schedule', scheduleId),
   removeLegacySchedules: () => ipcRenderer.invoke('bb:remove-legacy-schedules'),
