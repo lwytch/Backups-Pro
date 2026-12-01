@@ -5,5 +5,5 @@
     "rootDir": "./electron",
     "declaration": false
   },
-  "include": ["electron/**/*.ts"]
+  "include": ["electron/**/*.ts", "electron/**/*.cts"]
 }

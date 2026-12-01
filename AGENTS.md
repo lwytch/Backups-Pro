@@ -32,6 +32,7 @@ npm run typecheck            # TypeScript check across core, cli, desktop
 npm run test                 # Run unit & integration test suites
 npm run build                # Build core, cli, and desktop bundles
 npm run verify:all           # Run hygiene + typecheck + test + build
+npm start                    # Build the workspaces and launch the desktop app
 npm run dev:desktop          # Launch desktop GUI in development mode
 npm run cli -- --help        # Run headless CLI directly
 npm run release:public       # Audit & export clean open-source release snapshot

@@ -27,7 +27,7 @@
     "build:renderer": "vite build",
     "build": "npm run build:electron && npm run build:renderer",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "dev": "concurrently -k \"npm run dev:renderer\" \"npm run build:electron && wait-on http://127.0.0.1:5173 && electron .\"",
-    "start": "npm run build && electron ."
+    "dev": "concurrently -k \"npm run dev:renderer\" \"npm run build:electron && wait-on http://127.0.0.1:5173 && node launch.mjs . --dev-renderer\"",
+    "start": "npm run build && node launch.mjs ."
   }
 }

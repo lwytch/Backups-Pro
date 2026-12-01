@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+### Fixed
+
+- Added `npm start` to build and open the desktop app from a fresh checkout. Fixed incomplete Electron installs on newer Node versions, the preload script that connects the window to the engine, and development startup after a previous build.
+- Updated verification to build shared types before checking consumers and compiled tests before running them in CI.
+
 ### Added
 - Unified cross-platform TypeScript monorepo (`packages/core`, `packages/cli`, `packages/desktop`) for Windows and Linux.
 - Native AEAD streaming encryption (`.tar.zst.bbx`, `.7z.bbx`, `.bbcfg`) using memory-hard `scrypt`/`argon2id` + `AES-256-GCM` with zero CLI password exposure, `keyId` fingerprint verification, split-volume support, and standalone offline decryptor (`scripts/decrypt-bbx.mjs`).

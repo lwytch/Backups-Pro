@@ -71,34 +71,26 @@ backup-bridge/
 
 ## Quick Start
 
+From the repository root, run the following on first setup. The desktop and CLI share the same settings.
+
 ```bash
-# 1. Install dependencies & enable local security/PII pre-commit hook
-npm install
+npm ci
 npm run setup:hooks
-
-# 2. Verify hygiene, types, tests, and build
-npm run verify:all
-
-# 3. Set your master encryption passphrase (stored in OS Credential Manager / Linux Keyring)
-npm run cli -- passphrase set
-
-# 4. Inspect auto-detected cloud drives, external drives & repositories
-npm run cli -- doctor
-npm run cli -- drives list
-npm run cli -- repos health
-
-# 5. Run a dry-run, then a real verified backup
-npm run cli -- dry-run
-npm run cli -- run
-
-# 6. Install miss-proof OS schedules (Task Scheduler on Windows / systemd or cron on Linux)
-npm run cli -- schedule sync
-npm run cli -- schedule inspect
-
-# 7. Launch the Backup Bridge Developer GUI & System Tray
-# (If npm >= 11 deferred Electron's postinstall script, run `node node_modules/electron/install.js` once first.)
-npm run dev:desktop
+npm start
 ```
+
+Use `npm start` for later launches. It builds the engine, CLI, and desktop window. For live renderer edits, use `npm run dev:desktop`.
+
+1. In **Sources**, review the folders bound to **Git Projects**. Bind the folder(s) you want to protect on this machine. For a small first backup, replace that binding with one folder.
+2. In **Destinations**, add a detected drive or choose **Custom Local / NAS** and select its folder. Choose a location outside your source folder.
+3. In **Restore & Vault**, set your master passphrase if needed and keep an offline copy. You need it to restore on another machine.
+4. On the **Dashboard**, select **Dry Run**, then **Back Up Now**. Check the copy in **Backups** and try restoring it to an empty folder. When ready for automatic runs, use `npm run cli -- schedule sync` from this checkout and confirm with `npm run cli -- schedule inspect`.
+
+### Private use and Git
+
+The application runs entirely from a local checkout. Use `main` for the working version and optional feature branches for changes you want to review. To host the source privately, point `origin` at an empty **private** GitHub repository and push `main` normally. An existing checkout with the app committed can skip the history-reset guide.
+
+On Windows the app keeps your settings in `%APPDATA%\BackupBridge\profile.json` and `machine.json`, and its catalog and logs in `%LOCALAPPDATA%\BackupBridge`. Moving the checkout on the same machine preserves those settings. `config.example.json` is a reference. By default the app writes encrypted settings snapshots under `_config` on backup destinations. The **Private Config Git Repo** option is off initially. Enable it only if you want to sync configuration across machines, using a separate private repository for that purpose.
 
 ### Headless CLI Reference
 

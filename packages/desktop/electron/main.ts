@@ -101,19 +101,18 @@ function createWindow(): void {
     title: 'Backup Bridge',
     icon: createTrayIcon(),
     webPreferences: {
-      preload: path.join(import.meta.dirname, 'preload.js'),
+      preload: path.join(import.meta.dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
   const prodHtml = path.resolve(import.meta.dirname, '..', 'dist', 'index.html');
 
-  if (!app.isPackaged && !fs.existsSync(prodHtml)) {
-    void mainWindow.loadURL(devUrl);
-  } else if (process.env.NODE_ENV === 'development') {
+  const useDevServer = process.argv.includes('--dev-renderer') || process.env.NODE_ENV === 'development' || !fs.existsSync(prodHtml);
+  if (!app.isPackaged && useDevServer) {
     void mainWindow.loadURL(devUrl);
   } else {
     void mainWindow.loadFile(prodHtml);
