@@ -551,19 +551,34 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 `Checked ${files.toLocaleString()} restored files · ${formatBytes(bytes)} read`, runWarnings, group.name),
             });
             if (restoredScan.contentSha256 !== scan.contentSha256) {
+              const stagedSkippedSymlinks = new Map((created.skippedSymlinks ?? []).map((s) => [s.relPath, s]));
               const restoredByPath = new Map(restoredScan.items.map(item => [item.relPath, item]));
               let missing = 0, unexplainedChanged = 0;
               const liveChangedFiles: LiveChangedFileDetail[] = [];
+              const sevenZipSkippedSymlinks: string[] = [];
               const examples: string[] = [];
               for (const item of scan.items) {
                 const copy = restoredByPath.get(item.relPath);
                 restoredByPath.delete(item.relPath);
-                if (item.kind === 'symlink' && !copy) {
-                  const archivedTarget = skippedExtractedSymlinks.get(item.relPath);
-                  if (
-                    archivedTarget !== undefined &&
-                    normalizeSymlinkTarget(archivedTarget) === normalizeSymlinkTarget(item.linkTarget ?? '')
-                  ) {
+                if (item.kind === 'symlink') {
+                  if (!copy && stagedSkippedSymlinks.has(item.relPath)) {
+                    // Staging filesystem (e.g. exFAT) could not materialize this symlink before 7-Zip packed it.
+                    sevenZipSkippedSymlinks.push(item.relPath);
+                    continue;
+                  }
+                  if (!copy) {
+                    const archivedTarget = skippedExtractedSymlinks.get(item.relPath);
+                    if (
+                      archivedTarget !== undefined &&
+                      normalizeSymlinkTarget(archivedTarget) === normalizeSymlinkTarget(item.linkTarget ?? '')
+                    ) {
+                      continue;
+                    }
+                  }
+                  if (isSevenZip && process.platform === 'win32' && (!copy || copy.kind === 'dir')) {
+                    // On Windows, 7-Zip stores NTFS directory junctions as empty directories (Attributes=DL)
+                    // or skips creating symlinks without Administrator elevation.
+                    sevenZipSkippedSymlinks.push(item.relPath);
                     continue;
                   }
                 }
@@ -635,6 +650,13 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 throw new Error(
                   `Archive verification failed for "${group.name}": ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
                 );
+              }
+              if (sevenZipSkippedSymlinks.length > 0) {
+                verifiedArchiveContentSha = restoredScan.contentSha256;
+                const sample = sevenZipSkippedSymlinks.slice(0, 3).join(', ');
+                const msg = `7-Zip / staging drive (${dirs.stagingDir}) could not preserve ${sevenZipSkippedSymlinks.length} symlink/junction(s) (${sample}); all ${scan.fileCount.toLocaleString()} regular files passed 100% SHA-256 verification. (Tip: Native AEAD .tar.zst.bbx preserves symlinks even when staging is on an exFAT drive.)`;
+                runWarnings.push(msg);
+                logger.log('WARN', msg);
               }
               if (skippedExtractedSymlinks.size > 0) {
                 logger.log(
@@ -711,7 +733,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 gitFsckState = 'passed';
               }
             }
-            await fsp.rm(restoreDir, { recursive: true, force: true }).catch(() => {});
+            await removeDirForceWindowsSafe(restoreDir).catch(() => {});
             verificationKind = 'passed-full';
           } else {
             await verifyEncryptedArchiveStream(created.primaryArchivePath, passphrase, config.machine.sevenZipPath);
@@ -1028,7 +1050,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             splitParts: safeManifest.splitParts,
             archiveBytes: created.archiveBytes,
             archiveSha256: created.archiveSha256,
-            contentSha256: scan.contentSha256,
+            contentSha256: verifiedArchiveContentSha,
             fileCount: scan.fileCount,
             directoryCount: scan.directoryCount,
             symlinkCount: scan.symlinkCount,
@@ -1079,7 +1101,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           logger.log('INFO', `Restic snapshot ${restic.snapshotId} recorded on ${dest.name}`);
         }
       } finally {
-        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        await removeDirForceWindowsSafe(workDir).catch(() => {});
       }
     }
 
@@ -1618,6 +1640,7 @@ export async function executeSafeRestore(params: {
 
   const workDir = path.join(dirs.stagingDir, `restore-${crypto.randomUUID()}`);
   const warnings: string[] = [];
+  const skippedRestoreSymlinks: string[] = [];
 
   try {
     await extractEncryptedArchive({
@@ -1628,6 +1651,7 @@ export async function executeSafeRestore(params: {
       onlyPrefix: params.onlyPrefix,
       sevenZipPath: config.machine.sevenZipPath,
       liveSourcePathsToProtect: liveSources,
+      onSkippedSymlink: (info) => skippedRestoreSymlinks.push(info.path),
     });
 
     const restoredScan = await scanSourceRoots([destAbs], {
@@ -1648,11 +1672,27 @@ export async function executeSafeRestore(params: {
     if (!params.onlyPrefix && fs.existsSync(manifestFile)) {
       const manifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8')) as SafeManifest;
       if (manifest.contentSha256 && restoredScan.contentSha256 !== manifest.contentSha256) {
-        throw new Error('Restored content SHA-256 does not match the archive manifest.');
+        const allFileHashesMatch =
+          Array.isArray(manifest.fileSha256) &&
+          manifest.fileSha256.length === restoredScan.fileSha256.length &&
+          manifest.fileSha256.every((h, idx) => h === restoredScan.fileSha256[idx]);
+        if (allFileHashesMatch && (skippedRestoreSymlinks.length > 0 || manifest.symlinkCount > 0)) {
+          warnings.push(
+            `All ${restoredScan.fileCount.toLocaleString()} regular files passed 100% SHA-256 manifest verification (${skippedRestoreSymlinks.length || manifest.symlinkCount} symlink(s) could not be materialized on this destination filesystem).`
+          );
+        } else {
+          throw new Error('Restored content SHA-256 does not match the archive manifest.');
+        }
       }
       manifestChecked = true;
     } else if (!params.onlyPrefix) {
       warnings.push('No companion .manifest.json found next to archive — skipped manifest comparison.');
+    }
+
+    if (skippedRestoreSymlinks.length > 0 && !warnings.some((w) => w.includes('symlink'))) {
+      warnings.push(
+        `Destination filesystem skipped ${skippedRestoreSymlinks.length} symlink(s) (${skippedRestoreSymlinks.slice(0, 3).join(', ')}).`
+      );
     }
 
     let gitReposChecked = 0;
@@ -1672,6 +1712,6 @@ export async function executeSafeRestore(params: {
 
     return { destination: destAbs, manifestChecked, gitReposChecked, warnings };
   } finally {
-    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    await removeDirForceWindowsSafe(workDir).catch(() => {});
   }
 }

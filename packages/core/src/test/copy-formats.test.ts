@@ -65,6 +65,7 @@ test('7-Zip restores exactly the scanned members for single and multiple source 
         excludeFileNames: [],
       });
       assert.equal(check.contentSha256, source.contentSha256);
+      assert.ok(Array.isArray(archive.skippedSymlinks));
     }
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });

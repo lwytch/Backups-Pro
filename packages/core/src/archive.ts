@@ -14,9 +14,10 @@ import {
   PayloadCodec,
   sha256File,
 } from './crypto.js';
-import { copyScannedTree } from './copy-tree.js';
+import { copyScannedTree, type SkippedSymlink } from './copy-tree.js';
 import { formatBytes, isPathInside, toLongPath } from './paths.js';
 import type { ScannedItem } from './scanner.js';
+import { removeDirForceWindowsSafe } from './staging.js';
 import { createPaxTarFile, extractPaxTarFile, listPaxTarFile, type TarListItem } from './tar.js';
 import type { BackupFormat, DestinationType } from './types.js';
 
@@ -189,6 +190,7 @@ export interface CreatedArchiveResult {
   archiveSha256: string;
   encryptionLabel: string;
   keyIdHex: string;
+  skippedSymlinks?: SkippedSymlink[];
 }
 
 /**
@@ -266,13 +268,13 @@ export async function createEncryptedArchive(params: {
     args.push(`-w${workDir}`, inner7z, '.');
 
     try {
-      await copyScannedTree(items, stagingTree, async (files) => {
+      const stagedCopy = await copyScannedTree(items, stagingTree, async (files) => {
         await params.onProgress?.(`Preparing 7-Zip input · ${files.toLocaleString()} files copied`);
       });
       await params.onProgress?.('Compressing the scanned files with 7-Zip');
       await runSevenZip(sevenZip, args, { cwd: stagingTree, timeout: 4 * 60 * 60 * 1000 },
         format === '7z-aes256' ? passphrase : undefined, async percent => params.onProgress?.(`7-Zip compression · ${percent}%`));
-      await fsp.rm(stagingTree, { recursive: true, force: true });
+      await removeDirForceWindowsSafe(stagingTree);
 
       if (format === '7z-bbx') {
         const destBase = path.join(workDir, `${archiveBaseName}.7z.bbx`);
@@ -289,6 +291,7 @@ export async function createEncryptedArchive(params: {
           archiveSha256: enc.sha256,
           encryptionLabel: '7z-aead-aes256-gcm-scrypt',
           keyIdHex: enc.keyIdHex,
+          skippedSymlinks: stagedCopy.skippedSymlinks,
         };
       }
 
@@ -310,10 +313,11 @@ export async function createEncryptedArchive(params: {
         archiveSha256: sha,
         encryptionLabel: '7z-aes256-mhe',
         keyIdHex: '',
+        skippedSymlinks: stagedCopy.skippedSymlinks,
       };
     } finally {
       if (format === '7z-bbx') await fsp.rm(inner7z, { force: true }).catch(() => {});
-      await fsp.rm(stagingTree, { recursive: true, force: true }).catch(() => {});
+      await removeDirForceWindowsSafe(stagingTree).catch(() => {});
     }
   }
 

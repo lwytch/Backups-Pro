@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Fixed 7-Zip (`.7z.bbx` / `.7z`) thorough verification failing with missing symlinks/junctions when Staging is on an exFAT drive or on Windows (where 7-Zip extracts NTFS directory junctions as empty folders): `createEncryptedArchive` now reports staging-skipped symlinks, verification keeps 100% SHA-256 verification on all regular files while recording a clear warning and syncing `.manifest.json`'s `contentSha256` for clean future restores, and staging cleanup uses read-only-safe removal on Windows.
 - Fixed source group format selections (such as `7-Zip AEAD`) being reverted during Private Config Git Repo auto-push when item `updatedAt` timestamps tied: `saveProfileConfig` now automatically stamps fresh `updatedAt` timestamps on modified items, `pushConfigToPrivateGitRepo` prefers local edits on timestamp ties, and `bb:save-config` returns the persisted config to keep UI state in sync with disk.
 - Replaced the `<select multiple>` destination list in **Sources & Git** with clickable multi-select destination checkboxes plus **Select all** and **Auto (all enabled)** controls so selecting multiple external drives or deselecting them works in a single click.
 - Surfaced exact run warning explanations on both the **Dashboard** (Top Health Hero + Recent Backup Runs rows) and the **Backups & Provenance Ledger** (Warning status badge + Warnings box in the Snapshot Inspector), and added explicit human-readable **Backup Method** badges/rows on Backups and Dashboard.
