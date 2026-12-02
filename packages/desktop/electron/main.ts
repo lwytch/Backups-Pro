@@ -18,10 +18,14 @@ import { promisify } from 'node:util';
 import type { WorkerResult } from './backup-worker.js';
 import {
   BackupCatalog,
+  approvePendingApproval,
   buildLocalFleetStatus,
+  clearAllStaging,
+  clearStagingItem,
   software, checkSoftware, type SoftwareId, type ScheduleConfig,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
+  discardPendingApproval,
   discardPendingDelivery,
   discoverGitRepos,
   evaluatePassphraseStrength,
@@ -37,9 +41,11 @@ import {
   getPassphraseStatus,
   inspectExternalSchedules,
   inspectGitRepoHealth,
+  inspectStagingData,
   listConfigVaultRevisions,
   listEncryptedArchiveContents,
   listMountedVolumes,
+  listPendingApprovals,
   listPendingDeliveries,
   listRcloneAuditEntries,
   listRcloneRemotes,
@@ -403,7 +409,7 @@ function registerIpcHandlers(): void {
       ]);
 
       const cred = await loadMasterPassphrase();
-      const [externalDrives, fleet, pendingDeliveries, rcloneAudit] = await Promise.all([
+      const [externalDrives, fleet, pendingDeliveries, pendingApprovals, stagingItems, rcloneAudit] = await Promise.all([
         resolveRegisteredExternalDrives(config.profile.externalDrives, mountedVolumes),
         collectFleetStatusesFromDestinations(config, catalog, cred?.passphrase, {
           externalSchedules: schedules,
@@ -411,6 +417,8 @@ function registerIpcHandlers(): void {
           keyIdHex: passStatus.keyIdHex,
         }),
         listPendingDeliveries(),
+        listPendingApprovals(config.machine.stagingPath),
+        inspectStagingData(config, { measureSizes: false }),
         listRcloneAuditEntries(30),
       ]);
 
@@ -431,6 +439,8 @@ function registerIpcHandlers(): void {
         fleet,
         externalSchedules: schedules,
         pendingDeliveries,
+        pendingApprovals,
+        stagingItems,
         rcloneAudit,
         recentLogs: logs,
         tools: { gitBin, sevenZipBin, resticBin, rcloneBin, nodeVersion: process.version },
@@ -741,6 +751,47 @@ function registerIpcHandlers(): void {
     await discardPendingDelivery(checkpointId);
     mainWindow?.webContents.send('bb:catalog-updated');
     return { ok: true };
+  });
+
+  ipcMain.handle('bb:inspect-staging', async (_ev, measureSizes?: boolean) => {
+    const config = await loadAppConfig();
+    return inspectStagingData(config, { measureSizes: Boolean(measureSizes) });
+  });
+
+  ipcMain.handle('bb:clear-staging', async (_ev, targetPath: string) => {
+    const config = await loadAppConfig();
+    const res = await clearStagingItem(config, targetPath);
+    showDesktopToast('Staging Data Cleared ✓', `Removed ${path.basename(res.removedPath)}.`, 'info');
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
+  });
+
+  ipcMain.handle('bb:clear-all-staging', async () => {
+    const config = await loadAppConfig();
+    const res = await clearAllStaging(config);
+    showDesktopToast(
+      res.errors.length === 0 ? 'All Staging Cleared ✓' : 'Staging Cleared With Warnings',
+      res.errors.length === 0
+        ? `Removed ${res.cleared} leftover staging item(s).`
+        : `Cleared ${res.cleared} item(s). ${res.errors[0]}`,
+      res.errors.length === 0 ? 'success' : 'warning'
+    );
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
+  });
+
+  ipcMain.handle('bb:approve-pending', async (_ev, approvalId: string) => {
+    const res = await approvePendingApproval(approvalId);
+    showDesktopToast('Backup Approved & Published ✓', res.message, 'success');
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
+  });
+
+  ipcMain.handle('bb:discard-pending', async (_ev, payload: { approvalId: string; clearStaging?: boolean }) => {
+    const res = await discardPendingApproval(payload.approvalId, payload.clearStaging ?? true);
+    showDesktopToast('Pending Job Discarded', res.message, 'info');
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
   });
 
   ipcMain.handle('bb:cloud-pull-run', async (_ev, payload: { jobId: string; dryRun?: boolean }) => {

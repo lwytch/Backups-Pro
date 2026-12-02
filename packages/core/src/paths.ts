@@ -11,6 +11,7 @@ export interface AppDirectories {
   stagingDir: string;
   outboxDir: string;
   pendingDeliveriesDir: string;
+  pendingApprovalsDir: string;
   rcloneAuditLogPath: string;
   configRepoDir: string;
   catalogDbPath: string;
@@ -61,6 +62,7 @@ export function resolveAppDirectories(customStagingPath?: string): AppDirectorie
     stagingDir,
     outboxDir: path.join(stateDir, 'outbox'),
     pendingDeliveriesDir: path.join(stateDir, 'pending'),
+    pendingApprovalsDir: path.join(stateDir, 'pending-approvals'),
     rcloneAuditLogPath: path.join(stateDir, 'logs', 'rclone-audit.jsonl'),
     configRepoDir: path.join(stateDir, 'config-repo'),
     catalogDbPath: path.join(stateDir, 'catalog.db'),
@@ -72,7 +74,15 @@ export function resolveAppDirectories(customStagingPath?: string): AppDirectorie
 }
 
 export async function ensureAppDirectories(dirs: AppDirectories): Promise<void> {
-  const targets = [dirs.configDir, dirs.stateDir, dirs.logsDir, dirs.stagingDir, dirs.outboxDir, dirs.pendingDeliveriesDir];
+  const targets = [
+    dirs.configDir,
+    dirs.stateDir,
+    dirs.logsDir,
+    dirs.stagingDir,
+    dirs.outboxDir,
+    dirs.pendingDeliveriesDir,
+    dirs.pendingApprovalsDir,
+  ];
   for (const dir of targets) {
     await fsp.mkdir(dir, { recursive: true });
     if (process.platform !== 'win32') {

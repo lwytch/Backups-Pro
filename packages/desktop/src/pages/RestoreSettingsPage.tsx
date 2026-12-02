@@ -422,7 +422,49 @@ export const RestoreSettingsPage: React.FC<{
                   <option value="paranoid">Paranoid (Full extract + fsck every run)</option>
                 </select>
               </label>
+
+              <label className="space-y-1">
+                <span className="text-[10px] font-mono text-slate-400">Files Modified Live During Backup</span>
+                <select
+                  value={config.profile.liveChangePolicy ?? 'ask-approval'}
+                  onChange={(e) =>
+                    void onSaveConfig({
+                      ...config,
+                      profile: {
+                        ...config.profile,
+                        liveChangePolicy: e.target.value as 'ask-approval' | 'reconcile' | 'strict',
+                      },
+                    })
+                  }
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono"
+                >
+                  <option value="ask-approval">Ask my approval before publishing (Recommended)</option>
+                  <option value="reconcile">Auto-reconcile &amp; verify up to limit</option>
+                  <option value="strict">Strict — always fail immediately</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[10px] font-mono text-slate-400">Auto-Reconcile Limit (Files)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  value={config.profile.maxLiveChangedFiles ?? 25}
+                  onChange={(e) => {
+                    const num = Math.max(0, Math.min(5000, Number(e.target.value) || 0));
+                    void onSaveConfig({
+                      ...config,
+                      profile: { ...config.profile, maxLiveChangedFiles: num },
+                    });
+                  }}
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono"
+                />
+              </label>
             </div>
+            <p className="text-[11px] text-slate-500">
+              When files change live on disk mid-backup (e.g. Git reflog or IDE edit) with <strong>0 missing / 0 corruption</strong>, Approval mode holds the staged copy on Dashboard so you can re-verify &amp; publish in seconds or clear staging. Auto-reconcile handles up to the limit automatically and asks approval above it. Genuine storage corruption always fails hard.
+            </p>
 
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-[10px] font-mono text-slate-400">

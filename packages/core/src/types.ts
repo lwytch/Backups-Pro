@@ -170,6 +170,8 @@ export interface ExternalDriveRegistryEntry {
   snapshotCount?: number;
 }
 
+export type LiveChangePolicy = 'ask-approval' | 'reconcile' | 'strict';
+
 export interface ProfileConfig {
   schemaVersion: number;
   updatedAt?: string;
@@ -181,6 +183,8 @@ export interface ProfileConfig {
   skipIfUnchanged: boolean;
   requireGitFsck: boolean;
   failOnUnreadable: boolean;
+  liveChangePolicy: LiveChangePolicy;
+  maxLiveChangedFiles: number;
   gitLockWaitSeconds: number;
   gitLockBehavior: GitLockBehavior;
   staleAfterHours: number;
@@ -405,6 +409,51 @@ export interface PendingDeliveryCheckpoint {
   pendingDestinationIds: string[];
   completedDestinationIds: string[];
   snapshot: SnapshotRecord;
+}
+
+export interface LiveChangedFileDetail {
+  relPath: string;
+  absPath: string;
+  scanSha256: string;
+  copiedSha256: string;
+  liveSha256: string;
+}
+
+export interface PendingApprovalRecord {
+  id: string;
+  createdAt: string;
+  kind: 'plain-copy' | 'encrypted-archive';
+  runId: string;
+  sourceGroupId: string;
+  sourceGroupName: string;
+  destinationId?: string;
+  destinationName: string;
+  resumeDir?: string;
+  targetDir?: string;
+  folderName?: string;
+  stagedArchiveDir?: string;
+  archiveFiles?: string[];
+  manifestFile?: string;
+  destinationIds?: string[];
+  totalFiles: number;
+  totalBytes: number;
+  skippedSymlinkCount: number;
+  skippedSymlinkSamples?: string[];
+  reason: string;
+  liveChangedFiles: LiveChangedFileDetail[];
+  snapshot: SnapshotRecord;
+}
+
+export interface StagingItemInfo {
+  id: string;
+  kind: 'local-staging' | 'destination-resume' | 'pending-delivery' | 'pending-approval';
+  label: string;
+  path: string;
+  destinationName?: string;
+  modifiedAt: string;
+  sizeBytes?: number;
+  fileCount?: number;
+  note?: string;
 }
 
 export interface FleetMachineStatus {

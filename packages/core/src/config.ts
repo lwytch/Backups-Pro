@@ -60,6 +60,8 @@ export function createDefaultProfileConfig(): ProfileConfig {
     skipIfUnchanged: true,
     requireGitFsck: true,
     failOnUnreadable: true,
+    liveChangePolicy: 'ask-approval',
+    maxLiveChangedFiles: 25,
     gitLockWaitSeconds: 60,
     gitLockBehavior: 'retry-then-warn',
     staleAfterHours: 36,
@@ -259,6 +261,9 @@ export function validateAppConfig(config: AppConfig): string[] {
   }
   if (config.profile.compressionLevel < 0 || config.profile.compressionLevel > 9) {
     issues.push('compressionLevel must be between 0 and 9.');
+  }
+  if (!Number.isFinite(config.profile.maxLiveChangedFiles) || config.profile.maxLiveChangedFiles < 0 || config.profile.maxLiveChangedFiles > 5000) {
+    issues.push('maxLiveChangedFiles must be between 0 and 5000.');
   }
   for (const sched of config.profile.schedules) {
     if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(sched.time)) {

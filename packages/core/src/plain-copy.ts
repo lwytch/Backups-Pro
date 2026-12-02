@@ -3,10 +3,61 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyScannedTree, normalizeSymlinkTarget } from './copy-tree.js';
+import { sha256File } from './crypto.js';
 import type { ResolvedDestinationTarget } from './destinations.js';
 import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath } from './paths.js';
 import { scanSourceRoots, type TreeScanResult } from './scanner.js';
-import type { AppConfig, SnapshotRecord, SourceGroupConfig } from './types.js';
+import { savePendingApproval } from './staging.js';
+import type {
+  AppConfig,
+  LiveChangedFileDetail,
+  PendingApprovalRecord,
+  SnapshotRecord,
+  SourceGroupConfig,
+} from './types.js';
+
+export async function reconcileLiveChangedFilesInDir(
+  resumeDir: string,
+  liveChangedFiles: LiveChangedFileDetail[],
+  onProgress?: (message: string) => Promise<void>,
+): Promise<{ reconciled: number; deletedFromSource: number }> {
+  let reconciled = 0;
+  let deletedFromSource = 0;
+  for (const lc of liveChangedFiles) {
+    const destFile = path.resolve(resumeDir, lc.relPath);
+    if (!isPathInside(destFile, resumeDir)) {
+      throw new Error(`Invalid live-changed file path: ${lc.relPath}`);
+    }
+    const longSrc = toLongPath(lc.absPath);
+    const longDest = toLongPath(destFile);
+    await onProgress?.(`Re-verifying live-changed file: ${lc.relPath}`);
+    const srcStat = await fs.lstat(longSrc).catch(() => null);
+    if (!srcStat || !srcStat.isFile()) {
+      await fs.chmod(longDest, 0o666).catch(() => {});
+      await fs.rm(longDest, { force: true }).catch(() => {});
+      deletedFromSource++;
+      continue;
+    }
+    const liveSha = await sha256File(longSrc);
+    const currentDestSha = await sha256File(longDest).catch(() => '');
+    if (currentDestSha !== liveSha) {
+      await fs.mkdir(toLongPath(path.dirname(destFile)), { recursive: true });
+      await fs.chmod(longDest, 0o666).catch(() => {});
+      await fs.rm(longDest, { force: true }).catch(() => {});
+      await fs.copyFile(longSrc, longDest);
+      await fs.utimes(longDest, new Date(srcStat.mtimeMs), new Date(srcStat.mtimeMs)).catch(() => {});
+      const afterDestSha = await sha256File(longDest);
+      const afterLiveSha = await sha256File(longSrc);
+      if (afterDestSha !== afterLiveSha) {
+        throw new Error(
+          `File "${lc.relPath}" kept changing or failed SHA-256 verification after re-copy (dest=${afterDestSha.slice(0, 12)} vs live=${afterLiveSha.slice(0, 12)}).`,
+        );
+      }
+    }
+    reconciled++;
+  }
+  return { reconciled, deletedFromSource };
+}
 
 async function canonicalPath(target: string): Promise<string> {
   try {
@@ -59,8 +110,11 @@ export async function copyPlainSnapshot(params: {
   runId: string;
   warnings: string[];
   onProgress: (message: string) => Promise<void>;
-}): Promise<SnapshotRecord> {
+}): Promise<{ snapshot: SnapshotRecord; pendingApprovals: PendingApprovalRecord[] }> {
   const { config, group, roots, targets, scan, runId, warnings, onProgress } = params;
+  const pendingApprovals: PendingApprovalRecord[] = [];
+  const policy = config.profile.liveChangePolicy ?? 'ask-approval';
+  const maxLive = Math.max(0, config.profile.maxLiveChangedFiles ?? 25);
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   const folderName = `files-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}`;
@@ -151,15 +205,13 @@ export async function copyPlainSnapshot(params: {
       if (needsDetailedCheck) {
         const verifiedByPath = new Map(verified.items.map((item) => [item.relPath, item]));
         let missing = 0;
-        let changed = 0;
-        let liveModified = 0;
+        let unexplainedChanged = 0;
+        const liveChangedFiles: LiveChangedFileDetail[] = [];
         const examples: string[] = [];
         for (const item of scan.items) {
           const copied = verifiedByPath.get(item.relPath);
           verifiedByPath.delete(item.relPath);
           if (item.kind === 'symlink' && skippedSymlinkMap.has(item.relPath) && !copied) {
-            // Destination filesystem (e.g. exFAT/FAT32 or restricted Windows permissions) cannot create symlinks;
-            // all regular files and directories are still 100% SHA-256 verified below.
             continue;
           }
           if (!copied) {
@@ -171,12 +223,25 @@ export async function copyPlainSnapshot(params: {
             (item.kind === 'symlink' &&
               normalizeSymlinkTarget(copied.linkTarget ?? '') !== normalizeSymlinkTarget(item.linkTarget ?? ''))
           ) {
-            changed++;
-            const curStat = item.kind === 'file' ? await fs.lstat(toLongPath(item.absPath)).catch(() => null) : null;
-            const changedLive = curStat && (curStat.size !== item.size || Math.abs(curStat.mtimeMs - item.mtimeMs) > 50);
-            if (changedLive) liveModified++;
+            if (item.kind === 'file' && copied.kind === 'file') {
+              const liveSha = await sha256File(toLongPath(item.absPath)).catch(() => null);
+              if (liveSha && liveSha !== item.sha256) {
+                liveChangedFiles.push({
+                  relPath: item.relPath,
+                  absPath: item.absPath,
+                  scanSha256: item.sha256 ?? '',
+                  copiedSha256: copied.sha256 ?? '',
+                  liveSha256: liveSha,
+                });
+                if (examples.length < 6) {
+                  examples.push(`Changed (modified live on disk): ${item.relPath}`);
+                }
+                continue;
+              }
+            }
+            unexplainedChanged++;
             if (examples.length < 6) {
-              examples.push(`Changed${changedLive ? ' (modified live on disk)' : ''}: ${item.relPath}`);
+              examples.push(`Changed (unexpected mismatch): ${item.relPath}`);
             }
           }
         }
@@ -184,14 +249,85 @@ export async function copyPlainSnapshot(params: {
           if (examples.length >= 6) break;
           examples.push(`Extra: ${extra}`);
         }
-        if (missing > 0 || changed > 0 || verifiedByPath.size > 0 || verified.unreadable.length > 0) {
+
+        const onlyLiveChanges =
+          missing === 0 &&
+          unexplainedChanged === 0 &&
+          verifiedByPath.size === 0 &&
+          verified.unreadable.length === 0 &&
+          liveChangedFiles.length > 0;
+
+        if (onlyLiveChanges) {
+          const samplePaths = liveChangedFiles.slice(0, 4).map((f) => f.relPath).join(', ');
+          if (policy === 'reconcile' && liveChangedFiles.length <= maxLive) {
+            await onProgress(
+              `Reconciling ${liveChangedFiles.length} live-changed file(s) on ${dest.name}...`,
+            );
+            await reconcileLiveChangedFilesInDir(resumeDir, liveChangedFiles, onProgress);
+            warnings.push(
+              `${dest.name}: Automatically reconciled and SHA-256 verified ${liveChangedFiles.length} file(s) modified live during backup (${samplePaths}).`,
+            );
+            snapshot.status = 'warning';
+          } else if (policy === 'ask-approval' || (policy === 'reconcile' && liveChangedFiles.length > maxLive)) {
+            const approvalId = `appr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+            const reason =
+              policy === 'reconcile'
+                ? `${liveChangedFiles.length} file(s) changed live during backup — exceeds your auto-reconcile limit of ${maxLive}. Zero missing, zero extra, zero corruption.`
+                : `${liveChangedFiles.length} file(s) changed live during backup (${samplePaths}). Zero missing, zero extra, zero corruption — review and approve to publish without re-copying.`;
+            const approval: PendingApprovalRecord = {
+              id: approvalId,
+              createdAt: new Date().toISOString(),
+              kind: 'plain-copy',
+              runId,
+              sourceGroupId: group.id,
+              sourceGroupName: group.name,
+              destinationId: dest.id,
+              destinationName: dest.name,
+              resumeDir,
+              targetDir: target.targetDir,
+              folderName,
+              totalFiles: scan.fileCount,
+              totalBytes: scan.totalBytes,
+              skippedSymlinkCount: copyRes.skippedSymlinks.length,
+              skippedSymlinkSamples: copyRes.skippedSymlinks.slice(0, 4).map((s) => s.relPath),
+              reason,
+              liveChangedFiles,
+              snapshot: {
+                ...snapshot,
+                copies: [
+                  {
+                    ...copy,
+                    mountPath: target.targetDir,
+                    relativePath: folderName,
+                    verifiedSha256: verified.contentSha256,
+                    status: 'synced',
+                  },
+                ],
+                status: 'warning',
+              },
+            };
+            await savePendingApproval(approval, config.machine.stagingPath);
+            pendingApprovals.push(approval);
+            copy.status = 'offline-pending';
+            copy.errorMessage = `Awaiting approval (${liveChangedFiles.length} live-changed file(s))`;
+            warnings.push(
+              `${dest.name}: Awaiting approval — ${liveChangedFiles.length} file(s) changed live during copy (${samplePaths}); 0 missing, 0 extra, 0 corruption. Open Dashboard → Pending Approvals to publish in seconds or clear staging.`,
+            );
+            snapshot.status = 'warning';
+            continue;
+          } else {
+            throw new Error(
+              `Copied folder failed content verification (0 missing, ${liveChangedFiles.length} live-changed, 0 extra, 0 unreadable; strict live-change policy). Examples: ${examples.join(' | ')}`,
+            );
+          }
+        } else if (missing > 0 || unexplainedChanged > 0 || verifiedByPath.size > 0 || verified.unreadable.length > 0) {
           const liveHint =
-            liveModified > 0
-              ? ` ${liveModified} file(s) changed live while copying (close active IDEs/GitHub Desktop or retry).`
+            liveChangedFiles.length > 0
+              ? ` (${liveChangedFiles.length} file(s) also changed live on disk while copying.)`
               : '';
-          // Keep resumeDir on disk so the next run can resume instead of starting from zero!
+          // Keep resumeDir on disk so the next run can resume or the user can clear staging cleanly
           throw new Error(
-            `Copied folder failed content verification (${missing} missing, ${changed} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
+            `Copied folder failed content verification (${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
           );
         }
       }
@@ -214,7 +350,7 @@ export async function copyPlainSnapshot(params: {
       snapshot.status = 'warning';
     }
   }
-  if (!snapshot.copies.some((c) => c.status === 'synced'))
+  if (!snapshot.copies.some((c) => c.status === 'synced') && pendingApprovals.length === 0)
     throw new Error(`No plain file copy completed. ${warnings.join(' ')}`);
-  return snapshot;
+  return { snapshot, pendingApprovals };
 }

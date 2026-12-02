@@ -94,6 +94,10 @@ export const HelpPage: React.FC<{
             body: 'Whenever content verification or git fsck fails, Backup Bridge logs and reports the exact failing repository path(s), git fsck output, whether a repo timed out (timeout is 5 minutes per repo with Windows core.longpaths=true enabled), and whether mismatched files changed live on disk during the run. External Git worktree/submodule pointers outside the archive are warned cleanly instead of causing false failures.',
           },
           {
+            heading: 'Live-Changed File Approvals, Auto-Reconcile & Staging Cleanup',
+            body: 'When a file changes live on disk mid-backup (for example, a Git reflog or open IDE save) while 0 files are missing and 0 files are corrupted, you control what happens under Restore & Vault -> Security & Vault -> "Files Modified Live During Backup":\n• Ask my approval before publishing (Default): Holds the completed staged copy on Dashboard -> Pending Approvals, lists every changed file, and lets you click "Approve, Re-verify & Publish" (re-verifies only those changed files against live disk SHA-256 and finishes in seconds) or "Discard & Clear".\n• Auto-reconcile & verify up to limit: Automatically re-copies and SHA-256 verifies up to N live-changed files (default 25) and finishes with a warning; above your limit it still asks for your approval.\n• Strict: Always fails immediately on any mid-run file change.\nGenuine storage corruption (where a copied file does NOT match live disk) ALWAYS fails hard and is never bypassed.\n\nUse Dashboard -> Staging Data & Failed-Job Cleanup (or `npm run cli -- staging list --sizes` / `staging clear --all`) to inspect local staging folders and destination `.bb-resume-*` folders, measure their disk usage, or wipe failed staging data cleanly (published snapshots and source folders can never be deleted).',
+          },
+          {
             heading: 'Recovering Halfway / Interrupted Jobs',
             body: '• Encrypted Archives: Once an archive finishes verification, if delivery fails partway (e.g. USB drive disconnected or cloud offline), Backup Bridge saves a durable checkpoint in state/pending/. Click "Resume All Pending" on the Dashboard (or run `npm run cli -- resume`) to finish copying the verified archive without re-scanning, re-compressing, or re-verifying.\n• Plain File Copies: Plain copies stage into a deterministic `.bb-resume-<group>` folder on the target drive. If interrupted halfway, the next run automatically reuses already-copied files whose size and timestamp match, copies only remaining files, verifies 100% of SHA-256 hashes, and then publishes the completed folder.',
           },
@@ -202,7 +206,7 @@ export const HelpPage: React.FC<{
           {
             heading: 'Safe Restore Rules',
             body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via Restore & Vault -> Restore Wizard (supports browsing contents and single-repo selective restore) or CLI, verify files, and then move them across.',
-            code: `npm run cli -- doctor\nnpm run cli -- dry-run\nnpm run cli -- run\nnpm run cli -- resume\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
+            code: `npm run cli -- doctor\nnpm run cli -- dry-run\nnpm run cli -- run\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
           },
         ],
       },

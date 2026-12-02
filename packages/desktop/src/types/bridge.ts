@@ -12,10 +12,12 @@ import type {
   LiveRunState,
   PassphraseStatus,
   PassphraseStrength,
+  PendingApprovalRecord,
   PendingDeliveryCheckpoint,
   RcloneAuditEntry,
   ResolvedExternalDrive,
   SnapshotRecord,
+  StagingItemInfo,
   TarListItem,
 } from '@backup-bridge/core';
 
@@ -32,6 +34,8 @@ export interface BootstrapPayload {
   fleet: FleetMachineStatus[];
   externalSchedules: ExternalScheduleInfo[];
   pendingDeliveries: PendingDeliveryCheckpoint[];
+  pendingApprovals: PendingApprovalRecord[];
+  stagingItems: StagingItemInfo[];
   rcloneAudit: RcloneAuditEntry[];
   recentLogs: Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>;
   tools: {
@@ -89,6 +93,11 @@ export interface BackupBridgeApi {
   listPendingDeliveries: () => Promise<PendingDeliveryCheckpoint[]>;
   resumePendingDelivery: (checkpointId?: string) => Promise<{ resumed: number; remaining: number; syncedDestinations: string[]; warnings: string[] }>;
   discardPendingDelivery: (checkpointId: string) => Promise<{ ok: boolean }>;
+  inspectStaging: (measureSizes?: boolean) => Promise<StagingItemInfo[]>;
+  clearStaging: (targetPath: string) => Promise<{ removedPath: string; kind: StagingItemInfo['kind'] }>;
+  clearAllStaging: () => Promise<{ cleared: number; errors: string[] }>;
+  approvePending: (approvalId: string) => Promise<{ ok: boolean; message: string; snapshot: SnapshotRecord; warnings: string[] }>;
+  discardPending: (approvalId: string, clearStaging?: boolean) => Promise<{ ok: boolean; message: string }>;
   readLog: (logPath: string) => Promise<Array<{ ts: string; level: string; message: string }>>;
   openPath: (targetPath: string) => Promise<void>;
   onLiveState: (cb: (state: LiveRunState) => void) => () => void;

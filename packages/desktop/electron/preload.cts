@@ -42,6 +42,12 @@ const api = {
   listPendingDeliveries: () => ipcRenderer.invoke('bb:pending-deliveries'),
   resumePendingDelivery: (checkpointId?: string) => ipcRenderer.invoke('bb:resume-pending-delivery', checkpointId),
   discardPendingDelivery: (checkpointId: string) => ipcRenderer.invoke('bb:discard-pending-delivery', checkpointId),
+  inspectStaging: (measureSizes = false) => ipcRenderer.invoke('bb:inspect-staging', measureSizes),
+  clearStaging: (targetPath: string) => ipcRenderer.invoke('bb:clear-staging', targetPath),
+  clearAllStaging: () => ipcRenderer.invoke('bb:clear-all-staging'),
+  approvePending: (approvalId: string) => ipcRenderer.invoke('bb:approve-pending', approvalId),
+  discardPending: (approvalId: string, clearStaging = true) =>
+    ipcRenderer.invoke('bb:discard-pending', { approvalId, clearStaging }),
   readLog: (logPath: string) => ipcRenderer.invoke('bb:read-log', logPath),
   openPath: (targetPath: string) => ipcRenderer.invoke('bb:open-path', targetPath),
   onLiveState: (cb: (state: unknown) => void) => {

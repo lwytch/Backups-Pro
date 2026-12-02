@@ -1,15 +1,18 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FolderOpen,
   HardDrive,
   Play,
   RefreshCw,
   ShieldCheck,
   TestTube2,
+  Trash2,
 } from 'lucide-react';
+import type { StagingItemInfo } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi, formatTimeAgo, type BootstrapPayload } from '../types/bridge';
@@ -20,8 +23,100 @@ export const DashboardPage: React.FC<{
   onDryRun: () => void;
   onRefresh: () => void;
   onNavigate: (tab: string) => void;
-}> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate }) => {
-  const { config, liveState, passStatus, compliance, snapshots, runs, externalDrives, fleet, externalSchedules, freeStagingBytes, pendingDeliveries } = data;
+  onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
+}> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate, onToast }) => {
+  const {
+    config,
+    liveState,
+    passStatus,
+    compliance,
+    snapshots,
+    runs,
+    externalDrives,
+    fleet,
+    externalSchedules,
+    freeStagingBytes,
+    pendingDeliveries,
+    pendingApprovals,
+    stagingItems,
+  } = data;
+
+  const [measuredStaging, setMeasuredStaging] = useState<StagingItemInfo[]>(stagingItems);
+  const [stagingBusy, setStagingBusy] = useState(false);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMeasuredStaging(stagingItems);
+  }, [stagingItems]);
+
+  const measureStagingSizes = async () => {
+    if (!window.backupBridge) return;
+    setStagingBusy(true);
+    try {
+      const items = await window.backupBridge.inspectStaging(true);
+      setMeasuredStaging(items);
+    } catch (err) {
+      onToast?.('Staging Inspection Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setStagingBusy(false);
+    }
+  };
+
+  const handleClearOneStaging = async (item: StagingItemInfo) => {
+    if (!window.backupBridge) return;
+    setStagingBusy(true);
+    try {
+      await window.backupBridge.clearStaging(item.path);
+      onRefresh();
+    } catch (err) {
+      onToast?.('Could Not Clear Staging', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setStagingBusy(false);
+    }
+  };
+
+  const handleClearAllStaging = async () => {
+    if (!window.backupBridge) return;
+    setStagingBusy(true);
+    try {
+      await window.backupBridge.clearAllStaging();
+      onRefresh();
+    } catch (err) {
+      onToast?.('Could Not Clear Staging', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setStagingBusy(false);
+    }
+  };
+
+  const handleApprovePending = async (approvalId: string) => {
+    if (!window.backupBridge) return;
+    setApprovalBusyId(approvalId);
+    try {
+      const res = await window.backupBridge.approvePending(approvalId);
+      onToast?.('Approved & Published ✓', res.message, 'success');
+      onRefresh();
+    } catch (err) {
+      onToast?.('Approval Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleDiscardPending = async (approvalId: string, clearStaging = true) => {
+    if (!window.backupBridge) return;
+    setApprovalBusyId(approvalId);
+    try {
+      const res = await window.backupBridge.discardPending(approvalId, clearStaging);
+      onToast?.('Pending Job Cleared', res.message, 'info');
+      onRefresh();
+    } catch (err) {
+      onToast?.('Discard Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
   const requiresKey = config.profile.sourceGroups.some(g => g.enabled && g.format !== 'plain-copy');
   const missingKey = requiresKey && !passStatus.configured;
   const latest = snapshots[0];
@@ -224,6 +319,89 @@ export const DashboardPage: React.FC<{
         </div>
       </div>
 
+      {/* Pending Verification Approvals (Live-Changed Files During Backup) */}
+      {pendingApprovals.length > 0 && (
+        <div className="bb-card border-amber-500/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-amber-300 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {pendingApprovals.length} Completed Backup(s) Awaiting Live-Change Approval
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                All files copied cleanly with zero corruption, zero missing files, and zero extra files — only the file(s) below changed live on disk while running. Approve to re-verify those file(s) and publish immediately (seconds), or discard &amp; clear staging.
+              </p>
+            </div>
+            <button
+              onClick={() => onNavigate('settings')}
+              className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+            >
+              Change Policy →
+            </button>
+          </div>
+          <div className="space-y-2.5">
+            {pendingApprovals.map((ap) => {
+              const busy = approvalBusyId === ap.id;
+              const expanded = expandedApprovalId === ap.id;
+              const shownFiles = expanded ? ap.liveChangedFiles : ap.liveChangedFiles.slice(0, 6);
+              return (
+                <div key={ap.id} className="bb-elevated rounded-lg p-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-100">{ap.sourceGroupName}</span>
+                        <StatusBadge label={ap.kind === 'plain-copy' ? 'PLAIN COPY' : 'ENCRYPTED ARCHIVE'} tone="sky" dot={false} />
+                        <StatusBadge label={`${ap.liveChangedFiles.length} live-changed`} tone="amber" dot={false} />
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        Target: <span className="font-mono text-slate-300">{ap.destinationName}</span> · {ap.totalFiles.toLocaleString()} total files · {formatTimeAgo(ap.createdAt)}
+                      </div>
+                      <div className="text-[11px] text-amber-200/90 mt-1">{ap.reason}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        disabled={busy || liveState.active}
+                        onClick={() => void handleApprovePending(ap.id)}
+                        className="rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
+                      >
+                        {busy
+                          ? 'Re-verifying...'
+                          : ap.kind === 'plain-copy'
+                            ? 'Approve, Re-verify & Publish'
+                            : 'Approve & Deliver'}
+                      </button>
+                      <button
+                        disabled={busy || liveState.active}
+                        onClick={() => void handleDiscardPending(ap.id, true)}
+                        className="rounded-md border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 text-xs disabled:opacity-40 flex items-center gap-1"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Discard &amp; Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="rounded bg-slate-950/70 border border-slate-800/80 p-2 font-mono text-[11px] text-slate-300 space-y-0.5">
+                    {shownFiles.map((f) => (
+                      <div key={f.relPath} className="truncate">
+                        • {f.relPath}
+                      </div>
+                    ))}
+                    {ap.liveChangedFiles.length > 6 && (
+                      <button
+                        onClick={() => setExpandedApprovalId(expanded ? null : ap.id)}
+                        className="text-sky-400 hover:text-sky-300 pt-1 text-[10px]"
+                      >
+                        {expanded ? 'Show fewer files' : `Show all ${ap.liveChangedFiles.length} live-changed files...`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Resumable Pending Deliveries Banner (Recover halfway jobs without re-scanning/re-encrypting!) */}
       {pendingDeliveries.length > 0 && (
         <div className="bb-card border-sky-500/40 p-4 space-y-2.5">
@@ -278,6 +456,100 @@ export const DashboardPage: React.FC<{
           </div>
         </div>
       )}
+
+      {/* Staging Data Visibility & Failed-Job Cleanup */}
+      <div className="bb-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">Staging Data &amp; Failed-Job Cleanup</h2>
+            <p className="text-[11px] text-slate-400">
+              Temporary workspaces on your staging drive ({data.dirs.stagingDir}) and resumable <code>.bb-resume-*</code> folders on connected drives. Published backups and source folders are never touched.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={stagingBusy}
+              onClick={() => void measureStagingSizes()}
+              className="rounded border border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-300 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-1"
+            >
+              <RefreshCw className={`h-3 w-3 ${stagingBusy ? 'animate-spin' : ''}`} />
+              {stagingBusy ? 'Scanning...' : 'Measure Sizes'}
+            </button>
+            {measuredStaging.length > 0 && (
+              <button
+                disabled={stagingBusy || liveState.active}
+                onClick={() => void handleClearAllStaging()}
+                className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear All ({measuredStaging.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {measuredStaging.length === 0 ? (
+          <div className="bb-elevated rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono text-slate-400">
+            <span>Staging clean — no leftover temporary or failed-job staging folders detected.</span>
+            <StatusBadge label="0 LEFTOVER" tone="emerald" dot={false} />
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {measuredStaging.map((item) => (
+              <div key={item.id} className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <StatusBadge
+                      label={
+                        item.kind === 'destination-resume'
+                          ? 'DESTINATION RESUME'
+                          : item.kind === 'local-staging'
+                            ? 'LOCAL STAGING'
+                            : item.kind === 'pending-delivery'
+                              ? 'PENDING ARCHIVE'
+                              : 'APPROVAL DATA'
+                      }
+                      tone={item.kind === 'destination-resume' || item.kind === 'pending-approval' ? 'amber' : 'sky'}
+                      dot={false}
+                    />
+                    <span className="text-xs font-semibold text-slate-200 truncate">{item.label}</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400 truncate" title={item.path}>
+                    {item.path}
+                  </div>
+                  <div className="text-[11px] text-slate-400 flex flex-wrap gap-2">
+                    <span>Updated {formatTimeAgo(item.modifiedAt)}</span>
+                    {item.sizeBytes !== undefined && (
+                      <span className="font-mono text-sky-300">
+                        · {formatBytesUi(item.sizeBytes)} ({(item.fileCount ?? 0).toLocaleString()} items)
+                      </span>
+                    )}
+                    {item.note && <span className="text-slate-500">· {item.note}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => void window.backupBridge?.openPath(item.path)}
+                    className="rounded border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-300 hover:bg-slate-800 flex items-center gap-1"
+                    title="Open folder"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    Open
+                  </button>
+                  <button
+                    disabled={stagingBusy || liveState.active}
+                    onClick={() => void handleClearOneStaging(item)}
+                    className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Multi-Machine Fleet Status + Destinations At-a-Glance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

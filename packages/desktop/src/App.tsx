@@ -287,6 +287,7 @@ export const App: React.FC = () => {
                   onDryRun={handleDryRun}
                   onRefresh={refresh}
                   onNavigate={(t) => setTab(t as TabId)}
+                  onToast={pushToast}
                 />
               )}
               {tab === 'backups' && (

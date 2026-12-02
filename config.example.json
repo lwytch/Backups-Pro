@@ -9,6 +9,8 @@
     "skipIfUnchanged": true,
     "requireGitFsck": true,
     "failOnUnreadable": true,
+    "liveChangePolicy": "ask-approval",
+    "maxLiveChangedFiles": 25,
     "gitLockWaitSeconds": 60,
     "gitLockBehavior": "retry-then-warn",
     "staleAfterHours": 36,

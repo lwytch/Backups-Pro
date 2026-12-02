@@ -4,8 +4,12 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {
   BackupCatalog,
+  approvePendingApproval,
+  clearAllStaging,
+  clearStagingItem,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
+  discardPendingApproval,
   discoverGitRepos,
   executeBackupRun,
   executeSafeRestore,
@@ -20,8 +24,10 @@ import {
   getPassphraseStatus,
   inspectExternalSchedules,
   inspectGitRepoHealth,
+  inspectStagingData,
   listConfigVaultRevisions,
   listMountedVolumes,
+  listPendingApprovals,
   listPendingDeliveries,
   listRcloneAuditEntries,
   listRcloneRemotes,
@@ -78,6 +84,8 @@ Usage:
   backup-bridge run [--groups id1,id2] [--force] [--scheduled] [--schedule-id <id>]
   backup-bridge dry-run [--groups id1,id2]
   backup-bridge resume [--id <checkpointId>]
+  backup-bridge approvals list | approve <id> | discard <id> [--keep-staging]
+  backup-bridge staging list [--sizes] | clear [--all | --path <path>]
   backup-bridge status [--json]
   backup-bridge backups list [--machine <name>] [--limit <n>] [--json]
   backup-bridge restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
@@ -638,10 +646,103 @@ export async function runCli(argv: string[]): Promise<number> {
       return 2;
     }
 
+    case 'approvals': {
+      const config = await loadAppConfig();
+      if (!sub || sub === 'list') {
+        const approvals = await listPendingApprovals(config.machine.stagingPath);
+        if (jsonMode) {
+          console.log(JSON.stringify(approvals, null, 2));
+          return 0;
+        }
+        if (approvals.length === 0) {
+          console.log('No pending live-change approvals.');
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['ID', 'Kind', 'Group', 'Destination', 'Changed Files', 'Created'],
+            approvals.map((a) => [
+              a.id,
+              a.kind,
+              a.sourceGroupName,
+              a.destinationName,
+              String(a.liveChangedFiles.length),
+              formatRelativeAge(a.createdAt),
+            ]),
+          ),
+        );
+        for (const a of approvals) {
+          console.log(`\n${a.id} (${a.sourceGroupName} -> ${a.destinationName}): ${a.reason}`);
+          for (const f of a.liveChangedFiles.slice(0, 10)) {
+            console.log(`  - ${f.relPath}`);
+          }
+        }
+        return 0;
+      }
+      if (sub === 'approve') {
+        const id = rest[0] ?? getFlag(allArgs, '--id');
+        if (!id) throw new Error('Usage: backup-bridge approvals approve <id>');
+        const res = await approvePendingApproval(id, async (msg) => console.log(`[approve] ${msg}`));
+        console.log(res.message);
+        return 0;
+      }
+      if (sub === 'discard') {
+        const id = rest[0] ?? getFlag(allArgs, '--id');
+        if (!id) throw new Error('Usage: backup-bridge approvals discard <id> [--keep-staging]');
+        const res = await discardPendingApproval(id, !hasFlag(allArgs, '--keep-staging'));
+        console.log(res.message);
+        return 0;
+      }
+      return 2;
+    }
+
+    case 'staging': {
+      const config = await loadAppConfig();
+      if (!sub || sub === 'list') {
+        const items = await inspectStagingData(config, { measureSizes: hasFlag(allArgs, '--sizes') });
+        if (jsonMode) {
+          console.log(JSON.stringify(items, null, 2));
+          return 0;
+        }
+        if (items.length === 0) {
+          console.log('No leftover staging data found.');
+          return 0;
+        }
+        console.log(
+          renderTable(
+            ['Kind', 'Label', 'Size', 'Files', 'Modified', 'Path'],
+            items.map((it) => [
+              it.kind,
+              it.label,
+              it.sizeBytes !== undefined ? formatBytes(it.sizeBytes) : '(run with --sizes)',
+              it.fileCount !== undefined ? String(it.fileCount) : '-',
+              formatRelativeAge(it.modifiedAt),
+              it.path,
+            ]),
+          ),
+        );
+        return 0;
+      }
+      if (sub === 'clear') {
+        if (hasFlag(allArgs, '--all')) {
+          const res = await clearAllStaging(config);
+          console.log(`Cleared ${res.cleared} staging item(s).`);
+          for (const e of res.errors) console.error(`WARN: ${e}`);
+          return res.errors.length > 0 ? 1 : 0;
+        }
+        const target = getFlag(allArgs, '--path') ?? rest[0];
+        if (!target) throw new Error('Usage: backup-bridge staging clear --all | --path <staging-path>');
+        const res = await clearStagingItem(config, target);
+        console.log(`Cleared ${res.kind}: ${res.removedPath}`);
+        return 0;
+      }
+      return 2;
+    }
+
     case 'doctor': {
       const config = await loadAppConfig();
       const dirs = resolveAppDirectories(config.machine.stagingPath);
-      const [pass, git, sevenZip, restic, rclone, freeStaging, detected, schedules, pending] = await Promise.all([
+      const [pass, git, sevenZip, restic, rclone, freeStaging, detected, schedules, pending, approvals] = await Promise.all([
         getPassphraseStatus(),
         findGitExecutable(config.machine.gitPath),
         findSevenZipExecutable(config.machine.sevenZipPath),
@@ -651,6 +752,7 @@ export async function runCli(argv: string[]): Promise<number> {
         detectAvailableDestinations(),
         inspectExternalSchedules(),
         listPendingDeliveries(),
+        listPendingApprovals(config.machine.stagingPath),
       ]);
       const report = {
         node: process.version,
@@ -662,9 +764,12 @@ export async function runCli(argv: string[]): Promise<number> {
         passphrase: pass,
         tools: { git, sevenZip, restic, rclone },
         toolSecurity: config.profile.toolSecurity,
+        liveChangePolicy: config.profile.liveChangePolicy,
+        maxLiveChangedFiles: config.profile.maxLiveChangedFiles,
         detectedDestinations: detected.length,
         osSchedules: schedules.length,
         pendingDeliveries: pending.length,
+        pendingApprovals: approvals.length,
       };
       if (jsonMode) {
         console.log(JSON.stringify(report, null, 2));
@@ -681,9 +786,10 @@ export async function runCli(argv: string[]): Promise<number> {
       console.log(`7-Zip:        ${sevenZip ?? 'optional (not found)'}`);
       console.log(`Restic:       ${restic ?? 'optional (not found)'} [${config.profile.toolSecurity?.allowRestic ? 'ENABLED' : 'DISABLED by policy'}]`);
       console.log(`Rclone:       ${rclone ?? 'optional (not found)'} [${config.profile.toolSecurity?.allowRclone ? 'ENABLED' : 'DISABLED by policy'}]`);
+      console.log(`Live Policy:  ${config.profile.liveChangePolicy} (max ${config.profile.maxLiveChangedFiles} live-changed files)`);
       console.log(`Destinations: ${detected.length} auto-detected on this machine`);
       console.log(`OS Schedules: ${schedules.length} task(s) detected`);
-      console.log(`Pending Jobs: ${pending.length} resumable delivery checkpoint(s)`);
+      console.log(`Pending Jobs: ${pending.length} resumable delivery checkpoint(s), ${approvals.length} pending approval(s)`);
       return 0;
     }
 

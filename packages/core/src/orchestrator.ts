@@ -16,7 +16,7 @@ import { loadAppConfig } from './config.js';
 import { pushConfigToPrivateGitRepo, syncConfigToDestinationVault } from './config-vault.js';
 import { normalizeSymlinkTarget } from './copy-tree.js';
 import { loadMasterPassphrase } from './credentials.js';
-import { computeKeyIdHex } from './crypto.js';
+import { computeKeyIdHex, sha256File } from './crypto.js';
 import {
   applyRetentionInDirectory,
   copyVerifiedToDestination,
@@ -48,14 +48,23 @@ import {
   toLongPath,
   writeFileAtomic,
 } from './paths.js';
-import { checkPlainDestination, copyPlainSnapshot } from './plain-copy.js';
+import { checkPlainDestination, copyPlainSnapshot, reconcileLiveChangedFilesInDir } from './plain-copy.js';
 import { scanSourceRoots } from './scanner.js';
 import { inspectExternalSchedules } from './scheduler.js';
+import {
+  clearStagingItem,
+  deletePendingApproval,
+  listPendingApprovals,
+  removeDirForceWindowsSafe,
+  savePendingApproval,
+} from './staging.js';
 import type {
   AppConfig,
   BackupRunRecord,
   DestinationCopyRecord,
+  LiveChangedFileDetail,
   LiveRunState,
+  PendingApprovalRecord,
   PendingDeliveryCheckpoint,
   RunStatus,
   RunTrigger,
@@ -103,6 +112,7 @@ export interface DryRunGroupPreview {
 export interface BackupExecutionResult {
   run: BackupRunRecord;
   snapshots: SnapshotRecord[];
+  pendingApprovals?: PendingApprovalRecord[];
   dryRunPreviews?: DryRunGroupPreview[];
 }
 
@@ -177,6 +187,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   const startedAt = new Date().toISOString();
   const runWarnings: string[] = [];
   const createdSnapshots: SnapshotRecord[] = [];
+  const createdApprovals: PendingApprovalRecord[] = [];
   const heartbeatDestinations = new Set<string>();
   const dryRunPreviews: DryRunGroupPreview[] = [];
 
@@ -427,13 +438,17 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       }
 
       if (group.format === 'plain-copy') {
-        const snapshot = await copyPlainSnapshot({ config, group, roots: boundPaths, targets: resolvedDests.map(d => d.resolved),
+        const { snapshot, pendingApprovals } = await copyPlainSnapshot({ config, group, roots: boundPaths, targets: resolvedDests.map(d => d.resolved),
           scan, runId, warnings: runWarnings, onProgress: message => emitProgress('distributing', 80, message, runWarnings, group.name) });
+        createdApprovals.push(...pendingApprovals);
         const missing = groupDestinations.filter(dest => dest.required &&
-          !snapshot.copies.some(copy => copy.destinationId === dest.id && copy.status === 'synced'));
+          !snapshot.copies.some(copy => copy.destinationId === dest.id && copy.status === 'synced') &&
+          !pendingApprovals.some(ap => ap.destinationId === dest.id));
         if (missing.length) snapshot.status = 'partial';
-        catalog.insertSnapshot(snapshot);
-        createdSnapshots.push(snapshot);
+        if (snapshot.copies.some(copy => copy.status === 'synced')) {
+          catalog.insertSnapshot(snapshot);
+          createdSnapshots.push(snapshot);
+        }
         if (missing.length) throw new Error('Required plain copy failed: ' + missing.map(dest => dest.name).join(', ') + '. ' + runWarnings.join(' '));
         continue;
       }
@@ -506,6 +521,9 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           await emitProgress('verifying', 65, `Verifying ${path.basename(created.primaryArchivePath)}...`, runWarnings, group.name);
           let gitFsckState: SnapshotRecord['gitFsck'] = 'skipped';
           let verificationKind: SnapshotRecord['verification'] = 'passed-stream';
+          let archivePendingApprovalFiles: LiveChangedFileDetail[] = [];
+          let archivePendingApprovalReason = '';
+          let verifiedArchiveContentSha = scan.contentSha256;
 
           if (shouldDoFullExtractVerify) {
             const available = await getAvailableDiskBytes(dirs.stagingDir);
@@ -534,7 +552,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             });
             if (restoredScan.contentSha256 !== scan.contentSha256) {
               const restoredByPath = new Map(restoredScan.items.map(item => [item.relPath, item]));
-              let missing = 0, changed = 0, liveModified = 0;
+              let missing = 0, unexplainedChanged = 0;
+              const liveChangedFiles: LiveChangedFileDetail[] = [];
               const examples: string[] = [];
               for (const item of scan.items) {
                 const copy = restoredByPath.get(item.relPath);
@@ -545,8 +564,6 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                     archivedTarget !== undefined &&
                     normalizeSymlinkTarget(archivedTarget) === normalizeSymlinkTarget(item.linkTarget ?? '')
                   ) {
-                    // Symlink header was verified directly from the decrypted PAX tar stream;
-                    // local staging OS/filesystem simply denied materializing the symlink on disk.
                     continue;
                   }
                 }
@@ -559,25 +576,64 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                   (item.kind === 'symlink' &&
                     normalizeSymlinkTarget(copy.linkTarget ?? '') !== normalizeSymlinkTarget(item.linkTarget ?? ''))
                 ) {
-                  changed++;
-                  const curStat = item.kind === 'file' ? await fsp.lstat(toLongPath(item.absPath)).catch(() => null) : null;
-                  const modifiedLive = Boolean(
-                    curStat && (curStat.size !== item.size || Math.abs(curStat.mtimeMs - item.mtimeMs) > 50)
-                  );
-                  if (modifiedLive) liveModified++;
+                  if (item.kind === 'file' && copy.kind === 'file') {
+                    const liveSha = await sha256File(toLongPath(item.absPath)).catch(() => null);
+                    // Only treat as clean live update if the archived copy matches the exact current live disk SHA-256!
+                    if (liveSha && liveSha !== item.sha256 && copy.sha256 === liveSha) {
+                      liveChangedFiles.push({
+                        relPath: item.relPath,
+                        absPath: item.absPath,
+                        scanSha256: item.sha256 ?? '',
+                        copiedSha256: copy.sha256 ?? '',
+                        liveSha256: liveSha,
+                      });
+                      if (examples.length < 8) {
+                        examples.push(`Changed (matched current live disk): ${item.relPath}`);
+                      }
+                      continue;
+                    }
+                  }
+                  unexplainedChanged++;
                   if (examples.length < 8) {
-                    examples.push(`Changed${modifiedLive ? ' (modified live during run)' : ''}: ${item.relPath}`);
+                    examples.push(`Changed: ${item.relPath}`);
                   }
                 }
               }
               for (const name of restoredByPath.keys()) { if (examples.length >= 8) break; examples.push('Extra: ' + name); }
-              if (missing > 0 || changed > 0 || restoredByPath.size > 0) {
-                const ideHint = liveModified > 0
-                  ? ` ${liveModified} file(s) changed on disk while the backup ran (open IDE, build watcher, or GitHub Desktop).`
+              const onlyLiveChanges =
+                missing === 0 &&
+                unexplainedChanged === 0 &&
+                restoredByPath.size === 0 &&
+                liveChangedFiles.length > 0;
+
+              if (onlyLiveChanges) {
+                const policy = config.profile.liveChangePolicy ?? 'ask-approval';
+                const maxLive = Math.max(0, config.profile.maxLiveChangedFiles ?? 25);
+                const samplePaths = liveChangedFiles.slice(0, 4).map((f) => f.relPath).join(', ');
+                verifiedArchiveContentSha = restoredScan.contentSha256;
+                if (policy === 'reconcile' && liveChangedFiles.length <= maxLive) {
+                  const msg = `Archive captured ${liveChangedFiles.length} file(s) modified live during backup matching current disk SHA-256 (${samplePaths}).`;
+                  runWarnings.push(msg);
+                  logger.log('WARN', msg);
+                } else if (policy === 'ask-approval' || (policy === 'reconcile' && liveChangedFiles.length > maxLive)) {
+                  archivePendingApprovalFiles = liveChangedFiles;
+                  archivePendingApprovalReason =
+                    policy === 'reconcile'
+                      ? `${liveChangedFiles.length} file(s) changed live during backup — exceeds your auto-reconcile limit of ${maxLive}. Restored files match current live disk SHA-256 with zero corruption.`
+                      : `${liveChangedFiles.length} file(s) changed live during backup (${samplePaths}). Restored files match current live disk SHA-256 with zero corruption — approve to upload/deliver without re-packing.`;
+                } else {
+                  logger.log('ERROR', `Restored tree differs (strict live-change policy): ${liveChangedFiles.length} live-changed file(s). ${examples.join(' | ')}`);
+                  throw new Error(
+                    `Archive verification failed for "${group.name}" (strict live-change policy): ${liveChangedFiles.length} file(s) changed live while packing. Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
+                  );
+                }
+              } else if (missing > 0 || unexplainedChanged > 0 || restoredByPath.size > 0) {
+                const ideHint = liveChangedFiles.length > 0
+                  ? ` ${liveChangedFiles.length} file(s) also changed on disk while the backup ran (open IDE, build watcher, or GitHub Desktop).`
                   : '';
-                logger.log('ERROR', `Restored tree differs: ${missing} missing, ${changed} changed (${liveModified} modified live), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
+                logger.log('ERROR', `Restored tree differs: ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed (${liveChangedFiles.length} live-matched), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
                 throw new Error(
-                  `Archive verification failed for "${group.name}": ${missing} missing, ${changed} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
+                  `Archive verification failed for "${group.name}": ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
                 );
               }
               if (skippedExtractedSymlinks.size > 0) {
@@ -703,7 +759,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             directoryCount: scan.directoryCount,
             symlinkCount: scan.symlinkCount,
             totalBytes: scan.totalBytes,
-            contentSha256: scan.contentSha256,
+            contentSha256: verifiedArchiveContentSha,
             fileSha256: scan.fileSha256,
             gitRepoCount: scan.gitRepoRelPaths.length,
             gitFsck: gitFsckState,
@@ -711,6 +767,73 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             verification: verificationKind,
           };
           await writeFileAtomic(manifestPath, `${JSON.stringify(safeManifest, null, 2)}\n`);
+
+          if (archivePendingApprovalFiles.length > 0) {
+            const approvalId = `appr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+            const stagedDir = path.join(dirs.pendingApprovalsDir, `staged-${approvalId}`);
+            await fsp.mkdir(stagedDir, { recursive: true });
+            const savedParts: string[] = [];
+            for (const partPath of created.outputFiles) {
+              const res = await copyVerifiedToDestination(partPath, stagedDir, path.basename(partPath));
+              savedParts.push(res.finalPath);
+            }
+            const savedManifest = await copyVerifiedToDestination(manifestPath, stagedDir, manifestName);
+            const destNames = archiveTargets.map((t) => t.dest.name).join(', ') || 'Configured destinations';
+            const approval: PendingApprovalRecord = {
+              id: approvalId,
+              createdAt: safeManifest.createdAt,
+              kind: 'encrypted-archive',
+              runId,
+              sourceGroupId: group.id,
+              sourceGroupName: group.name,
+              destinationName: destNames,
+              stagedArchiveDir: stagedDir,
+              archiveFiles: savedParts,
+              manifestFile: savedManifest.finalPath,
+              destinationIds: archiveTargets.map((t) => t.dest.id),
+              totalFiles: scan.fileCount,
+              totalBytes: scan.totalBytes,
+              skippedSymlinkCount: 0,
+              reason: archivePendingApprovalReason,
+              liveChangedFiles: archivePendingApprovalFiles,
+              snapshot: {
+                id: snapId,
+                runId,
+                createdAt: safeManifest.createdAt,
+                machineId: config.machine.machineId,
+                machineName: config.machine.machineName,
+                os: config.machine.os,
+                originVolumeId: originVol.originVolumeId,
+                originVolumeLabel: originVol.originVolumeLabel,
+                originPaths: boundPaths,
+                sourceGroupId: group.id,
+                sourceGroupName: group.name,
+                format: safeManifest.format,
+                encryption: safeManifest.encryption,
+                keyId: safeManifest.keyId,
+                archiveFile: primaryLeaf,
+                splitParts: safeManifest.splitParts,
+                archiveBytes: created.archiveBytes,
+                archiveSha256: created.archiveSha256,
+                contentSha256: verifiedArchiveContentSha,
+                fileCount: scan.fileCount,
+                directoryCount: scan.directoryCount,
+                symlinkCount: scan.symlinkCount,
+                totalBytes: scan.totalBytes,
+                gitRepoCount: scan.gitRepoRelPaths.length,
+                gitFsck: gitFsckState,
+                verification: verificationKind,
+                status: 'warning',
+                copies: [],
+              },
+            };
+            await savePendingApproval(approval, config.machine.stagingPath);
+            createdApprovals.push(approval);
+            const msg = `Awaiting approval for "${group.name}": ${archivePendingApprovalFiles.length} live-changed file(s) matched current disk SHA-256 (0 corruption). Open Dashboard → Pending Approvals to deliver or clear staging.`;
+            runWarnings.push(msg);
+            logger.log('WARN', msg);
+            continue;
+          }
 
           // Distribute verified archive to all archive destinations
           await emitProgress('distributing', 80, `Delivering ${primaryLeaf} to ${archiveTargets.length} destination(s)...`, runWarnings, group.name);
@@ -1000,10 +1123,13 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     const syncedDestNames = [
       ...new Set(createdSnapshots.flatMap((s) => s.copies.filter((c) => c.status === 'synced').map((c) => c.destinationName))),
     ];
+    const totalPendingChanged = createdApprovals.reduce((sum, a) => sum + a.liveChangedFiles.length, 0);
     const summary =
       finalStatus === 'unchanged'
         ? 'All source groups are already up to date (no changes detected).'
-        : `Backed up ${createdSnapshots.length} group(s) (${formatBytes(totalSize)}) → ${syncedDestNames.join(', ') || 'Outbox'}.`;
+        : createdApprovals.length > 0 && createdSnapshots.length === 0
+          ? `Approval needed for ${createdApprovals.length} backup(s) (${totalPendingChanged} live-changed file(s)). Open Dashboard → Pending Approvals to publish or clear staging.`
+          : `Backed up ${createdSnapshots.length} group(s) (${formatBytes(totalSize)}) → ${syncedDestNames.join(', ') || 'Outbox'}${createdApprovals.length > 0 ? ` (+ ${createdApprovals.length} awaiting approval)` : ''}.`;
 
     runRecord.status = finalStatus;
     runRecord.finishedAt = new Date().toISOString();
@@ -1020,15 +1146,17 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         severity: finalStatus === 'warning' ? 'warning' : 'success',
         machineName: config.machine.machineName,
         title:
-          finalStatus === 'warning'
-            ? 'Backup Bridge — Complete (With Warnings)'
-            : 'Backup Bridge — Backup Complete ✓',
-        body: finalStatus === 'warning' ? `${summary} (${runWarnings[0]})` : summary,
+          createdApprovals.length > 0
+            ? 'Backup Bridge — Approval Needed'
+            : finalStatus === 'warning'
+              ? 'Backup Bridge — Complete (With Warnings)'
+              : 'Backup Bridge — Backup Complete ✓',
+        body: finalStatus === 'warning' ? `${summary}${createdApprovals.length === 0 && runWarnings[0] ? ` (${runWarnings[0]})` : ''}` : summary,
         logPath: logger.logPath,
       });
     }
 
-    return { run: runRecord, snapshots: createdSnapshots };
+    return { run: runRecord, snapshots: createdSnapshots, pendingApprovals: createdApprovals };
   } catch (err) {
     const errMsg = `Stopped during ${currentStage}: ${err instanceof Error ? err.message : String(err)}`;
     await emitProgress('error', 100, errMsg, runWarnings);
@@ -1179,6 +1307,269 @@ export async function resumePendingDelivery(checkpointId?: string): Promise<{
   } finally {
     catalog.close();
   }
+}
+
+/**
+ * Approves a pending live-change approval record:
+ *  - Plain copy: re-copies & SHA-256 verifies ONLY the live-changed files inside `.bb-resume-*`,
+ *    atomically publishes the folder, records the snapshot, and updates fleet status in seconds.
+ *  - Encrypted archive: delivers the already-verified staged archive to configured destinations.
+ */
+export async function approvePendingApproval(
+  approvalId: string,
+  onProgress?: (message: string) => Promise<void>,
+): Promise<{ ok: boolean; message: string; snapshot: SnapshotRecord; warnings: string[] }> {
+  const config = await loadAppConfig();
+  const dirs = resolveAppDirectories(config.machine.stagingPath);
+  const approvals = await listPendingApprovals(config.machine.stagingPath);
+  const approval = approvals.find((a) => a.id === approvalId);
+  if (!approval) {
+    throw new Error(`Pending approval "${approvalId}" not found.`);
+  }
+
+  const catalog = new BackupCatalog(dirs.catalogDbPath);
+  const warnings: string[] = [];
+  try {
+    const live = await readLiveRunState(catalog);
+    if (live.active) {
+      throw new Error('Cannot approve while another backup job is actively running.');
+    }
+
+    if (approval.kind === 'plain-copy') {
+      if (!approval.resumeDir || !approval.targetDir || !approval.folderName) {
+        throw new Error('Pending plain-copy approval is missing resume folder details.');
+      }
+      if (!fs.existsSync(toLongPath(approval.resumeDir))) {
+        throw new Error(
+          `Staged folder "${approval.resumeDir}" is not reachable (plug in "${approval.destinationName}" or discard this approval).`,
+        );
+      }
+
+      const rec = await reconcileLiveChangedFilesInDir(approval.resumeDir, approval.liveChangedFiles, onProgress);
+      const destPath = path.join(approval.targetDir, approval.folderName);
+      await onProgress?.(`Publishing verified backup folder to ${approval.destinationName}...`);
+      await fsp.rename(toLongPath(approval.resumeDir), toLongPath(destPath));
+
+      const nowIso = new Date().toISOString();
+      const snapshot: SnapshotRecord = {
+        ...approval.snapshot,
+        createdAt: nowIso,
+        status: 'warning',
+        copies: approval.snapshot.copies.map((c) => ({
+          ...c,
+          status: 'synced',
+          errorMessage: undefined,
+          updatedAt: nowIso,
+        })),
+      };
+      catalog.insertSnapshot(snapshot);
+      const summary = `Approved & published "${approval.sourceGroupName}" to ${approval.destinationName} (re-verified ${rec.reconciled} live-changed file(s)${rec.deletedFromSource > 0 ? `, pruned ${rec.deletedFromSource} deleted` : ''}).`;
+      warnings.push(summary);
+      if (approval.skippedSymlinkCount > 0) {
+        warnings.push(
+          `Skipped ${approval.skippedSymlinkCount} filesystem-unsupported symlink(s) on ${approval.destinationName}.`,
+        );
+      }
+      catalog.upsertRun({
+        id: `approve-${Date.now()}`,
+        startedAt: nowIso,
+        finishedAt: nowIso,
+        trigger: 'manual-gui',
+        status: 'warning',
+        machineId: config.machine.machineId,
+        machineName: config.machine.machineName,
+        sourceGroupIds: [approval.sourceGroupId],
+        summary,
+        warnings,
+      });
+      await deletePendingApproval(approval.id, config.machine.stagingPath);
+
+      const extScheds = await inspectExternalSchedules().catch(() => []);
+      const cred = await loadMasterPassphrase();
+      const keyIdHex = cred ? computeKeyIdHex(cred.passphrase) : '';
+      const localFleet = buildLocalFleetStatus(config, catalog, keyIdHex, extScheds);
+      catalog.upsertFleetStatus(localFleet);
+      if (cred && config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPushAfterBackup) {
+        await pushConfigToPrivateGitRepo(config, cred.passphrase, localFleet).catch(() => {});
+      }
+
+      return { ok: true, message: summary, snapshot, warnings };
+    }
+
+    // Encrypted archive pending approval
+    if (!approval.stagedArchiveDir || !approval.archiveFiles?.length || !approval.manifestFile) {
+      throw new Error('Pending encrypted-archive approval is missing staged files.');
+    }
+    for (const f of [...approval.archiveFiles, approval.manifestFile]) {
+      if (!fs.existsSync(f)) {
+        throw new Error(`Staged archive file missing: ${path.basename(f)}. Discard this approval and re-run backup.`);
+      }
+    }
+
+    const cred = await loadMasterPassphrase();
+    const mountedVolumes = await listMountedVolumes();
+    const destIds = approval.destinationIds ?? [];
+    const copies: DestinationCopyRecord[] = [];
+    const syncedNames: string[] = [];
+    const pendingDestIds: string[] = [];
+
+    for (const destId of destIds) {
+      const dest = config.profile.destinations.find((d) => d.id === destId);
+      if (!dest || !dest.enabled) continue;
+      const resolved = await resolveDestinationTarget(dest, config, approval.sourceGroupName, mountedVolumes);
+      if (!resolved.available || !resolved.targetDir || !resolved.backupBridgeRoot) {
+        pendingDestIds.push(destId);
+        warnings.push(`${dest.name}: ${resolved.reasonIfUnavailable ?? 'Offline'}`);
+        copies.push({
+          id: `${approval.snapshot.id}:${dest.id}`,
+          snapshotId: approval.snapshot.id,
+          destinationId: dest.id,
+          destinationName: dest.name,
+          destinationType: dest.type,
+          driveId: dest.driveId,
+          relativePath: '',
+          status: 'offline-pending',
+          errorMessage: resolved.reasonIfUnavailable,
+          updatedAt: new Date().toISOString(),
+        });
+        continue;
+      }
+      try {
+        await onProgress?.(`Delivering approved archive to ${dest.name}...`);
+        let verifiedSha = '';
+        for (const partPath of approval.archiveFiles) {
+          const res = await copyVerifiedToDestination(partPath, resolved.targetDir, path.basename(partPath));
+          if (!verifiedSha) verifiedSha = res.sha256;
+        }
+        await copyVerifiedToDestination(approval.manifestFile, resolved.targetDir, path.basename(approval.manifestFile));
+        await applyRetentionInDirectory(resolved.targetDir, dest.retention);
+        if (cred && config.profile.configSync.syncToDestinations) {
+          await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, cred.passphrase).catch(() => {});
+        }
+        syncedNames.push(dest.name);
+        copies.push({
+          id: `${approval.snapshot.id}:${dest.id}`,
+          snapshotId: approval.snapshot.id,
+          destinationId: dest.id,
+          destinationName: dest.name,
+          destinationType: dest.type,
+          driveId: dest.driveId,
+          mountPath: resolved.rootPath,
+          relativePath: path.posix.join(
+            sanitizeSlug(config.machine.machineName),
+            sanitizeSlug(approval.sourceGroupName),
+            path.basename(approval.archiveFiles[0]!),
+          ),
+          status: 'synced',
+          verifiedSha256: verifiedSha,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        pendingDestIds.push(destId);
+        const errMsg = err instanceof Error ? err.message : String(err);
+        warnings.push(`${dest.name}: ${errMsg}`);
+        copies.push({
+          id: `${approval.snapshot.id}:${dest.id}`,
+          snapshotId: approval.snapshot.id,
+          destinationId: dest.id,
+          destinationName: dest.name,
+          destinationType: dest.type,
+          driveId: dest.driveId,
+          relativePath: '',
+          status: 'failed',
+          errorMessage: errMsg,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const snapshot: SnapshotRecord = {
+      ...approval.snapshot,
+      createdAt: nowIso,
+      status: pendingDestIds.length > 0 ? 'partial' : 'warning',
+      copies,
+    };
+    catalog.insertSnapshot(snapshot);
+
+    if (pendingDestIds.length > 0) {
+      const checkpointDir = path.join(dirs.pendingDeliveriesDir, snapshot.id);
+      await fsp.mkdir(checkpointDir, { recursive: true });
+      const savedParts: string[] = [];
+      for (const partPath of approval.archiveFiles) {
+        const res = await copyVerifiedToDestination(partPath, checkpointDir, path.basename(partPath));
+        savedParts.push(res.finalPath);
+      }
+      const savedManifest = await copyVerifiedToDestination(
+        approval.manifestFile,
+        checkpointDir,
+        path.basename(approval.manifestFile),
+      );
+      const cp: PendingDeliveryCheckpoint = {
+        id: snapshot.id,
+        snapshotId: snapshot.id,
+        runId: approval.runId,
+        createdAt: nowIso,
+        sourceGroupId: approval.sourceGroupId,
+        sourceGroupName: approval.sourceGroupName,
+        archiveFiles: savedParts,
+        manifestFile: savedManifest.finalPath,
+        pendingDestinationIds: pendingDestIds,
+        completedDestinationIds: copies.filter((c) => c.status === 'synced').map((c) => c.destinationId),
+        snapshot,
+      };
+      await writeFileAtomic(path.join(dirs.pendingDeliveriesDir, `${snapshot.id}.json`), `${JSON.stringify(cp, null, 2)}\n`);
+    }
+
+    await removeDirForceWindowsSafe(approval.stagedArchiveDir).catch(() => {});
+    await deletePendingApproval(approval.id, config.machine.stagingPath);
+
+    const summary = `Approved & delivered "${approval.sourceGroupName}" → ${syncedNames.join(', ') || 'Pending delivery'}${pendingDestIds.length > 0 ? ` (${pendingDestIds.length} still pending)` : ''}.`;
+    catalog.upsertRun({
+      id: `approve-${Date.now()}`,
+      startedAt: nowIso,
+      finishedAt: nowIso,
+      trigger: 'manual-gui',
+      status: 'warning',
+      machineId: config.machine.machineId,
+      machineName: config.machine.machineName,
+      sourceGroupIds: [approval.sourceGroupId],
+      summary,
+      warnings,
+    });
+    return { ok: true, message: summary, snapshot, warnings };
+  } finally {
+    catalog.close();
+  }
+}
+
+export async function discardPendingApproval(
+  approvalId: string,
+  clearStaging = true,
+): Promise<{ ok: boolean; message: string }> {
+  const config = await loadAppConfig();
+  const approvals = await listPendingApprovals(config.machine.stagingPath);
+  const approval = approvals.find((a) => a.id === approvalId);
+  if (!approval) {
+    await deletePendingApproval(approvalId, config.machine.stagingPath);
+    return { ok: true, message: 'Approval already cleared.' };
+  }
+
+  let clearedPath: string | null = null;
+  if (clearStaging) {
+    const stagedTarget = approval.kind === 'plain-copy' ? approval.resumeDir : approval.stagedArchiveDir;
+    if (stagedTarget && fs.existsSync(toLongPath(stagedTarget))) {
+      await clearStagingItem(config, stagedTarget);
+      clearedPath = stagedTarget;
+    }
+  }
+  await deletePendingApproval(approval.id, config.machine.stagingPath);
+  return {
+    ok: true,
+    message: clearedPath
+      ? `Discarded approval and cleared staged data (${path.basename(clearedPath)}).`
+      : 'Discarded pending approval.',
+  };
 }
 
 export interface RestoreExecutionResult {

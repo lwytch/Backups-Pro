@@ -16,4 +16,5 @@ export * from './fleet.js';
 export * from './cloud-pull.js';
 export * from './notifications.js';
 export * from './scheduler.js';
+export * from './staging.js';
 export * from './orchestrator.js';

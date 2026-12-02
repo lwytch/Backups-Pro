@@ -120,6 +120,8 @@ On Windows the app keeps your settings in `%APPDATA%\BackupBridge\profile.json` 
 | `backup-bridge run [--group <id>] [--force] [--scheduled]` | Run verified encrypted backup & distribute to destinations |
 | `backup-bridge dry-run [--group <id>]` | Preview files, exclusions, Git locks, sizes, and destinations without writing |
 | `backup-bridge resume [--id <checkpointId>]` | Resume copying an already-verified pending archive to remaining destinations |
+| `backup-bridge approvals list \| approve <id> \| discard <id>` | Review, re-verify & publish, or discard jobs paused for live-changed file approval |
+| `backup-bridge staging list [--sizes] \| clear [--all \| --path <p>]` | Inspect and safely clear leftover local staging or destination `.bb-resume-*` folders |
 | `backup-bridge status` | Show last run health, 3-2-1 compliance, and overdue alerts |
 | `backup-bridge backups list [--machine <name>]` | List snapshots with full Origin → Destination provenance |
 | `backup-bridge restore --archive <path> --dest <newDir> [--only <subpath>]` | Safely decrypt, verify hashes + `git fsck`, and restore into a new folder |
