@@ -12,7 +12,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AppConfig, BackupFormat, GitRepoHealth } from '@backup-bridge/core';
+import { ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
+import { formatBackupMethod } from '../types/bridge';
 
 export const SourcesPage: React.FC<{
   config: AppConfig;
@@ -91,14 +93,32 @@ export const SourcesPage: React.FC<{
   };
 
   const updateGroupFormat = async (groupId: string, format: BackupFormat) => {
-    const next: AppConfig = {
-      ...config,
-      profile: {
-        ...config.profile,
-        sourceGroups: config.profile.sourceGroups.map((g) => (g.id === groupId ? { ...g, format } : g)),
-      },
-    };
-    await onSaveConfig(next);
+    const group = config.profile.sourceGroups.find((g) => g.id === groupId);
+    await changeGroup(groupId, { format });
+    onToast(
+      'Backup Method Updated ✓',
+      `${group?.name ?? groupId} now uses ${formatBackupMethod(format)}.`,
+      'success'
+    );
+  };
+
+  const toggleGroupDestination = async (groupId: string, destId: string) => {
+    const group = config.profile.sourceGroups.find((g) => g.id === groupId);
+    if (!group) return;
+    const isAutoAll = group.destinationIds.length === 0;
+    const enabledIds = config.profile.destinations.filter((d) => d.enabled).map((d) => d.id);
+    const current = isAutoAll ? enabledIds : group.destinationIds;
+    const nextIds = current.includes(destId)
+      ? current.filter((id) => id !== destId)
+      : [...current, destId];
+    await changeGroup(groupId, { destinationIds: nextIds });
+    if (nextIds.length === 0) {
+      onToast(
+        'Using All Enabled Destinations (Auto)',
+        'No specific destinations checked — this group now backs up to all enabled destinations.',
+        'info'
+      );
+    }
   };
 
   const changeGroup = async (groupId: string, patch: Partial<AppConfig['profile']['sourceGroups'][number]>) => {
@@ -305,11 +325,99 @@ export const SourcesPage: React.FC<{
                   </span>
                 </span>
               </label>
-              <label className="block text-xs">Destinations for this group
-                <select multiple className="block w-full rounded border border-slate-700 bg-slate-900 p-1 mt-1" value={group.destinationIds}
-                  onChange={e=>void changeGroup(group.id,{destinationIds:Array.from(e.target.selectedOptions,o=>o.value)})}>
-                  {config.profile.destinations.map(d=><option key={d.id} value={d.id}>{d.name}{d.enabled ? '' : ' (disabled)'}</option>)}
-                </select><span className="text-slate-400">Empty selection uses all enabled destinations.</span></label>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-slate-200">Destinations for this group</span>
+                    <StatusBadge
+                      label={
+                        group.destinationIds.length === 0
+                          ? `AUTO: ALL ENABLED (${config.profile.destinations.filter((d) => d.enabled).length})`
+                          : `SELECTED: ${group.destinationIds.length} OF ${config.profile.destinations.length}`
+                      }
+                      tone={group.destinationIds.length === 0 ? 'sky' : 'emerald'}
+                      dot={false}
+                    />
+                  </div>
+                  {config.profile.destinations.length > 0 && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void changeGroup(group.id, {
+                            destinationIds: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
+                          })
+                        }
+                        className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+                      >
+                        Select all
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void changeGroup(group.id, { destinationIds: [] })}
+                        className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                        title="Use every enabled destination automatically"
+                      >
+                        Auto (all enabled)
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {config.profile.destinations.length === 0 ? (
+                  <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">
+                    No destinations configured yet. Add drives or cloud folders in the Destinations tab.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {config.profile.destinations.map((d) => {
+                      const isAutoAll = group.destinationIds.length === 0;
+                      const checked = isAutoAll ? d.enabled : group.destinationIds.includes(d.id);
+                      const cloudBlockedForPlain =
+                        group.format === 'plain-copy' &&
+                        !['external-drive', 'local-folder', 'nas'].includes(d.type);
+                      return (
+                        <label
+                          key={d.id}
+                          className={`bb-elevated rounded-md px-2.5 py-2 flex items-center gap-2 text-xs cursor-pointer border transition-colors ${
+                            checked
+                              ? cloudBlockedForPlain
+                                ? 'border-amber-500/50 bg-amber-500/10'
+                                : 'border-sky-500/45 bg-sky-500/10'
+                              : 'border-slate-800/80 opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => void toggleGroupDestination(group.id, d.id)}
+                          />
+                          <ProviderLogo type={d.type} connected={d.enabled} className="h-4 w-4 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-slate-200 truncate">{d.name}</div>
+                            <div className="text-[10px] font-mono text-slate-400 truncate">
+                              {!d.enabled
+                                ? 'Disabled in Destinations'
+                                : cloudBlockedForPlain
+                                  ? 'Cloud (uncheck for plain copy)'
+                                  : isAutoAll
+                                    ? 'Included (Auto)'
+                                    : checked
+                                      ? 'Selected'
+                                      : 'Not selected'}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {config.profile.destinations.length > 0 && (
+                  <p className="text-[11px] text-slate-400">
+                    Click any drive or cloud checkbox to select multiple destinations or deselect them. Unchecking all switches back to Auto (all enabled destinations).
+                  </p>
+                )}
+              </div>
               <div className="space-y-1.5">
                 {boundPaths.length === 0 ? (
                   <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">

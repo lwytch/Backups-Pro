@@ -1,18 +1,29 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, FolderOpen, RotateCcw, Search, ShieldCheck } from 'lucide-react';
-import type { SnapshotRecord } from '@backup-bridge/core';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, FolderOpen, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import type { BackupRunRecord, SnapshotRecord } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
-import { formatBytesUi, formatTimeAgo } from '../types/bridge';
+import { formatBackupMethod, formatBytesUi, formatTimeAgo } from '../types/bridge';
 
 export const BackupsPage: React.FC<{
   snapshots: SnapshotRecord[];
+  runs?: BackupRunRecord[];
   onVerifyArchive: (archivePath: string) => void;
   onStartRestore: (archivePath: string) => void;
-}> = ({ snapshots, onVerifyArchive, onStartRestore }) => {
+}> = ({ snapshots, runs = [], onVerifyArchive, onStartRestore }) => {
   const [search, setSearch] = useState('');
   const [machineFilter, setMachineFilter] = useState('ALL');
   const [selected, setSelected] = useState<SnapshotRecord | null>(snapshots[0] ?? null);
+
+  useEffect(() => {
+    setSelected((prev) => {
+      if (!prev) return snapshots[0] ?? null;
+      return snapshots.find((s) => s.id === prev.id) ?? snapshots[0] ?? null;
+    });
+  }, [snapshots]);
+
+  const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs]);
+  const selectedRun = selected ? runsById.get(selected.runId) : undefined;
 
   const machines = useMemo(() => [...new Set(snapshots.map((s) => s.machineName))].sort(), [snapshots]);
 
@@ -21,7 +32,7 @@ export const BackupsPage: React.FC<{
     return snapshots.filter((s) => {
       if (machineFilter !== 'ALL' && s.machineName !== machineFilter) return false;
       if (!q) return true;
-      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${s.copies.map((c) => c.destinationName).join(' ')}`
+      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
         .toLowerCase()
         .includes(q);
     });
@@ -85,14 +96,17 @@ export const BackupsPage: React.FC<{
                 <thead className="bg-slate-900/70 text-[11px] font-mono text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="px-3.5 py-2.5">Origin (Machine · Drive · Source)</th>
+                    <th className="px-3.5 py-2.5">Method</th>
                     <th className="px-3.5 py-2.5">Stored On</th>
-                    <th className="px-3.5 py-2.5">Proofs</th>
+                    <th className="px-3.5 py-2.5">Status &amp; Proofs</th>
                     <th className="px-3.5 py-2.5 text-right">Size</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {filtered.map((s) => {
                     const isSel = selected?.id === s.id;
+                    const linkedRun = runsById.get(s.runId);
+                    const hasWarn = s.status === 'warning' || s.status === 'partial' || Boolean(linkedRun?.warnings.length);
                     return (
                       <tr
                         key={s.id}
@@ -111,6 +125,13 @@ export const BackupsPage: React.FC<{
                           <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                             {s.originVolumeLabel ?? `vol:${s.originVolumeId}`} · {formatTimeAgo(s.createdAt)} · {s.gitRepoCount} repos
                           </div>
+                        </td>
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <StatusBadge
+                            label={formatBackupMethod(s.format)}
+                            tone={s.format === 'plain-copy' ? 'amber' : 'violet'}
+                            dot={false}
+                          />
                         </td>
                         <td className="px-3.5 py-3">
                           <div className="flex flex-wrap gap-1.5">
@@ -132,14 +153,19 @@ export const BackupsPage: React.FC<{
                           </div>
                         </td>
                         <td className="px-3.5 py-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {s.status === 'failed' ? (
+                              <StatusBadge label="FAILED" tone="rose" dot={false} />
+                            ) : hasWarn ? (
+                              <StatusBadge label={s.status === 'partial' ? 'PARTIAL' : 'WARNING'} tone="amber" dot={false} />
+                            ) : null}
                             <StatusBadge label={s.verification === 'restic-metadata' ? 'RESTIC ID ✓' : s.verification === 'passed-full' ? 'FULL ✓' : 'STREAM ✓'} tone="emerald" dot={false} />
                             {s.gitFsck === 'passed' && <StatusBadge label="fsck ✓" tone="sky" dot={false} />}
                           </div>
                         </td>
                         <td className="px-3.5 py-3 text-right font-mono whitespace-nowrap">
                           <div>{formatBytesUi(s.archiveBytes)}</div>
-                          <div className="text-[10px] text-slate-500">{s.format}</div>
+                          <div className="text-[10px] text-slate-500">{s.fileCount.toLocaleString()} files</div>
                         </td>
                       </tr>
                     );
@@ -161,10 +187,43 @@ export const BackupsPage: React.FC<{
                   <div className="text-xs font-mono text-sky-400">{selected.sourceGroupName}</div>
                   <div className="text-sm font-mono font-semibold break-all mt-0.5">{selected.archiveFile}</div>
                 </div>
-                <StatusBadge label={selected.format === 'plain-copy' ? 'Plain file copy' : `key:${selected.keyId}`} tone="violet" dot={false} />
+                <StatusBadge
+                  label={selected.status.toUpperCase()}
+                  tone={
+                    selected.status === 'success'
+                      ? 'emerald'
+                      : selected.status === 'failed'
+                        ? 'rose'
+                        : 'amber'
+                  }
+                />
               </div>
 
+              {(selected.status === 'warning' || selected.status === 'partial' || (selectedRun && selectedRun.warnings.length > 0)) && (
+                <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 space-y-1">
+                  <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Warnings recorded for this backup
+                  </div>
+                  {selectedRun && selectedRun.warnings.length > 0 ? (
+                    selectedRun.warnings.map((w, idx) => (
+                      <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed break-words">
+                        • {w}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-[11px] text-amber-100/80">
+                      Completed with warnings (check Destination Copies below or the run log for details).
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="bb-elevated rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Backup Method</span>
+                  <span className="text-sky-300 font-semibold text-right">{formatBackupMethod(selected.format)}</span>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Origin Machine</span>
                   <span>
@@ -181,7 +240,21 @@ export const BackupsPage: React.FC<{
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Encryption</span>
-                  <span>{selected.encryption}</span>
+                  <span>
+                    {selected.encryption === 'none'
+                      ? 'None (Unencrypted)'
+                      : `${selected.encryption}${selected.keyId ? ` · key:${selected.keyId}` : ''}`}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Verification</span>
+                  <span>
+                    {selected.verification === 'passed-full'
+                      ? 'Full tree SHA-256 verified'
+                      : selected.verification === 'passed-stream'
+                        ? 'AEAD stream verified'
+                        : 'Restic metadata verified'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Files / Repos</span>
@@ -204,18 +277,23 @@ export const BackupsPage: React.FC<{
               <div className="space-y-2">
                 <div className="text-xs font-semibold">Destination Copies ({selected.copies.length})</div>
                 {selected.copies.map((c) => (
-                  <div key={c.id} className="bb-elevated rounded-md p-2.5 flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <ProviderLogo type={c.destinationType} className="h-4 w-4 shrink-0" connected={c.status === 'synced'} />
-                      <div className="min-w-0">
-                        <div className="font-medium truncate">{c.destinationName}</div>
-                        <div className="text-[10px] font-mono text-slate-400 truncate">{c.relativePath}</div>
+                  <div key={c.id} className="bb-elevated rounded-md p-2.5 space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ProviderLogo type={c.destinationType} className="h-4 w-4 shrink-0" connected={c.status === 'synced'} />
+                        <div className="min-w-0">
+                          <div className="font-medium truncate">{c.destinationName}</div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">{c.relativePath}</div>
+                        </div>
                       </div>
+                      <StatusBadge
+                        label={c.status.toUpperCase()}
+                        tone={c.status === 'synced' ? 'emerald' : c.status === 'offline-pending' ? 'amber' : 'rose'}
+                      />
                     </div>
-                    <StatusBadge
-                      label={c.status.toUpperCase()}
-                      tone={c.status === 'synced' ? 'emerald' : c.status === 'offline-pending' ? 'amber' : 'rose'}
-                    />
+                    {c.errorMessage && (
+                      <div className="text-[11px] text-amber-300 font-mono break-words">{c.errorMessage}</div>
+                    )}
                   </div>
                 ))}
               </div>

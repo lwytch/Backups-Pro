@@ -57,7 +57,7 @@ export interface UiToast {
 
 export interface BackupBridgeApi {
   getBootstrap: () => Promise<BootstrapPayload>;
-  saveConfig: (config: AppConfig) => Promise<{ ok: boolean }>;
+  saveConfig: (config: AppConfig) => Promise<{ ok: boolean; config?: AppConfig }>;
   runBackup: (opts?: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) => Promise<BackupExecutionResult>;
   detectDestinations: () => Promise<DetectedDestination[]>;
   registerDrive: (mountPoint: string, friendlyName: string) => Promise<ExternalDriveRegistryEntry>;
@@ -123,6 +123,25 @@ export function formatBytesUi(bytes?: number | null): string {
     idx++;
   }
   return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}
+
+export function formatBackupMethod(format?: string): string {
+  switch (format) {
+    case 'tar-zst-bbx':
+      return 'Native AEAD (.tar.zst.bbx)';
+    case '7z-bbx':
+      return '7-Zip AEAD (.7z.bbx)';
+    case '7z-aes256':
+      return 'Classic 7-Zip AES-256 (.7z)';
+    case 'plain-copy':
+      return 'Plain File Copy (Unencrypted)';
+    case 'restic':
+      return 'Restic Encrypted Repo';
+    case 'git-bundle-bbx':
+      return 'Encrypted Git Bundle (.bundle.bbx)';
+    default:
+      return format || 'Unknown';
+  }
 }
 
 export function formatTimeAgo(iso?: string): string {

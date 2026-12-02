@@ -134,6 +134,18 @@ test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombst
   // Local toolSecurity kill-switches must never be silently unlocked by remote pull
   assert.equal(merged.toolSecurity.allowRclone, false);
   assert.equal(merged.toolSecurity.allowRestic, false);
+
+  // Local edit with same timestamp must win when pushing (preferLocalOnTie=true)
+  const localEdit = createDefaultProfileConfig();
+  localEdit.updatedAt = '2026-12-02T01:00:00.000Z';
+  localEdit.sourceGroups[0]!.format = '7z-bbx';
+  localEdit.sourceGroups[0]!.updatedAt = '2026-12-02T01:00:00.000Z';
+  const staleRemote = createDefaultProfileConfig();
+  staleRemote.updatedAt = '2026-12-02T01:00:00.000Z';
+  staleRemote.sourceGroups[0]!.format = 'plain-copy';
+  staleRemote.sourceGroups[0]!.updatedAt = '2026-12-02T01:00:00.000Z';
+  const pushMerged = mergeProfileConfigs(localEdit, staleRemote, { preferLocalOnTie: true });
+  assert.equal(pushMerged.sourceGroups[0]!.format, '7z-bbx');
 });
 
 test('scanner never excludes directories inside .git while reporting excluded build directories', async () => {

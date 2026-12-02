@@ -455,12 +455,12 @@ function registerIpcHandlers(): void {
     if (issues.length > 0) {
       throw new Error(issues.join(' '));
     }
-    await saveAppConfig(nextConfig);
-    if (nextConfig.profile.configSync.gitRepo.enabled && nextConfig.profile.configSync.gitRepo.autoPushOnConfigChange && nextConfig.machine.configGitRemoteUrl.trim()) {
+    const savedConfig = await saveAppConfig(nextConfig);
+    if (savedConfig.profile.configSync.gitRepo.enabled && savedConfig.profile.configSync.gitRepo.autoPushOnConfigChange && savedConfig.machine.configGitRemoteUrl.trim()) {
       const cred = await loadMasterPassphrase();
       if (cred) {
         try {
-          const syncRes = await pushConfigToPrivateGitRepo(nextConfig, cred.passphrase);
+          const syncRes = await pushConfigToPrivateGitRepo(savedConfig, cred.passphrase);
           if (syncRes.action === 'pushed') {
             mainWindow?.webContents.send('bb:toast', {
               title: 'Private Config Git Synced ✓',
@@ -477,7 +477,7 @@ function registerIpcHandlers(): void {
         }
       }
     }
-    return { ok: true };
+    return { ok: true, config: await loadAppConfig() };
   });
 
   ipcMain.handle('bb:run-backup', async (_ev, opts: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) => {

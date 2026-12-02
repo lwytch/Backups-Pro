@@ -15,7 +15,7 @@ import {
 import type { StagingItemInfo } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
-import { formatBytesUi, formatTimeAgo, type BootstrapPayload } from '../types/bridge';
+import { formatBackupMethod, formatBytesUi, formatTimeAgo, type BootstrapPayload } from '../types/bridge';
 
 export const DashboardPage: React.FC<{
   data: BootstrapPayload;
@@ -123,77 +123,102 @@ export const DashboardPage: React.FC<{
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
   const lowStaging = freeStagingBytes !== null && freeStagingBytes < 25 * 1024 * 1024 * 1024;
 
+  const latestRun = runs[0];
+  const latestHasWarnings = Boolean(
+    latestRun && (latestRun.status === 'warning' || latestRun.status === 'partial') && latestRun.warnings.length > 0
+  );
   const overallHealthy =
     !missingKey &&
     Boolean(latest) &&
     latest.status !== 'failed' &&
+    latest.status !== 'warning' &&
+    latest.status !== 'partial' &&
+    !latestHasWarnings &&
     liveState.stage !== 'error' &&
     !hasLegacyTask;
 
   return (
     <div className="space-y-5">
       {/* Top Health Hero + Primary Actions */}
-      <div className="bb-card p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div
-            className={`mt-0.5 rounded-lg p-2.5 border ${
-              missingKey
-                ? 'bg-rose-500/12 border-rose-500/30 text-rose-400'
-                : overallHealthy
-                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-400'
-                  : 'bg-amber-500/12 border-amber-500/30 text-amber-400'
-            }`}
-          >
-            {overallHealthy ? <ShieldCheck className="h-6 w-6" /> : <AlertTriangle className="h-6 w-6" />}
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-lg font-semibold tracking-tight">
-                {missingKey
-                  ? 'Master Passphrase Required'
+      <div className="bb-card p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`mt-0.5 rounded-lg p-2.5 border ${
+                missingKey
+                  ? 'bg-rose-500/12 border-rose-500/30 text-rose-400'
                   : overallHealthy
-                    ? 'Latest Backup Verified'
-                    : 'Action Needed — Check Setup or Warnings'}
-              </h1>
-              <StatusBadge
-                label={passStatus.configured ? `KEY ${passStatus.keyIdShort}` : (requiresKey ? 'NO KEY' : 'PLAIN COPY')}
-                tone={passStatus.configured ? 'emerald' : 'rose'}
-              />
-              <StatusBadge label={`${config.machine.machineName} (${config.machine.os})`} tone="sky" dot={false} />
+                    ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-400'
+                    : 'bg-amber-500/12 border-amber-500/30 text-amber-400'
+              }`}
+            >
+              {overallHealthy ? <ShieldCheck className="h-6 w-6" /> : <AlertTriangle className="h-6 w-6" />}
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              {latest
-                ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.fileCount.toLocaleString()} files · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} (${latest.format})`
-                : 'No snapshots created on this machine yet. Configure a passphrase & destination, then run a Dry Run.'}
-            </p>
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-lg font-semibold tracking-tight">
+                  {missingKey
+                    ? 'Master Passphrase Required'
+                    : overallHealthy
+                      ? 'Latest Backup Verified'
+                      : latestHasWarnings || latest?.status === 'warning'
+                        ? 'Latest Backup Complete (With Warnings)'
+                        : 'Action Needed — Check Setup or Warnings'}
+                </h1>
+                <StatusBadge
+                  label={passStatus.configured ? `KEY ${passStatus.keyIdShort}` : (requiresKey ? 'NO KEY' : 'PLAIN COPY')}
+                  tone={passStatus.configured ? 'emerald' : 'rose'}
+                />
+                <StatusBadge label={`${config.machine.machineName} (${config.machine.os})`} tone="sky" dot={false} />
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                {latest
+                  ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.fileCount.toLocaleString()} files · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} · ${formatBackupMethod(latest.format)}`
+                  : 'No snapshots created on this machine yet. Configure a passphrase & destination, then run a Dry Run.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onRefresh}
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 flex items-center gap-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </button>
+            <button
+              onClick={onDryRun}
+              disabled={liveState.active}
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-50 flex items-center gap-1.5"
+            >
+              <TestTube2 className="h-3.5 w-3.5 text-sky-400" />
+              Dry Run
+            </button>
+            <button
+              onClick={() => onRunBackup(false)}
+              disabled={liveState.active || missingKey}
+              className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              {liveState.active ? 'Running...' : 'Back Up Now'}
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onRefresh}
-            className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 flex items-center gap-1.5"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
-          <button
-            onClick={onDryRun}
-            disabled={liveState.active}
-            className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-50 flex items-center gap-1.5"
-          >
-            <TestTube2 className="h-3.5 w-3.5 text-sky-400" />
-            Dry Run
-          </button>
-          <button
-            onClick={() => onRunBackup(false)}
-            disabled={liveState.active || missingKey}
-            className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            {liveState.active ? 'Running...' : 'Back Up Now'}
-          </button>
-        </div>
+        {latestHasWarnings && latestRun && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 space-y-1">
+            <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              Why the latest run ({latestRun.startedAt.slice(0, 19).replace('T', ' ')}) has a warning:
+            </div>
+            {latestRun.warnings.map((w, idx) => (
+              <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed break-words">
+                • {w}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Proactive Alerts Strip (Low Staging Disk / Legacy Task / Missing Key) */}
@@ -711,7 +736,7 @@ export const DashboardPage: React.FC<{
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {runs.slice(0, 8).map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-800/30">
+                  <tr key={r.id} className="hover:bg-slate-800/30 align-top">
                     <td className="py-2 pr-3 font-mono text-slate-400 whitespace-nowrap">
                       {r.startedAt.slice(0, 19).replace('T', ' ')}
                     </td>
@@ -730,7 +755,26 @@ export const DashboardPage: React.FC<{
                         }
                       />
                     </td>
-                    <td className="py-2 text-slate-300">{r.summary}</td>
+                    <td className="py-2 text-slate-300 space-y-1">
+                      <div>{r.summary}</div>
+                      {r.warnings.length > 0 && (
+                        <div className="space-y-0.5 pt-0.5">
+                          {r.warnings.map((w, idx) => (
+                            <div
+                              key={idx}
+                              className="text-[11px] text-amber-300/95 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1 break-words"
+                            >
+                              ⚠ {w}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {r.error && !r.summary.includes(r.error) && (
+                        <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded px-2 py-1 break-words">
+                          {r.error}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -117,8 +117,9 @@ export const App: React.FC = () => {
     async (next: AppConfig) => {
       if (!window.backupBridge) return;
       try {
-        await window.backupBridge.saveConfig(next);
-        setData((prev) => (prev ? { ...prev, config: next } : prev));
+        const res = await window.backupBridge.saveConfig(next);
+        const persisted = res?.config ?? next;
+        setData((prev) => (prev ? { ...prev, config: persisted } : prev));
       } catch (err) {
         pushToast('Configuration Rejected', err instanceof Error ? err.message : String(err), 'error');
         throw err;
@@ -293,6 +294,7 @@ export const App: React.FC = () => {
               {tab === 'backups' && (
                 <BackupsPage
                   snapshots={data.snapshots}
+                  runs={data.runs}
                   onVerifyArchive={handleVerifyArchive}
                   onStartRestore={(arch) => {
                     setRestoreArchivePath(arch);

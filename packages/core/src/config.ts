@@ -233,14 +233,58 @@ export async function loadAppConfig(): Promise<AppConfig> {
   return { profile, machine };
 }
 
-export async function saveProfileConfig(profile: ProfileConfig): Promise<void> {
+function stampChangedItems<T extends { id?: string; driveId?: string; updatedAt?: string }>(
+  nextItems: T[],
+  prevItems: T[] | undefined,
+  nowIso: string
+): T[] {
+  const prevByKey = new Map<string, T>();
+  for (const item of prevItems ?? []) {
+    const key = item.id ?? item.driveId;
+    if (key) prevByKey.set(key, item);
+  }
+  return nextItems.map((item) => {
+    const key = item.id ?? item.driveId;
+    const prev = key ? prevByKey.get(key) : undefined;
+    if (!prev) {
+      return item.updatedAt ? item : { ...item, updatedAt: nowIso };
+    }
+    const { updatedAt: _n, ...nextRest } = item;
+    const { updatedAt: _p, ...prevRest } = prev;
+    if (canonicalJson(nextRest) !== canonicalJson(prevRest)) {
+      return { ...item, updatedAt: nowIso };
+    }
+    return item;
+  });
+}
+
+export async function saveProfileConfig(
+  profile: ProfileConfig,
+  options?: { preserveUpdatedAt?: boolean }
+): Promise<ProfileConfig> {
   const dirs = resolveAppDirectories();
   await ensureAppDirectories(dirs);
-  const toSave: ProfileConfig = {
-    ...profile,
-    updatedAt: profile.updatedAt ?? new Date().toISOString(),
-  };
+  const nowIso = new Date().toISOString();
+  let prev: ProfileConfig | undefined;
+  if (!options?.preserveUpdatedAt && fs.existsSync(dirs.profilePath)) {
+    try {
+      prev = JSON.parse(await fsp.readFile(dirs.profilePath, 'utf8')) as ProfileConfig;
+    } catch {
+      prev = undefined;
+    }
+  }
+  const toSave: ProfileConfig = options?.preserveUpdatedAt
+    ? { ...profile, updatedAt: profile.updatedAt ?? nowIso }
+    : {
+        ...profile,
+        updatedAt: nowIso,
+        sourceGroups: stampChangedItems(profile.sourceGroups, prev?.sourceGroups, nowIso),
+        destinations: stampChangedItems(profile.destinations, prev?.destinations, nowIso),
+        schedules: stampChangedItems(profile.schedules, prev?.schedules, nowIso),
+        cloudPullJobs: stampChangedItems(profile.cloudPullJobs, prev?.cloudPullJobs, nowIso),
+      };
   await writeFileAtomic(dirs.profilePath, `${JSON.stringify(toSave, null, 2)}\n`, 0o600);
+  return toSave;
 }
 
 export async function saveMachineConfig(machine: MachineConfig): Promise<void> {
@@ -249,9 +293,10 @@ export async function saveMachineConfig(machine: MachineConfig): Promise<void> {
   await writeFileAtomic(dirs.machinePath, `${JSON.stringify(machine, null, 2)}\n`, 0o600);
 }
 
-export async function saveAppConfig(config: AppConfig): Promise<void> {
-  await saveProfileConfig(config.profile);
+export async function saveAppConfig(config: AppConfig): Promise<AppConfig> {
+  const savedProfile = await saveProfileConfig(config.profile);
   await saveMachineConfig(config.machine);
+  return { profile: savedProfile, machine: config.machine };
 }
 
 export function validateAppConfig(config: AppConfig): string[] {

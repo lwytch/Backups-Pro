@@ -76,7 +76,8 @@ function mergeByKey<T>(
   deletedIds: Record<string, string>,
   localDefaultTs: number,
   incomingDefaultTs: number,
-  getItemTs: (item: T) => number
+  getItemTs: (item: T) => number,
+  preferLocalOnTie = false
 ): T[] {
   const map = new Map<string, { item: T; ts: number }>();
 
@@ -90,7 +91,8 @@ function mergeByKey<T>(
     const key = getKey(item);
     const ts = getItemTs(item) || incomingDefaultTs;
     const existing = map.get(key);
-    if (!existing || ts >= existing.ts) {
+    const incomingWins = !existing || (preferLocalOnTie ? ts > existing.ts : ts >= existing.ts);
+    if (incomingWins) {
       map.set(key, { item, ts });
     }
   }
@@ -111,10 +113,15 @@ function mergeByKey<T>(
  * never overwrite each other. Machine-local bindings (`machine.json`) stay strictly per-machine,
  * and local `toolSecurity` kill-switches (allowRclone/allowRestic) are never silently unlocked by a remote pull.
  */
-export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfig): ProfileConfig {
+export function mergeProfileConfigs(
+  local: ProfileConfig,
+  incoming: ProfileConfig,
+  options?: { preferLocalOnTie?: boolean }
+): ProfileConfig {
+  const preferLocalOnTie = Boolean(options?.preferLocalOnTie);
   const localTs = isoTime(local.updatedAt);
   const incomingTs = isoTime(incoming.updatedAt);
-  const incomingIsNewer = incomingTs >= localTs;
+  const incomingIsNewer = preferLocalOnTie ? incomingTs > localTs : incomingTs >= localTs;
 
   const deletedIds: Record<string, string> = { ...(local.deletedIds ?? {}) };
   for (const [k, ts] of Object.entries(incoming.deletedIds ?? {})) {
@@ -131,7 +138,8 @@ export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfi
     deletedIds,
     localTs,
     incomingTs,
-    (g) => isoTime(g.updatedAt)
+    (g) => isoTime(g.updatedAt),
+    preferLocalOnTie
   );
   const destinations = mergeByKey(
     local.destinations,
@@ -141,7 +149,8 @@ export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfi
     deletedIds,
     localTs,
     incomingTs,
-    (d) => isoTime(d.updatedAt)
+    (d) => isoTime(d.updatedAt),
+    preferLocalOnTie
   );
   const schedules = mergeByKey(
     local.schedules,
@@ -151,7 +160,8 @@ export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfi
     deletedIds,
     localTs,
     incomingTs,
-    (s) => isoTime(s.updatedAt)
+    (s) => isoTime(s.updatedAt),
+    preferLocalOnTie
   );
   const cloudPullJobs = mergeByKey(
     local.cloudPullJobs,
@@ -161,7 +171,8 @@ export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfi
     deletedIds,
     localTs,
     incomingTs,
-    (j) => isoTime(j.updatedAt)
+    (j) => isoTime(j.updatedAt),
+    preferLocalOnTie
   );
   const externalDrives = mergeByKey(
     local.externalDrives,
@@ -171,7 +182,8 @@ export function mergeProfileConfigs(local: ProfileConfig, incoming: ProfileConfi
     deletedIds,
     localTs,
     incomingTs,
-    (d) => isoTime(d.lastSeenAt ?? d.registeredAt)
+    (d) => isoTime(d.lastSeenAt ?? d.registeredAt),
+    preferLocalOnTie
   );
 
   const defaultExcludeDirectories = [...new Set([...local.defaultExcludeDirectories, ...incoming.defaultExcludeDirectories])];
@@ -455,8 +467,8 @@ export async function pushConfigToPrivateGitRepo(
         const remoteHash = computeProfileHashForSync(remoteBundle.profile);
         const localHashBefore = computeProfileHashForSync(config.profile);
         if (remoteHash !== localHashBefore && remoteHash !== config.machine.lastSyncedProfileHash) {
-          config.profile = mergeProfileConfigs(config.profile, remoteBundle.profile);
-          await saveProfileConfig(config.profile);
+          config.profile = mergeProfileConfigs(config.profile, remoteBundle.profile, { preferLocalOnTie: true });
+          await saveProfileConfig(config.profile, { preserveUpdatedAt: true });
         }
       }
     } catch {
@@ -586,8 +598,8 @@ export async function pushConfigToPrivateGitRepo(
         try {
           const latestRemote = decryptConfigBundle(await fsp.readFile(remoteProfileFile), passphrase);
           if (latestRemote.profile) {
-            config.profile = mergeProfileConfigs(config.profile, latestRemote.profile);
-            await saveProfileConfig(config.profile);
+            config.profile = mergeProfileConfigs(config.profile, latestRemote.profile, { preferLocalOnTie: true });
+            await saveProfileConfig(config.profile, { preserveUpdatedAt: true });
           }
         } catch {
           // ignore
@@ -653,7 +665,7 @@ export async function pullConfigFromPrivateGitRepo(
       const merged = mergeProfileConfigs(config.profile, bundle.profile);
       const mergedHash = computeProfileHashForSync(merged);
       if (mergedHash !== localHashBefore) {
-        await saveProfileConfig(merged);
+        await saveProfileConfig(merged, { preserveUpdatedAt: true });
         config.profile = merged;
         config.machine.lastSyncedProfileHash = mergedHash;
         await saveMachineConfig(config.machine);
