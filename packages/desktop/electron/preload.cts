@@ -3,8 +3,14 @@ import { contextBridge, ipcRenderer } from 'electron';
 const api = {
   getBootstrap: () => ipcRenderer.invoke('bb:get-bootstrap'),
   saveConfig: (config: unknown) => ipcRenderer.invoke('bb:save-config', config),
-  runBackup: (opts?: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) =>
-    ipcRenderer.invoke('bb:run-backup', opts ?? {}),
+  runBackup: (opts?: {
+    sourceGroupIds?: string[];
+    force?: boolean;
+    dryRun?: boolean;
+    formatOverride?: string;
+    backupModeOverride?: 'full' | 'differential';
+    destinationIdsOverride?: string[];
+  }) => ipcRenderer.invoke('bb:run-backup', opts ?? {}),
   detectDestinations: () => ipcRenderer.invoke('bb:detect-destinations'),
   registerDrive: (mountPoint: string, friendlyName: string) =>
     ipcRenderer.invoke('bb:register-drive', { mountPoint, friendlyName }),

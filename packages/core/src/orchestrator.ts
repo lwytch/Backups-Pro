@@ -24,6 +24,15 @@ import {
   resolveDestinationTarget,
   waitForDestinationReady,
 } from './destinations.js';
+import {
+  buildTreeScanFromItems,
+  computeDifferentialTree,
+  DIFF_META_FILENAME,
+  findUsableFullBaseline,
+  saveFullBaselineIndex,
+  type ComputedDifferential,
+  type DiffArchiveMetadata,
+} from './diff.js';
 import { listMountedVolumes, resolveOriginVolumeInfo } from './drives.js';
 import {
   buildLocalFleetStatus,
@@ -60,6 +69,8 @@ import {
 } from './staging.js';
 import type {
   AppConfig,
+  BackupFormat,
+  BackupMode,
   BackupRunRecord,
   DestinationCopyRecord,
   LiveChangedFileDetail,
@@ -79,6 +90,9 @@ export interface BackupRunOptions {
   dryRun?: boolean;
   force?: boolean;
   scheduleId?: string;
+  formatOverride?: BackupFormat;
+  backupModeOverride?: BackupMode;
+  destinationIdsOverride?: string[];
   onProgress?: (state: LiveRunState) => void;
   shouldSuppressOsToast?: () => boolean;
 }
@@ -87,6 +101,12 @@ export interface DryRunGroupPreview {
   sourceGroupId: string;
   sourceGroupName: string;
   sourcePaths: string[];
+  effectiveFormat?: BackupFormat;
+  backupMode?: BackupMode;
+  baseArchiveFile?: string;
+  diffChangedFiles?: number;
+  diffDeletedFiles?: number;
+  diffBytes?: number;
   fileCount: number;
   directoryCount: number;
   symlinkCount: number;
@@ -239,9 +259,39 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       throw new Error('No enabled source groups are configured. Add at least one source folder in Sources.');
     }
 
+    const activeSchedule = options.scheduleId
+      ? config.profile.schedules.find((s) => s.id === options.scheduleId)
+      : undefined;
+
+    const resolveEffectiveFormat = (group: SourceGroupConfig): BackupFormat => {
+      if (options.formatOverride) return options.formatOverride;
+      if (activeSchedule?.formatOverride && activeSchedule.formatOverride !== 'inherit') {
+        return activeSchedule.formatOverride;
+      }
+      return group.format || config.profile.defaultFormat;
+    };
+
+    const resolveRequestedMode = (group: SourceGroupConfig): BackupMode => {
+      if (options.backupModeOverride) return options.backupModeOverride;
+      if (activeSchedule?.backupModeOverride && activeSchedule.backupModeOverride !== 'inherit') {
+        return activeSchedule.backupModeOverride;
+      }
+      return group.backupMode ?? 'full';
+    };
+
+    const resolveEffectiveDestIds = (group: SourceGroupConfig): string[] => {
+      if (options.destinationIdsOverride && options.destinationIdsOverride.length > 0) {
+        return options.destinationIdsOverride;
+      }
+      if (activeSchedule?.destinationIdsOverride && activeSchedule.destinationIdsOverride.length > 0) {
+        return activeSchedule.destinationIdsOverride;
+      }
+      return group.destinationIds;
+    };
+
     if (!dryRun) {
       const cred = await loadMasterPassphrase();
-      if (!cred && targetGroups.some(g => g.format !== 'plain-copy')) {
+      if (!cred && targetGroups.some((g) => resolveEffectiveFormat(g) !== 'plain-copy')) {
         throw new Error('Master passphrase is not configured on this machine. Run `backup-bridge passphrase set` or configure in Settings.');
       }
       if (cred) {
@@ -256,6 +306,9 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
     for (let gIdx = 0; gIdx < targetGroups.length; gIdx++) {
       const group = targetGroups[gIdx]!;
+      const effectiveFormat = resolveEffectiveFormat(group);
+      const requestedMode = resolveRequestedMode(group);
+      const effectiveDestIds = resolveEffectiveDestIds(group);
       const boundPaths = (config.machine.sourceBindings[group.id] ?? [])
         .map((p) => expandUserPath(p))
         .filter((p) => p.length > 0);
@@ -275,11 +328,9 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       }
 
       // Optional schedule skip-if-already-backed-up-today
-      const sched = options.scheduleId
-        ? config.profile.schedules.find((s) => s.id === options.scheduleId)
-        : undefined;
+      const sched = activeSchedule;
       const latestSnap = catalog.getLatestSnapshotForGroup(group.id, config.machine.machineId);
-      if (!dryRun && !options.force && sched?.skipIfAlreadyBackedUpToday && latestSnap?.format === group.format && isSameLocalDate(latestSnap.createdAt)) {
+      if (!dryRun && !options.force && sched?.skipIfAlreadyBackedUpToday && latestSnap?.format === effectiveFormat && isSameLocalDate(latestSnap.createdAt)) {
         const hasSyncedCopy = latestSnap.copies.some((c) => c.status === 'synced');
         if (hasSyncedCopy) {
           logger.log('INFO', `Source group "${group.name}" already has a verified snapshot today — skipping.`);
@@ -288,13 +339,13 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       }
 
       const groupDestinations = config.profile.destinations.filter(
-        (d) => d.enabled && (group.destinationIds.length === 0 || group.destinationIds.includes(d.id))
+        (d) => d.enabled && (effectiveDestIds.length === 0 || effectiveDestIds.includes(d.id))
       );
 
       // Resolve destinations (waiting briefly for cloud drives like G:\ after logon)
       const resolvedDests = [];
       for (const dest of groupDestinations) {
-        const formatForDest = dest.formatOverride ?? group.format ?? config.profile.defaultFormat;
+        const formatForDest = dest.formatOverride ?? effectiveFormat;
         const resolved = dryRun
           ? await resolveDestinationTarget(dest, config, group.name, mountedVolumes)
           : await waitForDestinationReady(dest, config, group.name, trigger === 'scheduled-os' ? 45 : 0);
@@ -307,11 +358,11 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             }
           }
         }
-        if (group.format !== 'plain-copy') heartbeatDestinations.add(dest.id);
+        if (effectiveFormat !== 'plain-copy') heartbeatDestinations.add(dest.id);
         resolvedDests.push({ dest, resolved, formatForDest });
       }
 
-      if (group.format === 'plain-copy') {
+      if (effectiveFormat === 'plain-copy') {
         if (!resolvedDests.length) throw new Error('Choose a local, USB or NAS destination for plain file copies.');
         const cloudRoots = (await detectAvailableDestinations(mountedVolumes))
           .filter(d => !['local-folder', 'nas', 'external-drive'].includes(d.type)).map(d => d.rootPath);
@@ -320,10 +371,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           if (bound && !['local-folder', 'nas', 'external-drive'].includes(dest.type)) cloudRoots.push(expandUserPath(bound));
         }
         for (const { resolved } of resolvedDests) await checkPlainDestination(resolved, boundPaths, cloudRoots);
-      } else if (group.format === 'restic' && !resolvedDests.length) {
+      } else if (effectiveFormat === 'restic' && !resolvedDests.length) {
         throw new Error('Choose a local, USB or NAS destination for a restic repository.');
       } else if (resolvedDests.some(d => d.formatForDest === 'plain-copy')) {
-        throw new Error('Select plain file copies explicitly on the source group.');
+        throw new Error('Select plain file copies explicitly on the source group or schedule.');
       }
 
       // 1. Pre-flight Git lock & IDE check
@@ -388,9 +439,39 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         continue;
       }
 
+      // Differential mode resolution: compare against the latest verified Full baseline for this group+format
+      let actualBackupMode: BackupMode = 'full';
+      let baseSnapshot: SnapshotRecord | null = null;
+      let diffResult: ComputedDifferential | null = null;
+
+      if (requestedMode === 'differential' && effectiveFormat !== 'restic') {
+        const usableBase = await findUsableFullBaseline(
+          catalog,
+          config,
+          group.id,
+          effectiveFormat,
+          group.fullBackupIntervalDays ?? 7
+        );
+        if (!usableBase) {
+          logger.log(
+            'INFO',
+            `Differential requested for "${group.name}" (${effectiveFormat}), but no recent Full baseline exists — creating a fresh Full baseline snapshot first.`
+          );
+        } else {
+          diffResult = computeDifferentialTree(scan, usableBase.baseline);
+          actualBackupMode = 'differential';
+          baseSnapshot = usableBase.snapshot;
+          logger.log(
+            'INFO',
+            `Differential computed for "${group.name}" against ${usableBase.snapshot.archiveFile}: ${diffResult.addedCount} added, ${diffResult.modifiedCount} modified, ${diffResult.deletedPaths.length} deleted (${formatBytes(diffResult.diffScan.totalBytes)} changed out of ${formatBytes(scan.totalBytes)}; ${diffResult.unchangedFileCount.toLocaleString()} unchanged skipped).`
+          );
+        }
+      }
+
       const unchangedSinceLast = Boolean(
         latestSnap &&
-          latestSnap.format === group.format && latestSnap.contentSha256 === scan.contentSha256 &&
+          latestSnap.format === effectiveFormat &&
+          latestSnap.contentSha256 === scan.contentSha256 &&
           latestSnap.copies.some((c) => c.status === 'synced')
       );
 
@@ -399,6 +480,12 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           sourceGroupId: group.id,
           sourceGroupName: group.name,
           sourcePaths: boundPaths,
+          effectiveFormat,
+          backupMode: actualBackupMode,
+          baseArchiveFile: baseSnapshot?.archiveFile,
+          diffChangedFiles: diffResult ? diffResult.addedCount + diffResult.modifiedCount : undefined,
+          diffDeletedFiles: diffResult ? diffResult.deletedPaths.length : undefined,
+          diffBytes: diffResult ? diffResult.diffScan.totalBytes : undefined,
           fileCount: scan.fileCount,
           directoryCount: scan.directoryCount,
           symlinkCount: scan.symlinkCount,
@@ -432,14 +519,46 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             latestSnap!.copies.some((c) => c.destinationId === dest.id && c.status === 'synced')
         );
 
+      if (
+        actualBackupMode === 'differential' &&
+        diffResult &&
+        diffResult.addedCount === 0 &&
+        diffResult.modifiedCount === 0 &&
+        diffResult.deletedPaths.length === 0 &&
+        !options.force
+      ) {
+        logger.log('INFO', `Source group "${group.name}" has 0 changes since Full baseline (${baseSnapshot?.archiveFile}) — skipped.`);
+        continue;
+      }
+
       if (config.profile.skipIfUnchanged && !options.force && allAttachedHaveLatest) {
         logger.log('INFO', `Source group "${group.name}" unchanged since last verified snapshot (${scan.contentSha256.slice(0, 12)}) — skipped.`);
         continue;
       }
 
-      if (group.format === 'plain-copy') {
-        const { snapshot, pendingApprovals } = await copyPlainSnapshot({ config, group, roots: boundPaths, targets: resolvedDests.map(d => d.resolved),
-          scan, runId, warnings: runWarnings, onProgress: message => emitProgress('distributing', 80, message, runWarnings, group.name) });
+      if (effectiveFormat === 'plain-copy') {
+        const plainScanToCopy = actualBackupMode === 'differential' && diffResult ? diffResult.diffScan : scan;
+        const { snapshot, pendingApprovals } = await copyPlainSnapshot({
+          config,
+          group,
+          roots: boundPaths,
+          targets: resolvedDests.map((d) => d.resolved),
+          scan: plainScanToCopy,
+          runId,
+          warnings: runWarnings,
+          diffContext:
+            actualBackupMode === 'differential' && diffResult && baseSnapshot
+              ? {
+                  baseSnapshotId: baseSnapshot.id,
+                  baseArchiveFile: baseSnapshot.archiveFile,
+                  addedCount: diffResult.addedCount,
+                  modifiedCount: diffResult.modifiedCount,
+                  deletedPaths: diffResult.deletedPaths,
+                  fullContentSha256: scan.contentSha256,
+                }
+              : undefined,
+          onProgress: (message) => emitProgress('distributing', 80, message, runWarnings, group.name),
+        });
         createdApprovals.push(...pendingApprovals);
         const missing = groupDestinations.filter(dest => dest.required &&
           !snapshot.copies.some(copy => copy.destinationId === dest.id && copy.status === 'synced') &&
@@ -448,6 +567,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         if (snapshot.copies.some(copy => copy.status === 'synced')) {
           catalog.insertSnapshot(snapshot);
           createdSnapshots.push(snapshot);
+          if (actualBackupMode === 'full') {
+            await saveFullBaselineIndex(
+              {
+                snapshotId: snapshot.id,
+                archiveFile: snapshot.archiveFile,
+                sourceGroupId: group.id,
+                machineId: config.machine.machineId,
+                format: 'plain-copy',
+                createdAt: snapshot.createdAt,
+                contentSha256: scan.contentSha256,
+                fileCount: scan.fileCount,
+                totalBytes: scan.totalBytes,
+              },
+              scan.items,
+              config.machine.stagingPath
+            ).catch(() => {});
+          }
         }
         if (missing.length) throw new Error('Required plain copy failed: ' + missing.map(dest => dest.name).join(', ') + '. ' + runWarnings.join(' '));
         continue;
@@ -458,34 +594,75 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         assertFormatAllowedForDestination(formatForDest, dest.type, scan.gitRepoRelPaths.length > 0);
       }
 
+      // Build archive ONCE in private staging (Archive-Once Fan-Out-Many).
+      // Use compact staging directory names to preserve Windows MAX_PATH headroom during verification.
+      const primaryFormat = effectiveFormat || config.profile.defaultFormat;
+      const workDir = path.join(dirs.stagingDir, `w-${crypto.randomBytes(4).toString('hex')}`);
+      await fsp.mkdir(workDir, { recursive: true });
+
+      // Prepare effective items to pack: full scan OR differential items + encrypted `.backup-bridge-diff.json` metadata
+      let packScan = scan;
+      if (actualBackupMode === 'differential' && diffResult && baseSnapshot) {
+        const diffMetaPath = path.join(workDir, DIFF_META_FILENAME);
+        const diffMetaPayload: DiffArchiveMetadata = {
+          schemaVersion: 1,
+          backupMode: 'differential',
+          baseSnapshotId: baseSnapshot.id,
+          baseArchiveFile: baseSnapshot.archiveFile,
+          sourceGroupId: group.id,
+          sourceGroupName: group.name,
+          createdAt: new Date().toISOString(),
+          addedCount: diffResult.addedCount,
+          modifiedCount: diffResult.modifiedCount,
+          deletedPaths: diffResult.deletedPaths,
+        };
+        await writeFileAtomic(diffMetaPath, `${JSON.stringify(diffMetaPayload, null, 2)}\n`);
+        const metaStat = await fsp.stat(diffMetaPath);
+        const metaSha = await sha256File(diffMetaPath);
+        packScan = buildTreeScanFromItems(
+          [
+            ...diffResult.diffScan.items,
+            {
+              rootIndex: 0,
+              relPath: DIFF_META_FILENAME,
+              absPath: diffMetaPath,
+              kind: 'file',
+              size: metaStat.size,
+              mode: 0o644,
+              mtimeMs: metaStat.mtimeMs,
+              sha256: metaSha,
+            },
+          ],
+          diffResult.diffScan
+        );
+      }
+
       // Check available staging disk space (especially critical on low-space C: SSDs!)
       const lastFullVerify = catalog.getLastFullVerificationDate(group.id);
       const daysSinceFullVerify = lastFullVerify
         ? (Date.now() - new Date(lastFullVerify).getTime()) / (86400 * 1000)
         : Infinity;
       const shouldDoFullExtractVerify =
-        group.backupPreset === 'thorough' || config.profile.verificationMode === 'paranoid' ||
+        actualBackupMode === 'differential' ||
+        group.backupPreset === 'thorough' ||
+        config.profile.verificationMode === 'paranoid' ||
         daysSinceFullVerify >= (config.profile.fullVerifyIntervalDays || 7);
 
       const freeStaging = await getAvailableDiskBytes(dirs.stagingDir);
-      const isSevenZip = group.format === '7z-bbx' || group.format === '7z-aes256';
+      const isSevenZip = primaryFormat === '7z-bbx' || primaryFormat === '7z-aes256';
       const neededFactor = isSevenZip || shouldDoFullExtractVerify ? 2.1 : 2;
-      const neededBytes = Math.ceil(scan.totalBytes * neededFactor);
+      const neededBytes = Math.ceil(packScan.totalBytes * neededFactor);
       if (resolvedDests.some(d => d.formatForDest !== 'restic') && freeStaging !== null && freeStaging < neededBytes) {
+        await removeDirForceWindowsSafe(workDir).catch(() => {});
         throw new Error(
           `Insufficient free space on staging disk (${formatBytes(freeStaging)} free, ~${formatBytes(neededBytes)} needed for "${group.name}"). Choose a larger staging drive or select plain file copies for a local, USB or NAS destination.`
         );
       }
 
-      // Build archive ONCE in private staging (Archive-Once Fan-Out-Many).
-      // Use compact staging directory names to preserve Windows MAX_PATH headroom during verification.
-      const primaryFormat = group.format || config.profile.defaultFormat;
-      const workDir = path.join(dirs.stagingDir, `w-${crypto.randomBytes(4).toString('hex')}`);
-      await fsp.mkdir(workDir, { recursive: true });
-
       const originVol = await resolveOriginVolumeInfo(boundPaths[0]!, mountedVolumes);
       const stamp = buildArchiveTimestamp(true);
-      const archiveBaseName = `bb_${sanitizeSlug(config.machine.machineName, 'machine', 24)}_${sanitizeSlug(group.name, 'group', 24)}_${stamp}`;
+      const modeSuffix = actualBackupMode === 'differential' ? '_diff' : '';
+      const archiveBaseName = `bb_${sanitizeSlug(config.machine.machineName, 'machine', 24)}_${sanitizeSlug(group.name, 'group', 24)}_${stamp}${modeSuffix}`;
 
       // Check if ANY attached destination requires split volumes (e.g. iCloud 500MB or FAT32 3500MB)
       const requestedSplits = resolvedDests
@@ -503,10 +680,18 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         const archiveTargets = resolvedDests.filter(({ formatForDest }) => formatForDest !== 'restic');
 
         if (archiveTargets.length > 0 || resticTargets.length === 0) {
-          await emitProgress('archiving', 45, `Archiving & encrypting ${group.name} (${primaryFormat})...`, runWarnings, group.name);
+          await emitProgress(
+            'archiving',
+            45,
+            actualBackupMode === 'differential'
+              ? `Archiving differential (${packScan.fileCount.toLocaleString()} changed file(s), ${formatBytes(packScan.totalBytes)}) · ${group.name} (${primaryFormat})...`
+              : `Archiving & encrypting ${group.name} (${primaryFormat})...`,
+            runWarnings,
+            group.name
+          );
           const created = await createEncryptedArchive({
             format: primaryFormat === 'restic' ? 'tar-zst-bbx' : primaryFormat,
-            items: scan.items,
+            items: packScan.items,
             roots: boundPaths,
             workDir,
             archiveBaseName,
@@ -523,11 +708,11 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           let verificationKind: SnapshotRecord['verification'] = 'passed-stream';
           let archivePendingApprovalFiles: LiveChangedFileDetail[] = [];
           let archivePendingApprovalReason = '';
-          let verifiedArchiveContentSha = scan.contentSha256;
+          let verifiedArchiveContentSha = packScan.contentSha256;
 
           if (shouldDoFullExtractVerify) {
             const available = await getAvailableDiskBytes(dirs.stagingDir);
-            const extractionBytes = isSevenZip ? scan.totalBytes : 2 * scan.totalBytes;
+            const extractionBytes = isSevenZip ? packScan.totalBytes : 2 * packScan.totalBytes;
             const needed = extractionBytes + (primaryFormat === '7z-aes256' ? 0 : created.archiveBytes);
             if (available !== null && available < needed) throw new Error(`Verification needs ${formatBytes(needed)} of free staging space; ${formatBytes(available)} available. Choose a larger staging drive.`);
             const restoreDir = path.join(workDir, 'v');
@@ -550,14 +735,14 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               onProgress: (files, bytes) => emitProgress('verifying', 70,
                 `Checked ${files.toLocaleString()} restored files · ${formatBytes(bytes)} read`, runWarnings, group.name),
             });
-            if (restoredScan.contentSha256 !== scan.contentSha256) {
+            if (restoredScan.contentSha256 !== packScan.contentSha256) {
               const stagedSkippedSymlinks = new Map((created.skippedSymlinks ?? []).map((s) => [s.relPath, s]));
               const restoredByPath = new Map(restoredScan.items.map(item => [item.relPath, item]));
               let missing = 0, unexplainedChanged = 0;
               const liveChangedFiles: LiveChangedFileDetail[] = [];
               const sevenZipSkippedSymlinks: string[] = [];
               const examples: string[] = [];
-              for (const item of scan.items) {
+              for (const item of packScan.items) {
                 const copy = restoredByPath.get(item.relPath);
                 restoredByPath.delete(item.relPath);
                 if (item.kind === 'symlink') {
@@ -648,13 +833,13 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                   : '';
                 logger.log('ERROR', `Restored tree differs: ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed (${liveChangedFiles.length} live-matched), ${restoredByPath.size} extra entries. ${examples.join(' | ')}`);
                 throw new Error(
-                  `Archive verification failed for "${group.name}": ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${scan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
+                  `Archive verification failed for "${group.name}": ${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${restoredByPath.size} extra (${restoredScan.fileCount} vs ${packScan.fileCount} files).${ideHint} Examples: ${examples.slice(0, 4).join('; ')}. Nothing was uploaded.`
                 );
               }
               if (sevenZipSkippedSymlinks.length > 0) {
                 verifiedArchiveContentSha = restoredScan.contentSha256;
                 const sample = sevenZipSkippedSymlinks.slice(0, 3).join(', ');
-                const msg = `7-Zip / staging drive (${dirs.stagingDir}) could not preserve ${sevenZipSkippedSymlinks.length} symlink/junction(s) (${sample}); all ${scan.fileCount.toLocaleString()} regular files passed 100% SHA-256 verification. (Tip: Native AEAD .tar.zst.bbx preserves symlinks even when staging is on an exFAT drive.)`;
+                const msg = `7-Zip / staging drive (${dirs.stagingDir}) could not preserve ${sevenZipSkippedSymlinks.length} symlink/junction(s) (${sample}); all ${packScan.fileCount.toLocaleString()} regular files passed 100% SHA-256 verification. (Tip: Native AEAD .tar.zst.bbx preserves symlinks even when staging is on an exFAT drive.)`;
                 runWarnings.push(msg);
                 logger.log('WARN', msg);
               }
@@ -665,7 +850,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 );
               }
             }
-            if (config.profile.requireGitFsck && scan.gitRepoRelPaths.length > 0) {
+            if (actualBackupMode === 'full' && config.profile.requireGitFsck && scan.gitRepoRelPaths.length > 0) {
               if (!gitBin) {
                 throw new Error('Git is required to verify repository history (`requireGitFsck=true`).');
               }
@@ -775,14 +960,19 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             archiveBytes: created.archiveBytes,
             archiveSha256: created.archiveSha256,
             format: primaryFormat === 'restic' ? 'tar-zst-bbx' : primaryFormat,
+            backupMode: actualBackupMode,
+            baseSnapshotId: baseSnapshot?.id,
+            baseArchiveFile: baseSnapshot?.archiveFile,
+            changedFileCount: diffResult ? diffResult.addedCount + diffResult.modifiedCount : undefined,
+            deletedFileCount: diffResult ? diffResult.deletedPaths.length : undefined,
             encryption: created.encryptionLabel,
             keyId: (created.keyIdHex || keyIdHex).slice(0, 8),
-            fileCount: scan.fileCount,
-            directoryCount: scan.directoryCount,
-            symlinkCount: scan.symlinkCount,
-            totalBytes: scan.totalBytes,
+            fileCount: packScan.fileCount,
+            directoryCount: packScan.directoryCount,
+            symlinkCount: packScan.symlinkCount,
+            totalBytes: packScan.totalBytes,
             contentSha256: verifiedArchiveContentSha,
-            fileSha256: scan.fileSha256,
+            fileSha256: packScan.fileSha256,
             gitRepoCount: scan.gitRepoRelPaths.length,
             gitFsck: gitFsckState,
             unreadableCount: scan.unreadable.length,
@@ -1044,17 +1234,22 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
             sourceGroupId: group.id,
             sourceGroupName: group.name,
             format: safeManifest.format,
+            backupMode: actualBackupMode,
+            baseSnapshotId: baseSnapshot?.id,
+            baseArchiveFile: baseSnapshot?.archiveFile,
+            changedFileCount: diffResult ? diffResult.addedCount + diffResult.modifiedCount : undefined,
+            deletedFileCount: diffResult ? diffResult.deletedPaths.length : undefined,
             encryption: safeManifest.encryption,
             keyId: safeManifest.keyId,
             archiveFile: primaryLeaf,
             splitParts: safeManifest.splitParts,
             archiveBytes: created.archiveBytes,
             archiveSha256: created.archiveSha256,
-            contentSha256: verifiedArchiveContentSha,
-            fileCount: scan.fileCount,
-            directoryCount: scan.directoryCount,
-            symlinkCount: scan.symlinkCount,
-            totalBytes: scan.totalBytes,
+            contentSha256: actualBackupMode === 'differential' ? scan.contentSha256 : verifiedArchiveContentSha,
+            fileCount: actualBackupMode === 'differential' ? packScan.fileCount : scan.fileCount,
+            directoryCount: actualBackupMode === 'differential' ? packScan.directoryCount : scan.directoryCount,
+            symlinkCount: actualBackupMode === 'differential' ? packScan.symlinkCount : scan.symlinkCount,
+            totalBytes: actualBackupMode === 'differential' ? packScan.totalBytes : scan.totalBytes,
             gitRepoCount: scan.gitRepoRelPaths.length,
             gitFsck: gitFsckState,
             verification: verificationKind,
@@ -1063,6 +1258,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           };
           catalog.insertSnapshot(snap);
           createdSnapshots.push(snap);
+          if (actualBackupMode === 'full' && syncedCount > 0) {
+            await saveFullBaselineIndex(
+              {
+                snapshotId: snap.id,
+                archiveFile: snap.archiveFile,
+                sourceGroupId: group.id,
+                machineId: config.machine.machineId,
+                format: snap.format,
+                createdAt: snap.createdAt,
+                contentSha256: scan.contentSha256,
+                fileCount: scan.fileCount,
+                totalBytes: scan.totalBytes,
+              },
+              scan.items,
+              config.machine.stagingPath
+            ).catch(() => {});
+          }
         }
 
         // Handle Restic targets (External HDD / Local / NAS only)
@@ -1643,16 +1855,115 @@ export async function executeSafeRestore(params: {
   const skippedRestoreSymlinks: string[] = [];
 
   try {
-    await extractEncryptedArchive({
-      archivePath: expandUserPath(params.archivePath),
-      destDir: destAbs,
-      passphrase: pass,
-      workDir,
-      onlyPrefix: params.onlyPrefix,
-      sevenZipPath: config.machine.sevenZipPath,
-      liveSourcePathsToProtect: liveSources,
-      onSkippedSymlink: (info) => skippedRestoreSymlinks.push(info.path),
-    });
+    const resolvedArchive = expandUserPath(params.archivePath);
+    const archLeaf = path.basename(resolvedArchive);
+    const manifestStem = archLeaf
+      .replace(/\.part\d{3}$/, '')
+      .replace(/\.(tar\.zst\.bbx|tar\.gz\.bbx|7z\.bbx|bundle\.bbx|7z|tar\.aes)$/, '');
+    const manifestFile = path.join(path.dirname(resolvedArchive), `${manifestStem}.manifest.json`);
+
+    let parsedManifest: SafeManifest | null = null;
+    if (fs.existsSync(manifestFile)) {
+      try {
+        parsedManifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8')) as SafeManifest;
+      } catch {
+        parsedManifest = null;
+      }
+    }
+
+    let mergedDifferential = false;
+    if (parsedManifest?.backupMode === 'differential' && parsedManifest.baseArchiveFile) {
+      let baseArchivePath = path.join(path.dirname(resolvedArchive), parsedManifest.baseArchiveFile);
+      if (!fs.existsSync(baseArchivePath) && parsedManifest.baseSnapshotId) {
+        const lookupCatalog = new BackupCatalog(dirs.catalogDbPath);
+        try {
+          const baseSnap = lookupCatalog
+            .listSnapshots({ sourceGroupId: parsedManifest.sourceGroupId, limit: 100 })
+            .find((s) => s.id === parsedManifest!.baseSnapshotId);
+          for (const c of baseSnap?.copies ?? []) {
+            if (c.status !== 'synced' || !c.mountPath) continue;
+            const candidateA = path.join(c.mountPath, c.relativePath);
+            const candidateB = path.join(c.mountPath, 'Backup-Bridge', c.relativePath);
+            if (fs.existsSync(candidateA)) {
+              baseArchivePath = candidateA;
+              break;
+            }
+            if (fs.existsSync(candidateB)) {
+              baseArchivePath = candidateB;
+              break;
+            }
+          }
+        } finally {
+          lookupCatalog.close();
+        }
+      }
+      if (!fs.existsSync(baseArchivePath)) {
+        throw new Error(
+          `Cannot restore differential snapshot without its Base Full archive "${parsedManifest.baseArchiveFile}". Place the Base Full archive in the same folder or connect the drive holding it.`
+        );
+      }
+
+      // Step 1: Extract Base Full archive first
+      await extractEncryptedArchive({
+        archivePath: baseArchivePath,
+        destDir: destAbs,
+        passphrase: pass,
+        workDir: path.join(workDir, 'base'),
+        onlyPrefix: params.onlyPrefix,
+        sevenZipPath: config.machine.sevenZipPath,
+        liveSourcePathsToProtect: liveSources,
+        onSkippedSymlink: (info) => skippedRestoreSymlinks.push(info.path),
+      });
+
+      // Step 2: Overlay Differential archive on top
+      await extractEncryptedArchive({
+        archivePath: resolvedArchive,
+        destDir: destAbs,
+        passphrase: pass,
+        workDir: path.join(workDir, 'diff'),
+        onlyPrefix: params.onlyPrefix,
+        sevenZipPath: config.machine.sevenZipPath,
+        liveSourcePathsToProtect: liveSources,
+        onSkippedSymlink: (info) => skippedRestoreSymlinks.push(info.path),
+      });
+
+      // Step 3: Apply recorded deletions safely inside destAbs and remove internal diff metadata file
+      const diffMetaOnDisk = path.join(destAbs, DIFF_META_FILENAME);
+      let appliedDeletes = 0;
+      if (fs.existsSync(diffMetaOnDisk)) {
+        try {
+          const diffMeta = JSON.parse(await fsp.readFile(diffMetaOnDisk, 'utf8')) as DiffArchiveMetadata;
+          for (const delRel of diffMeta.deletedPaths ?? []) {
+            if (params.onlyPrefix && delRel !== params.onlyPrefix && !delRel.startsWith(`${params.onlyPrefix}/`)) {
+              continue;
+            }
+            const targetDel = path.resolve(destAbs, delRel);
+            if (targetDel !== path.resolve(destAbs) && isPathInside(targetDel, destAbs)) {
+              await removeDirForceWindowsSafe(targetDel).catch(() => {});
+              appliedDeletes++;
+            }
+          }
+        } catch {
+          // ignore corrupted meta
+        }
+        await fsp.rm(diffMetaOnDisk, { force: true }).catch(() => {});
+      }
+      mergedDifferential = true;
+      warnings.push(
+        `Merged Base Full (${parsedManifest.baseArchiveFile}) + Differential (${archLeaf}) and applied ${appliedDeletes} deletion(s).`
+      );
+    } else {
+      await extractEncryptedArchive({
+        archivePath: resolvedArchive,
+        destDir: destAbs,
+        passphrase: pass,
+        workDir,
+        onlyPrefix: params.onlyPrefix,
+        sevenZipPath: config.machine.sevenZipPath,
+        liveSourcePathsToProtect: liveSources,
+        onSkippedSymlink: (info) => skippedRestoreSymlinks.push(info.path),
+      });
+    }
 
     const restoredScan = await scanSourceRoots([destAbs], {
       useExcludes: false,
@@ -1661,16 +1972,10 @@ export async function executeSafeRestore(params: {
       computeHashes: true,
     });
 
-    // Check companion .manifest.json when performing a full restore
+    // Check companion .manifest.json when performing a full (non-differential) restore
     let manifestChecked = false;
-    const archLeaf = path.basename(params.archivePath);
-    const manifestStem = archLeaf
-      .replace(/\.part\d{3}$/, '')
-      .replace(/\.(tar\.zst\.bbx|tar\.gz\.bbx|7z\.bbx|bundle\.bbx|7z|tar\.aes)$/, '');
-    const manifestFile = path.join(path.dirname(params.archivePath), `${manifestStem}.manifest.json`);
-
-    if (!params.onlyPrefix && fs.existsSync(manifestFile)) {
-      const manifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8')) as SafeManifest;
+    if (!params.onlyPrefix && !mergedDifferential && parsedManifest) {
+      const manifest = parsedManifest;
       if (manifest.contentSha256 && restoredScan.contentSha256 !== manifest.contentSha256) {
         const allFileHashesMatch =
           Array.isArray(manifest.fileSha256) &&
@@ -1684,6 +1989,8 @@ export async function executeSafeRestore(params: {
           throw new Error('Restored content SHA-256 does not match the archive manifest.');
         }
       }
+      manifestChecked = true;
+    } else if (!params.onlyPrefix && mergedDifferential) {
       manifestChecked = true;
     } else if (!params.onlyPrefix) {
       warnings.push('No companion .manifest.json found next to archive — skipped manifest comparison.');

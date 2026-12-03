@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Archive,
   BookOpen,
   CalendarClock, Download,
@@ -10,6 +11,7 @@ import {
   Moon,
   Settings,
   Sun,
+  Terminal,
 } from 'lucide-react';
 import type { AppConfig, LiveRunState } from '@backup-bridge/core';
 import { BackupBridgeLogo } from './components/BrandLogos';
@@ -129,10 +131,11 @@ export const App: React.FC = () => {
   );
 
   const handleRunBackup = useCallback(
-    async (force = false) => {
+    async (opts?: boolean | { sourceGroupIds?: string[]; force?: boolean; backupModeOverride?: 'full' | 'differential' }) => {
       if (!window.backupBridge) return;
+      const runOpts = typeof opts === 'boolean' ? { force: opts } : (opts ?? {});
       try {
-        await window.backupBridge.runBackup({ force });
+        await window.backupBridge.runBackup(runOpts);
         await refresh();
       } catch (err) {
         pushToast('Backup Failed', err instanceof Error ? err.message : String(err), 'error');
@@ -148,9 +151,14 @@ export const App: React.FC = () => {
       const totalFiles = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.fileCount, 0);
       const totalRepos = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.gitRepoCount, 0);
       const excludedDirs = (res.dryRunPreviews ?? []).reduce((s, p) => s + (p.excludedDirCount ?? 0), 0);
+      const diffGroups = (res.dryRunPreviews ?? []).filter((p) => p.backupMode === 'differential');
+      const diffNote =
+        diffGroups.length > 0
+          ? ` · Diff: ${diffGroups.reduce((s, p) => s + (p.diffChangedFiles ?? 0), 0).toLocaleString()} changed file(s)`
+          : '';
       pushToast(
         'Dry Run Passed ✓',
-        `Ready to snapshot ${totalFiles.toLocaleString()} file(s) across ${totalRepos} Git repo(s)${excludedDirs > 0 ? ` (${excludedDirs} rebuildable build/dep folders excluded)` : ''}.`,
+        `Ready to snapshot ${totalFiles.toLocaleString()} file(s) across ${totalRepos} Git repo(s)${diffNote}${excludedDirs > 0 ? ` (${excludedDirs} rebuildable build/dep folders excluded)` : ''}.`,
         'success'
       );
       await refresh();
@@ -176,7 +184,8 @@ export const App: React.FC = () => {
 
   const paletteActions = useMemo<PaletteAction[]>(
     () => [
-      { id: 'run', label: 'Back Up Now', category: 'Action', hint: 'Encrypted snapshot', run: () => void handleRunBackup(false) },
+      { id: 'run', label: 'Back Up Now', category: 'Action', hint: 'Uses each group default', run: () => void handleRunBackup(false) },
+      { id: 'diff', label: 'Run Differential Backup (Changed Files Only)', category: 'Action', hint: 'Fast delta since Base Full', run: () => void handleRunBackup({ backupModeOverride: 'differential' }) },
       { id: 'force', label: 'Force New Snapshot (Ignore Unchanged)', category: 'Action', run: () => void handleRunBackup(true) },
       { id: 'dry', label: 'Run Dry Run Preview', category: 'Action', run: () => void handleDryRun() },
       { id: 'logs', label: 'Toggle Terminal Log Drawer', category: 'View', run: () => setLogsOpen((v) => !v) },
@@ -216,7 +225,20 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {data?.liveState.active && (
+            <button
+              onClick={() => setLogsOpen(true)}
+              className="rounded-md border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-sky-200 flex items-center gap-1.5 max-w-md truncate"
+              title="Open live log drawer to trace this running job"
+            >
+              <Activity className="h-3.5 w-3.5 text-sky-400 animate-pulse shrink-0" />
+              <span className="truncate">
+                {data.liveState.trigger === 'scheduled-os' ? 'Scheduled' : 'Running'} · {data.liveState.stage}: {data.liveState.message}
+              </span>
+              <Terminal className="h-3 w-3 text-sky-300 shrink-0" />
+            </button>
+          )}
           <button
             onClick={() => setPaletteOpen(true)}
             className="rounded-md border border-slate-800 bg-slate-900/70 hover:border-slate-700 px-3 py-1 text-xs font-mono text-slate-400 flex items-center gap-2"
@@ -288,6 +310,7 @@ export const App: React.FC = () => {
                   onDryRun={handleDryRun}
                   onRefresh={refresh}
                   onNavigate={(t) => setTab(t as TabId)}
+                  onOpenLogs={() => setLogsOpen(true)}
                   onToast={pushToast}
                 />
               )}
@@ -303,7 +326,13 @@ export const App: React.FC = () => {
                 />
               )}
               {tab === 'sources' && (
-                <SourcesPage config={data.config} onSaveConfig={handleSaveConfig} onToast={pushToast} />
+                <SourcesPage
+                  config={data.config}
+                  liveActive={data.liveState.active}
+                  onSaveConfig={handleSaveConfig}
+                  onRunGroup={(groupId, mode) => void handleRunBackup({ sourceGroupIds: [groupId], backupModeOverride: mode })}
+                  onToast={pushToast}
+                />
               )}
               {tab === 'destinations' && (
                 <DestinationsPage
@@ -323,6 +352,7 @@ export const App: React.FC = () => {
                   externalSchedules={data.externalSchedules}
                   onSaveConfig={handleSaveConfig}
                   onRefresh={refresh}
+                  onOpenLogs={() => setLogsOpen(true)}
                 />
               )}
               {tab === 'software' && (

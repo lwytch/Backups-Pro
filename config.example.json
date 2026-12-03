@@ -74,6 +74,8 @@
         "description": "Primary active Git repositories",
         "enabled": true,
         "format": "tar-zst-bbx",
+        "backupMode": "full",
+        "fullBackupIntervalDays": 7,
         "backupPreset": "inherit",
         "includeGitHealth": true,
         "excludeDirectories": [],
@@ -140,6 +142,9 @@
         "catchUpOnUnlock": true,
         "skipIfAlreadyBackedUpToday": true,
         "sourceGroupIds": ["git-projects"],
+        "formatOverride": "inherit",
+        "backupModeOverride": "inherit",
+        "destinationIdsOverride": [],
         "maxRuntimeHours": 6
       }
     ],

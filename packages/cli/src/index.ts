@@ -49,6 +49,7 @@ import {
   triggerOsScheduleNow,
   verifyEncryptedArchiveStream,
 } from '@backup-bridge/core';
+import type { BackupFormat, BackupMode } from '@backup-bridge/core';
 import { formatRelativeAge, renderTable } from './format.js';
 
 function getFlag(args: string[], name: string): string | undefined {
@@ -81,8 +82,8 @@ function printHelp(): void {
 Backup Bridge CLI (Headless Cross-Platform Engine)
 
 Usage:
-  backup-bridge run [--groups id1,id2] [--force] [--scheduled] [--schedule-id <id>]
-  backup-bridge dry-run [--groups id1,id2]
+  backup-bridge run [--groups id1,id2] [--format <fmt>] [--mode full|differential] [--destinations d1,d2] [--force] [--scheduled] [--schedule-id <id>]
+  backup-bridge dry-run [--groups id1,id2] [--format <fmt>] [--mode full|differential]
   backup-bridge resume [--id <checkpointId>]
   backup-bridge approvals list | approve <id> | discard <id> [--keep-staging]
   backup-bridge staging list [--sizes] | clear [--all | --path <path>]
@@ -118,6 +119,12 @@ export async function runCli(argv: string[]): Promise<number> {
       const dryRun = cmd === 'dry-run' || hasFlag(allArgs, '--dry-run');
       const groupsRaw = getFlag(allArgs, '--groups') ?? getFlag(allArgs, '--group');
       let sourceGroupIds = groupsRaw ? groupsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+      const destsRaw = getFlag(allArgs, '--destinations') ?? getFlag(allArgs, '--dest');
+      const destinationIdsOverride = destsRaw ? destsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+      const formatOverride = getFlag(allArgs, '--format') as BackupFormat | undefined;
+      const modeRaw = getFlag(allArgs, '--mode');
+      const backupModeOverride: BackupMode | undefined =
+        modeRaw === 'full' || modeRaw === 'differential' ? modeRaw : undefined;
       const scheduled = hasFlag(allArgs, '--scheduled');
       const force = hasFlag(allArgs, '--force');
       const scheduleId = getFlag(allArgs, '--schedule-id');
@@ -136,6 +143,9 @@ export async function runCli(argv: string[]): Promise<number> {
         dryRun,
         force,
         scheduleId,
+        formatOverride,
+        backupModeOverride,
+        destinationIdsOverride,
         onProgress: (state) => {
           if (!jsonMode) {
             process.stderr.write(`[${String(state.percent).padStart(3, ' ')}%] [${state.stage}] ${state.message}\n`);
@@ -151,11 +161,16 @@ export async function runCli(argv: string[]): Promise<number> {
       if (dryRun && result.dryRunPreviews) {
         console.log('\nDry Run Preview (no files written or deleted):');
         for (const p of result.dryRunPreviews) {
-          console.log(`\n  Group: ${p.sourceGroupName} (${p.sourceGroupId})`);
+          console.log(`\n  Group: ${p.sourceGroupName} (${p.sourceGroupId}) · ${p.effectiveFormat ?? 'default'} [${(p.backupMode ?? 'full').toUpperCase()}]`);
           console.log(`  Sources: ${p.sourcePaths.join(', ')}`);
           console.log(
             `  Files: ${p.fileCount} | Dirs: ${p.directoryCount} | Repos: ${p.gitRepoCount} | Size: ${formatBytes(p.totalBytes)}`
           );
+          if (p.backupMode === 'differential' && p.diffChangedFiles !== undefined) {
+            console.log(
+              `  Differential vs ${p.baseArchiveFile ?? 'base'}: ${p.diffChangedFiles} changed/new file(s), ${p.diffDeletedFiles ?? 0} deleted (${formatBytes(p.diffBytes ?? 0)} to pack)`
+            );
+          }
           if (p.excludedDirCount > 0 || p.excludedFileCount > 0) {
             console.log(
               `  Excluded: ${p.excludedDirCount} build/dependency dir(s), ${p.excludedFileCount} file(s) (e.g. ${p.excludedSampleDirs.slice(0, 5).join(', ') || 'none'})`
@@ -259,10 +274,10 @@ export async function runCli(argv: string[]): Promise<number> {
           s.originVolumeLabel ?? s.originVolumeId,
           s.sourceGroupName,
           formatBytes(s.archiveBytes),
-          s.format,
+          `${s.format} [${(s.backupMode ?? 'full').toUpperCase()}]`,
           s.copies.map((c) => `${c.destinationName}:${c.status}`).join(', '),
         ]);
-        console.log(renderTable(['Created', 'Origin Machine', 'Origin Drive', 'Source Group', 'Size', 'Format', 'Stored On'], rows));
+        console.log(renderTable(['Created', 'Origin Machine', 'Origin Drive', 'Source Group', 'Size', 'Method', 'Stored On'], rows));
         return 0;
       } finally {
         catalog.close();

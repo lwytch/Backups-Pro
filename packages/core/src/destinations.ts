@@ -539,7 +539,30 @@ export async function applyRetentionInDirectory(
     }
   }
 
-  const toPrune = selectSnapshotsToPrune([...grouped.values()], policy);
+  const candidatePrune = selectSnapshotsToPrune([...grouped.values()], policy);
+  const pruneStemSet = new Set(candidatePrune.map((e) => e.stem));
+
+  // Protect any Base Full snapshot referenced by a kept Differential snapshot's .manifest.json
+  const protectedBaseStems = new Set<string>();
+  for (const entry of grouped.values()) {
+    if (pruneStemSet.has(entry.stem)) continue;
+    const manifestName = entry.files.find((f) => f.endsWith('.manifest.json'));
+    if (!manifestName) continue;
+    try {
+      const parsed = JSON.parse(await fsp.readFile(path.join(targetDir, manifestName), 'utf8')) as {
+        backupMode?: string;
+        baseArchiveFile?: string;
+      };
+      if (parsed.backupMode === 'differential' && parsed.baseArchiveFile) {
+        const baseStem = getSnapshotStem(parsed.baseArchiveFile);
+        if (baseStem) protectedBaseStems.add(baseStem);
+      }
+    } catch {
+      // ignore unreadable manifest
+    }
+  }
+
+  const toPrune = candidatePrune.filter((e) => !protectedBaseStems.has(e.stem));
   const prunedFiles: string[] = [];
   for (const entry of toPrune) {
     for (const fileName of entry.files) {

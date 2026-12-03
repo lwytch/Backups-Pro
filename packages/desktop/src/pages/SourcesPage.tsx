@@ -6,45 +6,56 @@ import {
   FolderPlus,
   GitBranch,
   Lock,
+  Play,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { AppConfig, BackupFormat, GitRepoHealth } from '@backup-bridge/core';
+import type { AppConfig, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
 import { ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
 
 export const SourcesPage: React.FC<{
   config: AppConfig;
+  liveActive?: boolean;
   onSaveConfig: (next: AppConfig) => Promise<void>;
+  onRunGroup?: (groupId: string, mode?: BackupMode) => void;
   onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, onSaveConfig, onToast }) => {
+}> = ({ config, liveActive = false, onSaveConfig, onRunGroup, onToast }) => {
   const [repos, setRepos] = useState<GitRepoHealth[]>([]);
   const [scanning, setScanning] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupFormat, setNewGroupFormat] = useState<BackupFormat>(config.profile.defaultFormat);
+  const [newGroupMode, setNewGroupMode] = useState<BackupMode>('full');
   const [subfoldersRoot, setSubfoldersRoot] = useState('');
   const [subfolders, setSubfolders] = useState<Array<{ name: string; fullPath: string }>>([]);
 
   const addSourceGroup = async () => {
     const trimmed = newGroupName.trim();
     if (!trimmed) return;
+    const nowIso = new Date().toISOString();
     const id = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `group-${Date.now()}`;
     const next: AppConfig = {
       profile: {
         ...config.profile,
+        updatedAt: nowIso,
         sourceGroups: [
           ...config.profile.sourceGroups,
           {
             id,
             name: trimmed,
             enabled: true,
-            format: config.profile.defaultFormat,
+            format: newGroupFormat,
+            backupMode: newGroupMode,
+            fullBackupIntervalDays: 7,
+            useDefaultExcludes: true,
             includeGitHealth: true,
             excludeDirectories: [],
             excludeFileNames: [],
             destinationIds: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
+            updatedAt: nowIso,
           },
         ],
       },
@@ -55,7 +66,11 @@ export const SourcesPage: React.FC<{
     };
     await onSaveConfig(next);
     setNewGroupName('');
-    onToast('Source Group Created', `Added "${trimmed}". Bind one or more folders below.`, 'success');
+    onToast(
+      'Source Group Created ✓',
+      `Added "${trimmed}" using ${formatBackupMethod(newGroupFormat)} (${newGroupMode === 'differential' ? 'Differential' : 'Full'}). Bind folders below.`,
+      'success'
+    );
   };
 
   const addFolderToGroup = async (groupId: string, picked?: string | null) => {
@@ -184,13 +199,34 @@ export const SourcesPage: React.FC<{
             Organize local project folders or any custom folders into independent backup jobs. Backup Bridge is strictly read-only on your repos.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
-            placeholder="New group (e.g. Prompts & Skills)"
-            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-56"
+            placeholder="New group (e.g. Git Plain Copy)"
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-48"
           />
+          <select
+            value={newGroupFormat}
+            onChange={(e) => setNewGroupFormat(e.target.value as BackupFormat)}
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
+            title="Initial backup method for new group"
+          >
+            <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
+            <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
+            <option value="7z-aes256">Classic 7-Zip (.7z)</option>
+            <option value="plain-copy">Plain File Copy</option>
+            <option value="restic">Restic</option>
+          </select>
+          <select
+            value={newGroupMode}
+            onChange={(e) => setNewGroupMode(e.target.value as BackupMode)}
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
+            title="Full vs Differential mode"
+          >
+            <option value="full">Full</option>
+            <option value="differential">Diff (changes only)</option>
+          </select>
           <button
             onClick={() => void addSourceGroup()}
             className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center gap-1"
@@ -252,10 +288,16 @@ export const SourcesPage: React.FC<{
             <div key={group.id} className="bb-card p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      type="checkbox"
+                      checked={group.enabled}
+                      onChange={(e) => void changeGroup(group.id, { enabled: e.target.checked })}
+                      title="Enable or pause this source group"
+                    />
                     <FolderGit2 className="h-4 w-4 text-sky-400" />
-                    <span className="text-sm font-semibold">{group.name}</span>
-                    <StatusBadge label={group.id} tone="slate" dot={false} />
+                    <span className={`text-sm font-semibold ${group.enabled ? '' : 'line-through text-slate-500'}`}>{group.name}</span>
+                    <StatusBadge label={group.enabled ? (group.backupMode === 'differential' ? 'DIFF' : 'FULL') : 'PAUSED'} tone={!group.enabled ? 'slate' : group.backupMode === 'differential' ? 'sky' : 'emerald'} dot={false} />
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {boundPaths.length} folder(s) bound on {config.machine.machineName}
@@ -286,6 +328,49 @@ export const SourcesPage: React.FC<{
                   )}
                 </div>
               </div>
+
+              {group.format !== 'restic' && (
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <label className="flex items-center gap-2">
+                    <span className="text-slate-300">Backup mode</span>
+                    <select
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px]"
+                      value={group.backupMode ?? 'full'}
+                      onChange={(e) => {
+                        const mode = e.target.value as BackupMode;
+                        void changeGroup(group.id, { backupMode: mode }).then(() =>
+                          onToast(
+                            'Backup Mode Saved ✓',
+                            `${group.name}: ${mode === 'differential' ? 'Differential (changed files since last Full)' : 'Full Snapshot'}.`,
+                            'success'
+                          )
+                        );
+                      }}
+                    >
+                      <option value="full">Full Snapshot (everything)</option>
+                      <option value="differential">Differential (changes only since last Full)</option>
+                    </select>
+                  </label>
+                  {(group.backupMode ?? 'full') === 'differential' && (
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-slate-400">New Full every</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={90}
+                        value={group.fullBackupIntervalDays ?? 7}
+                        onChange={(e) =>
+                          void changeGroup(group.id, {
+                            fullBackupIntervalDays: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-14 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px]"
+                      />
+                      <span className="text-slate-400">days (0 = manual)</span>
+                    </label>
+                  )}
+                </div>
+              )}
 
               {group.format === 'plain-copy' ? (
                 <p className="text-xs text-amber-300">
@@ -439,13 +524,39 @@ export const SourcesPage: React.FC<{
                 )}
               </div>
 
-              <button
-                onClick={() => void addFolderToGroup(group.id)}
-                className="w-full rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 text-xs font-mono text-slate-300 hover:text-sky-300 flex items-center justify-center gap-1.5"
-              >
-                <FolderPlus className="h-3.5 w-3.5" />
-                Add Local Folder to {group.name}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => void addFolderToGroup(group.id)}
+                  className="flex-1 rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 px-2.5 text-xs font-mono text-slate-300 hover:text-sky-300 flex items-center justify-center gap-1.5"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                  Add Folder
+                </button>
+                {onRunGroup && (
+                  <>
+                    <button
+                      disabled={liveActive || !group.enabled || boundPaths.length === 0}
+                      onClick={() => onRunGroup(group.id, 'full')}
+                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1"
+                      title="Run a Full backup of this group right now"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      Run Full
+                    </button>
+                    {group.format !== 'restic' && (
+                      <button
+                        disabled={liveActive || !group.enabled || boundPaths.length === 0}
+                        onClick={() => onRunGroup(group.id, 'differential')}
+                        className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1"
+                        title="Back up only files changed since this group's last Full snapshot"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Run Diff
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           );
         })}

@@ -258,6 +258,9 @@ async function triggerBackupFromMain(opts: {
   sourceGroupIds?: string[];
   force?: boolean;
   dryRun?: boolean;
+  formatOverride?: AppConfig['profile']['defaultFormat'];
+  backupModeOverride?: 'full' | 'differential';
+  destinationIdsOverride?: string[];
 }) {
   return new Promise<BackupExecutionResult>((resolve, reject) => {
     const worker = spawn(process.env.npm_node_execpath || 'node', [path.join(import.meta.dirname, 'backup-worker.js')], {
@@ -290,12 +293,20 @@ function startBackgroundMonitors(): void {
       tray?.setToolTip(`Backup Bridge — ${state.active || state.stage === 'error' ? state.message : 'Idle'}`.slice(0, 120));
 
       const isManualGuiWorker = state.trigger === 'manual-gui';
-      // Job start toast (visible even when minimized to tray)
+      // Job start toast & immediate catalog/log refresh (visible for both manual AND scheduled OS jobs!)
       if (!lastObservedActive && state.active && state.runId && state.runId !== lastObservedRunId) {
+        mainWindow?.webContents.send('bb:catalog-updated');
         const cfg = await loadAppConfig().catch(() => null);
+        const jobName = cfg?.profile.schedules.find((s) => s.id === state.scheduleId)?.name ?? state.sourceGroupName ?? 'Backup job';
         if (cfg?.profile.notifications.toastOnStart && isManualGuiWorker) {
-          const jobName = cfg.profile.schedules.find((s) => s.id === state.scheduleId)?.name ?? state.sourceGroupName ?? 'Backup job';
           showDesktopToast('Backup Bridge — Job Started', `${jobName}: ${state.message}`, 'info');
+        } else if (!isManualGuiWorker) {
+          mainWindow?.webContents.send('bb:toast', {
+            title: `Scheduled Job Running — ${jobName}`,
+            body: 'Running silently in background. Click "Live Log" in the top bar to trace live progress.',
+            severity: 'info',
+            ts: new Date().toISOString(),
+          });
         }
       }
 
@@ -480,18 +491,34 @@ function registerIpcHandlers(): void {
     return { ok: true, config: await loadAppConfig() };
   });
 
-  ipcMain.handle('bb:run-backup', async (_ev, opts: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) => {
-    const res = await triggerBackupFromMain({
-      trigger: 'manual-gui',
-      sourceGroupIds: opts?.sourceGroupIds,
-      force: opts?.force,
-      dryRun: opts?.dryRun,
-    });
-    if (!opts?.dryRun) {
-      mainWindow?.webContents.send('bb:catalog-updated');
+  ipcMain.handle(
+    'bb:run-backup',
+    async (
+      _ev,
+      opts: {
+        sourceGroupIds?: string[];
+        force?: boolean;
+        dryRun?: boolean;
+        formatOverride?: AppConfig['profile']['defaultFormat'];
+        backupModeOverride?: 'full' | 'differential';
+        destinationIdsOverride?: string[];
+      }
+    ) => {
+      const res = await triggerBackupFromMain({
+        trigger: 'manual-gui',
+        sourceGroupIds: opts?.sourceGroupIds,
+        force: opts?.force,
+        dryRun: opts?.dryRun,
+        formatOverride: opts?.formatOverride,
+        backupModeOverride: opts?.backupModeOverride,
+        destinationIdsOverride: opts?.destinationIdsOverride,
+      });
+      if (!opts?.dryRun) {
+        mainWindow?.webContents.send('bb:catalog-updated');
+      }
+      return res;
     }
-    return res;
-  });
+  );
 
   ipcMain.handle('bb:detect-destinations', async () => {
     return detectAvailableDestinations();

@@ -60,8 +60,8 @@ export const HelpPage: React.FC<{
         title: 'Backup Formats, Presets & Why Backup Size Is Smaller Than Disk Size',
         category: 'Backups',
         icon: <ShieldCheck className="h-4 w-4 text-emerald-400" />,
-        keywords: 'size 6gb 20gb missing exclusions node_modules target dist build venv plain copy tar zst bbx 7z',
-        summary: 'Understand AEAD encryption, Plain File Copy, and default rebuildable-folder exclusions.',
+        keywords: 'size 6gb 20gb missing exclusions node_modules target dist build venv plain copy tar zst bbx 7z differential diff full incremental baseline',
+        summary: 'Understand AEAD encryption, Plain File Copy, Full vs Differential mode, and default rebuildable-folder exclusions.',
         items: [
           {
             heading: 'Why a 20+ GB Dev Folder Often Backs Up as ~6 GB',
@@ -70,6 +70,10 @@ export const HelpPage: React.FC<{
           {
             heading: 'Supported Backup Formats',
             body: '• AEAD .tar.zst.bbx (Default): Pure Node.js PAX tar + Zstd compression + scrypt + AES-256-GCM authenticated chunks. Zero external dependencies, preserves Linux permissions and symlinks even on exFAT drives, supports split volumes (e.g. 500 MB for iCloud Drive), and works identically on Windows and Linux.\n• AEAD .7z.bbx / Classic .7z: Uses 7-Zip for compression (wrapped in AEAD for zero CLI passphrase leaks).\n• Plain File Copy (Unencrypted): Writes a dated, readable folder directly onto Local, USB, or NAS storage (blocked on cloud sync folders). Verified byte-for-byte before publishing. On exFAT/FAT32 drives (which do not support symlinks or npm workspace junctions), all regular files are still copied and 100% SHA-256 verified while unsupported symlinks are skipped with a clear warning.\n• Restic (Opt-In): Encrypted deduplicated snapshots for Local/USB/NAS only (hard-blocked on desktop cloud sync folders to prevent chunk corruption; disabled by default under Tool Security).',
+          },
+          {
+            heading: 'Full vs Differential (Changed Files Since Last Full) Mode',
+            body: 'Every Source Group and Automatic Job supports both Full and Differential mode:\n• Full Snapshot (Default): Self-contained complete archive or folder — fastest to restore standalone.\n• Differential (Changed Files Only): Compares the live scan against the local Base Full baseline index (stored in LocalAppData/XDG state/baselines/) and packs ONLY files added or modified since the last Full snapshot, plus an encrypted `.backup-bridge-diff.json` record of deleted paths (deleted filenames are never leaked in plaintext `.manifest.json`).\n• Automatic Full Refresh & Safety: If no matching Base Full baseline exists yet, or if the Base Full is older than your configured interval (default 7 days), Backup Bridge automatically creates a fresh Base Full first. Retention pruning automatically protects any Base Full archive referenced by a kept Differential snapshot, and clicking Restore... on a Differential encrypted archive automatically extracts the Base Full first, overlays the Differential archive, applies deletions, and runs `git fsck` on the merged tree.',
           },
           {
             heading: 'Verification Modes (Balanced vs Thorough / Paranoid)',
@@ -182,12 +186,12 @@ export const HelpPage: React.FC<{
         title: 'Automatic Jobs, System Tray & Windows / Linux Toast Notifications',
         category: 'Automation',
         icon: <CalendarClock className="h-4 w-4 text-sky-400" />,
-        keywords: 'schedule task scheduler systemd cron tray startup login toast notification popup checkbox',
-        summary: 'Set up reliable background schedules and OS popups on both Windows 11 and Linux.',
+        keywords: 'schedule task scheduler systemd cron tray startup login toast notification popup checkbox command prompt cmd silent hidden trace live log override',
+        summary: 'Set up reliable silent background schedules, per-job method/mode/destination overrides, live in-app tracing, and OS popups on both Windows 11 and Linux.',
         items: [
           {
-            heading: 'Automatic Jobs Run Without the Desktop Window Open',
-            body: 'In Automatic jobs, after editing jobs or toggling Enabled, click "Save & apply jobs" to register them with Windows Task Scheduler (Daily/Weekly + Logon + Unlock catch-up + 3x retry) or Linux `systemd --user` timers (`Persistent=true` + `OnBootSec=2min`, with `cron` fallback). Background jobs invoke the standalone Node CLI directly.',
+            heading: 'Silent Automatic Jobs, Per-Job Overrides & Live In-App Tracing',
+            body: 'In Automatic jobs, each schedule can either follow each Source Group’s default settings OR explicitly override the Backup Method (AEAD .tar.zst.bbx, 7-Zip AEAD, Plain File Copy, etc.), Backup Mode (Full vs Differential), Source Groups (clickable checkboxes), and Target Destinations. Click "Save & apply jobs" to register them with Windows Task Scheduler (Daily/Weekly + Logon + Unlock catch-up + 3x retry) or Linux `systemd --user` timers (`Persistent=true` + `OnBootSec=2min`, with `cron` fallback). On Windows, scheduled tasks launch through a silent `wscript.exe` background wrapper (`state/run-scheduled-hidden.vbs`) so NO black Command Prompt window pops up — instead, whenever a scheduled or manual job is active, a live status pill appears in the app Top Bar (and on Dashboard / Automatic jobs) with a one-click "Watch Live Log" button to trace every stage in real time.',
           },
           {
             heading: 'Start in Tray on Sign-In & Native OS Popups (Windows & Linux)',
@@ -206,7 +210,7 @@ export const HelpPage: React.FC<{
           {
             heading: 'Safe Restore Rules',
             body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via Restore & Vault -> Restore Wizard (supports browsing contents and single-repo selective restore) or CLI, verify files, and then move them across.',
-            code: `npm run cli -- doctor\nnpm run cli -- dry-run\nnpm run cli -- run\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
+            code: `npm run cli -- doctor\nnpm run cli -- dry-run [--mode full|differential] [--format tar-zst-bbx|7z-bbx|plain-copy]\nnpm run cli -- run [--mode full|differential] [--format <fmt>] [--destinations <id1,id2>]\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
           },
         ],
       },

@@ -58,7 +58,14 @@ export interface UiToast {
 export interface BackupBridgeApi {
   getBootstrap: () => Promise<BootstrapPayload>;
   saveConfig: (config: AppConfig) => Promise<{ ok: boolean; config?: AppConfig }>;
-  runBackup: (opts?: { sourceGroupIds?: string[]; force?: boolean; dryRun?: boolean }) => Promise<BackupExecutionResult>;
+  runBackup: (opts?: {
+    sourceGroupIds?: string[];
+    force?: boolean;
+    dryRun?: boolean;
+    formatOverride?: AppConfig['profile']['defaultFormat'];
+    backupModeOverride?: 'full' | 'differential';
+    destinationIdsOverride?: string[];
+  }) => Promise<BackupExecutionResult>;
   detectDestinations: () => Promise<DetectedDestination[]>;
   registerDrive: (mountPoint: string, friendlyName: string) => Promise<ExternalDriveRegistryEntry>;
   scanReposHealth: (runFsck?: boolean) => Promise<{ gitFound: boolean; repos: GitRepoHealth[] }>;

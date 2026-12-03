@@ -37,6 +37,12 @@ export class BackupCatalog {
       if (!this.db.prepare('PRAGMA table_info(runs)').all().some(col => col.name === 'schedule_id')) {
         this.db.exec('ALTER TABLE runs ADD COLUMN schedule_id TEXT');
       }
+      const snapCols = new Set(this.db.prepare('PRAGMA table_info(snapshots)').all().map(col => String(col.name)));
+      if (!snapCols.has('backup_mode')) this.db.exec("ALTER TABLE snapshots ADD COLUMN backup_mode TEXT DEFAULT 'full'");
+      if (!snapCols.has('base_snapshot_id')) this.db.exec('ALTER TABLE snapshots ADD COLUMN base_snapshot_id TEXT');
+      if (!snapCols.has('base_archive_file')) this.db.exec('ALTER TABLE snapshots ADD COLUMN base_archive_file TEXT');
+      if (!snapCols.has('changed_file_count')) this.db.exec('ALTER TABLE snapshots ADD COLUMN changed_file_count INTEGER');
+      if (!snapCols.has('deleted_file_count')) this.db.exec('ALTER TABLE snapshots ADD COLUMN deleted_file_count INTEGER');
       this.db.exec('COMMIT');
     } catch (err) { this.db.exec('ROLLBACK'); this.db.close(); throw err; }
   }
@@ -85,7 +91,12 @@ export class BackupCatalog {
         git_repo_count INTEGER NOT NULL,
         git_fsck TEXT NOT NULL,
         verification TEXT NOT NULL,
-        status TEXT NOT NULL
+        status TEXT NOT NULL,
+        backup_mode TEXT DEFAULT 'full',
+        base_snapshot_id TEXT,
+        base_archive_file TEXT,
+        changed_file_count INTEGER,
+        deleted_file_count INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS destination_copies (
@@ -231,8 +242,9 @@ export class BackupCatalog {
         id, run_id, created_at, machine_id, machine_name, os, origin_volume_id, origin_volume_label,
         origin_paths, source_group_id, source_group_name, format, encryption, key_id, archive_file,
         split_parts, archive_bytes, archive_sha256, content_sha256, file_count, directory_count,
-        symlink_count, total_bytes, git_repo_count, git_fsck, verification, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        symlink_count, total_bytes, git_repo_count, git_fsck, verification, status,
+        backup_mode, base_snapshot_id, base_archive_file, changed_file_count, deleted_file_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       snap.id,
@@ -261,7 +273,12 @@ export class BackupCatalog {
       snap.gitRepoCount,
       snap.gitFsck,
       snap.verification,
-      snap.status
+      snap.status,
+      snap.backupMode ?? 'full',
+      snap.baseSnapshotId ?? null,
+      snap.baseArchiveFile ?? null,
+      snap.changedFileCount ?? null,
+      snap.deletedFileCount ?? null
     );
     for (const copy of snap.copies) {
       this.upsertDestinationCopy(copy);
@@ -371,9 +388,40 @@ export class BackupCatalog {
         gitFsck: String(r.git_fsck) as SnapshotRecord['gitFsck'],
         verification: String(r.verification) as SnapshotRecord['verification'],
         status: String(r.status) as SnapshotRecord['status'],
+        backupMode: (r.backup_mode ? String(r.backup_mode) : 'full') as SnapshotRecord['backupMode'],
+        baseSnapshotId: r.base_snapshot_id ? String(r.base_snapshot_id) : undefined,
+        baseArchiveFile: r.base_archive_file ? String(r.base_archive_file) : undefined,
+        changedFileCount: r.changed_file_count !== null && r.changed_file_count !== undefined ? Number(r.changed_file_count) : undefined,
+        deletedFileCount: r.deleted_file_count !== null && r.deleted_file_count !== undefined ? Number(r.deleted_file_count) : undefined,
         copies,
       };
     });
+  }
+
+  getLatestFullSnapshotForGroup(
+    sourceGroupId: string,
+    machineId?: string,
+    format?: SnapshotRecord['format']
+  ): SnapshotRecord | null {
+    const clauses = [
+      'source_group_id = ?',
+      "(backup_mode IS NULL OR backup_mode = 'full')",
+      "status IN ('success', 'warning')",
+    ];
+    const params: string[] = [sourceGroupId];
+    if (machineId) {
+      clauses.push('machine_id = ?');
+      params.push(machineId);
+    }
+    if (format) {
+      clauses.push('format = ?');
+      params.push(format);
+    }
+    const row = this.db
+      .prepare(`SELECT id FROM snapshots WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 1`)
+      .get(...params) as { id: string } | undefined;
+    if (!row) return null;
+    return this.listSnapshots({ sourceGroupId, limit: 50 }).find((s) => s.id === row.id) ?? null;
   }
 
   getLatestSnapshotForGroup(sourceGroupId: string, machineId?: string): SnapshotRecord | null {

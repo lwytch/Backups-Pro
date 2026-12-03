@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileAsync } from './process.js';
-import { getPlatformOS, sanitizeSlug, writeFileAtomic } from './paths.js';
+import { ensureAppDirectories, getPlatformOS, resolveAppDirectories, sanitizeSlug, writeFileAtomic } from './paths.js';
 import type { ExternalScheduleInfo, ScheduleConfig } from './types.js';
 
 
@@ -79,7 +79,10 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
             issues.push(`Last Windows Task Scheduler run exited with code ${lastResult}.`);
           }
           if (expectedCliPath && isManaged && !cmd.toLowerCase().includes(path.resolve(expectedCliPath).toLowerCase())) {
-            issues.push('Task command path differs from current Backup Bridge CLI path (click Repair Schedule).');
+            issues.push('Task command path differs from current Backup Bridge CLI path (click Save & apply jobs).');
+          }
+          if (isManaged && !String(row.execute ?? '').toLowerCase().includes('wscript')) {
+            issues.push('Task launches a visible console window — click "Save & apply jobs" to switch to silent background mode.');
           }
 
           out.push({
@@ -177,13 +180,41 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
  * - Linux: `systemd --user` timers with `Persistent=true` + `OnBootSec=2min` (or `cron` + `@reboot` fallback).
  */
 export function validateSchedule(job: ScheduleConfig): void {
+  const validFormats = new Set(['inherit', 'tar-zst-bbx', '7z-bbx', '7z-aes256', 'restic', 'plain-copy', 'encrypted-mirror', 'git-bundle-bbx']);
+  const validModes = new Set(['inherit', 'full', 'differential']);
   if (!/^[a-zA-Z0-9_-]{1,32}$/.test(job.id) || !job.name.trim() || /[\r\n\0]/.test(job.name) ||
       !['daily', 'weekly'].includes(job.cadence) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(job.time) ||
       !Number.isInteger(job.maxRuntimeHours) || job.maxRuntimeHours < 1 || job.maxRuntimeHours > 168 ||
       (job.dayOfWeek !== undefined && (!Number.isInteger(job.dayOfWeek) || job.dayOfWeek < 0 || job.dayOfWeek > 6)) ||
+      (job.formatOverride !== undefined && !validFormats.has(job.formatOverride)) ||
+      (job.backupModeOverride !== undefined && !validModes.has(job.backupModeOverride)) ||
+      (job.destinationIdsOverride !== undefined && (!Array.isArray(job.destinationIdsOverride) || job.destinationIdsOverride.some(id => !/^[a-zA-Z0-9_-]+$/.test(id)))) ||
       !Array.isArray(job.sourceGroupIds) || job.sourceGroupIds.some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
     throw new Error(`Invalid automatic job settings for "${job.name}". Check its time, groups and runtime limit.`);
   }
+}
+
+async function ensureWindowsHiddenLauncherScript(): Promise<string> {
+  const dirs = resolveAppDirectories();
+  await ensureAppDirectories(dirs);
+  const vbsPath = path.join(dirs.stateDir, 'run-scheduled-hidden.vbs');
+  const script = [
+    "' Backup Bridge silent Windows Task Scheduler launcher (zero console window flash)",
+    'Option Explicit',
+    'Dim sh, args, i, cmd, rc',
+    'Set sh = CreateObject("WScript.Shell")',
+    'Set args = WScript.Arguments',
+    'If args.Count < 1 Then WScript.Quit 2',
+    'cmd = """" & Replace(args(0), """", """""") & """"',
+    'For i = 1 To args.Count - 1',
+    '  cmd = cmd & " """ & Replace(args(i), """", """""") & """"',
+    'Next',
+    'rc = sh.Run(cmd, 0, True)',
+    'WScript.Quit rc',
+    '',
+  ].join('\r\n');
+  await writeFileAtomic(vbsPath, script);
+  return vbsPath;
 }
 
 export async function syncSchedulesToOs(
@@ -200,6 +231,8 @@ export async function syncSchedulesToOs(
   const notes: string[] = [];
 
   if (platform === 'windows') {
+    const hiddenLauncherVbs = await ensureWindowsHiddenLauncherScript();
+    const wscriptBin = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
     for (const sched of schedules) {
       const taskName = getWindowsTaskName(sched.id);
       if (!sched.enabled) {
@@ -212,7 +245,7 @@ export async function syncSchedulesToOs(
       }
 
       const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
-      const args = `"${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
+      const args = `//B //NoLogo "${hiddenLauncherVbs}" "${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
       const daysMap = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       const dayName = daysMap[sched.dayOfWeek ?? 0] ?? 'Sunday';
       const primaryTrigger =
@@ -222,7 +255,7 @@ export async function syncSchedulesToOs(
 
       const psScript = `
         $ErrorActionPreference = 'Stop'
-        $action = New-ScheduledTaskAction -Execute $env:BB_NODE -Argument $env:BB_ARGS
+        $action = New-ScheduledTaskAction -Execute $env:BB_EXEC -Argument $env:BB_ARGS
         $triggers = @()
         $triggers += (${primaryTrigger})
         if ($env:BB_LOGON -eq '1') {
@@ -249,7 +282,7 @@ export async function syncSchedulesToOs(
           -RestartInterval (New-TimeSpan -Minutes 15) \`
           -ExecutionTimeLimit (New-TimeSpan -Hours ${Math.max(1, sched.maxRuntimeHours || 6)})
         $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backup Bridge encrypted snapshot schedule (miss-proof logon & unlock catch-up)' -Force | Out-Null
+        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backup Bridge silent background snapshot schedule (traceable in Backup Bridge GUI & tray)' -Force | Out-Null
       `;
       await execFileAsync(
         'powershell.exe',
@@ -258,7 +291,7 @@ export async function syncSchedulesToOs(
           timeout: 15_000,
           env: {
             ...process.env,
-            BB_NODE: nodeBin,
+            BB_EXEC: wscriptBin,
             BB_ARGS: args,
             BB_TASK: taskName,
             BB_LOGON: sched.catchUpOnLogon ? '1' : '0',
@@ -268,7 +301,7 @@ export async function syncSchedulesToOs(
       );
       synced.push(taskName);
     }
-    notes.push('Registered Windows Task Scheduler tasks with Daily/Weekly + Logon + Workstation Unlock catch-up + 3x retry.');
+    notes.push('Registered silent Windows Task Scheduler tasks (hidden background execution, live-traceable in Backup Bridge app & tray).');
     return { synced, engine: 'windows-task-scheduler', notes };
   }
 

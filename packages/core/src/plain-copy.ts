@@ -5,7 +5,8 @@ import path from 'node:path';
 import { copyScannedTree, normalizeSymlinkTarget } from './copy-tree.js';
 import { sha256File } from './crypto.js';
 import type { ResolvedDestinationTarget } from './destinations.js';
-import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath } from './paths.js';
+import { DIFF_META_FILENAME, type DiffArchiveMetadata } from './diff.js';
+import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath, writeFileAtomic } from './paths.js';
 import { scanSourceRoots, type TreeScanResult } from './scanner.js';
 import { savePendingApproval } from './staging.js';
 import type {
@@ -101,6 +102,15 @@ export async function checkPlainDestination(
   }
 }
 
+export interface PlainCopyDiffContext {
+  baseSnapshotId: string;
+  baseArchiveFile: string;
+  addedCount: number;
+  modifiedCount: number;
+  deletedPaths: string[];
+  fullContentSha256: string;
+}
+
 export async function copyPlainSnapshot(params: {
   config: AppConfig;
   group: SourceGroupConfig;
@@ -109,15 +119,17 @@ export async function copyPlainSnapshot(params: {
   scan: TreeScanResult;
   runId: string;
   warnings: string[];
+  diffContext?: PlainCopyDiffContext;
   onProgress: (message: string) => Promise<void>;
 }): Promise<{ snapshot: SnapshotRecord; pendingApprovals: PendingApprovalRecord[] }> {
-  const { config, group, roots, targets, scan, runId, warnings, onProgress } = params;
+  const { config, group, roots, targets, scan, runId, warnings, diffContext, onProgress } = params;
   const pendingApprovals: PendingApprovalRecord[] = [];
   const policy = config.profile.liveChangePolicy ?? 'ask-approval';
   const maxLive = Math.max(0, config.profile.maxLiveChangedFiles ?? 25);
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const folderName = `files-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}`;
+  const folderPrefix = diffContext ? 'diff' : 'files';
+  const folderName = `${folderPrefix}-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}`;
   const snapshot: SnapshotRecord = {
     id,
     runId,
@@ -130,13 +142,18 @@ export async function copyPlainSnapshot(params: {
     sourceGroupId: group.id,
     sourceGroupName: group.name,
     format: 'plain-copy',
+    backupMode: diffContext ? 'differential' : 'full',
+    baseSnapshotId: diffContext?.baseSnapshotId,
+    baseArchiveFile: diffContext?.baseArchiveFile,
+    changedFileCount: diffContext ? diffContext.addedCount + diffContext.modifiedCount : undefined,
+    deletedFileCount: diffContext ? diffContext.deletedPaths.length : undefined,
     encryption: 'none',
     keyId: '',
     archiveFile: folderName,
     splitParts: [],
     archiveBytes: scan.totalBytes,
     archiveSha256: '',
-    contentSha256: scan.contentSha256,
+    contentSha256: diffContext ? diffContext.fullContentSha256 : scan.contentSha256,
     fileCount: scan.fileCount,
     directoryCount: scan.directoryCount,
     symlinkCount: scan.symlinkCount,
@@ -172,6 +189,7 @@ export async function copyPlainSnapshot(params: {
         throw new Error('Insufficient free space on destination');
       }
       await fs.mkdir(resumeDir, { recursive: true });
+      await fs.rm(path.join(resumeDir, DIFF_META_FILENAME), { force: true }).catch(() => {});
       const destPath = path.join(target.targetDir, folderName);
       await onProgress(
         resuming
@@ -330,6 +348,21 @@ export async function copyPlainSnapshot(params: {
             `Copied folder failed content verification (${missing} missing, ${unexplainedChanged + liveChangedFiles.length} changed, ${verifiedByPath.size} extra, ${verified.unreadable.length} unreadable).${liveHint} Examples: ${examples.join(' | ')}`,
           );
         }
+      }
+      if (diffContext) {
+        const diffMeta: DiffArchiveMetadata = {
+          schemaVersion: 1,
+          backupMode: 'differential',
+          baseSnapshotId: diffContext.baseSnapshotId,
+          baseArchiveFile: diffContext.baseArchiveFile,
+          sourceGroupId: group.id,
+          sourceGroupName: group.name,
+          createdAt,
+          addedCount: diffContext.addedCount,
+          modifiedCount: diffContext.modifiedCount,
+          deletedPaths: diffContext.deletedPaths,
+        };
+        await writeFileAtomic(path.join(resumeDir, DIFF_META_FILENAME), `${JSON.stringify(diffMeta, null, 2)}\n`);
       }
       await fs.rename(resumeDir, destPath);
       copy.mountPath = target.targetDir;

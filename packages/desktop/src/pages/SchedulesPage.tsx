@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { Terminal } from 'lucide-react';
 import type {
   AppConfig,
+  BackupFormat,
+  BackupMode,
   BackupRunRecord,
   ExternalScheduleInfo,
   LiveRunState,
   NotificationSettings,
   ScheduleConfig,
 } from '@backup-bridge/core';
+import { ProviderLogo } from '../components/BrandLogos';
 import { StatusBadge } from '../components/StatusBadge';
+import { formatBackupMethod } from '../types/bridge';
 
 const field = 'rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
 const button = 'rounded border border-slate-600 px-3 py-1.5 text-xs hover:bg-slate-800 disabled:opacity-40';
@@ -29,6 +34,7 @@ export function SchedulesPage({
   runs,
   onSaveConfig,
   onRefresh,
+  onOpenLogs,
 }: {
   config: AppConfig;
   externalSchedules: ExternalScheduleInfo[];
@@ -36,6 +42,7 @@ export function SchedulesPage({
   runs: BackupRunRecord[];
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onOpenLogs?: () => void;
 }) {
   const [jobs, setJobs] = useState(config.profile.schedules);
   const [tasks, setTasks] = useState(externalSchedules);
@@ -86,6 +93,9 @@ export function SchedulesPage({
         time: '01:30',
         dayOfWeek: 0,
         sourceGroupIds: [],
+        formatOverride: 'inherit',
+        backupModeOverride: 'inherit',
+        destinationIdsOverride: [],
         catchUpOnLogon: false,
         catchUpOnUnlock: false,
         skipIfAlreadyBackedUpToday: true,
@@ -126,8 +136,8 @@ export function SchedulesPage({
           <h1 className="text-lg font-semibold">Automatic jobs</h1>
           <p className="text-xs text-slate-400">
             {windows
-              ? 'Windows Task Scheduler runs saved jobs while you are signed in, even with Backup Bridge closed.'
-              : 'systemd user timers or cron run saved jobs independently of the desktop window.'}
+              ? 'Windows Task Scheduler runs saved jobs silently in the background (no Command Prompt popup) while you are signed in, live-traceable right inside Backup Bridge.'
+              : 'systemd user timers or cron run saved jobs silently in the background, live-traceable right inside Backup Bridge.'}
           </p>
         </div>
         <div className="flex gap-2">
@@ -155,9 +165,17 @@ export function SchedulesPage({
         </p>
       )}
       <div className="bb-card p-4">
-        <h2 className="font-semibold">{liveState.active ? 'Running now' : 'No backup running'}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">{liveState.active ? 'Running now (live traceable)' : 'No backup running'}</h2>
+          {onOpenLogs && (
+            <button className={button + ' flex items-center gap-1.5'} onClick={onOpenLogs}>
+              <Terminal className="h-3.5 w-3.5 text-sky-400" />
+              {liveState.active ? 'Watch Live Log' : 'Open Logs'}
+            </button>
+          )}
+        </div>
         {liveState.active && (
-          <p className="text-sm">
+          <p className="text-sm mt-1">
             {jobs.find((j) => j.id === liveState.scheduleId)?.name ?? liveState.trigger} · {liveState.stage} ·{' '}
             {liveState.message}
           </p>
@@ -272,24 +290,160 @@ export function SchedulesPage({
                 />
               </label>
             </div>
-            <label className="block text-xs">
-              Source groups{' '}
-              <select
-                multiple
-                className={field + ' block mt-1 w-full'}
-                value={job.sourceGroupIds}
-                onChange={(e) =>
-                  edit(job.id, { sourceGroupIds: Array.from(e.target.selectedOptions, (x) => x.value) })
-                }
-              >
-                {config.profile.sourceGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <span className="text-slate-400">An empty selection includes all enabled groups.</span>
-            </label>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-300 font-medium block">Backup method for this job</span>
+                <select
+                  className={field + ' w-full font-mono text-[11px]'}
+                  value={job.formatOverride ?? 'inherit'}
+                  onChange={(e) =>
+                    edit(job.id, { formatOverride: e.target.value as BackupFormat | 'inherit' })
+                  }
+                >
+                  <option value="inherit">Use each source group&apos;s method (Inherit)</option>
+                  <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
+                  <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
+                  <option value="7z-aes256">Classic 7-Zip AES-256 (.7z)</option>
+                  <option value="plain-copy">Plain File Copy (Unencrypted)</option>
+                  <option value="restic">Restic (Local/USB/NAS only)</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-300 font-medium block">Backup mode for this job</span>
+                <select
+                  className={field + ' w-full font-mono text-[11px]'}
+                  value={job.backupModeOverride ?? 'inherit'}
+                  onChange={(e) =>
+                    edit(job.id, { backupModeOverride: e.target.value as BackupMode | 'inherit' })
+                  }
+                >
+                  <option value="inherit">Use each source group&apos;s mode (Inherit)</option>
+                  <option value="full">Full Snapshot (all scanned files)</option>
+                  <option value="differential">Differential (only changes since last Full)</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-slate-300">
+                  Source groups{' '}
+                  <span className="text-slate-400 font-normal">
+                    ({job.sourceGroupIds.length === 0 ? 'All enabled groups' : `${job.sourceGroupIds.length} selected`})
+                  </span>
+                </span>
+                {job.sourceGroupIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => edit(job.id, { sourceGroupIds: [] })}
+                    className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+                  >
+                    Use all enabled
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {config.profile.sourceGroups.map((g) => {
+                  const isAutoGroups = job.sourceGroupIds.length === 0;
+                  const checked = isAutoGroups ? g.enabled : job.sourceGroupIds.includes(g.id);
+                  const effFmt =
+                    job.formatOverride && job.formatOverride !== 'inherit' ? job.formatOverride : g.format;
+                  const effMode =
+                    job.backupModeOverride && job.backupModeOverride !== 'inherit'
+                      ? job.backupModeOverride
+                      : (g.backupMode ?? 'full');
+                  return (
+                    <label
+                      key={g.id}
+                      className={`bb-elevated rounded-md px-2.5 py-2 flex items-start gap-2 cursor-pointer border ${
+                        checked ? 'border-sky-500/45 bg-sky-500/10' : 'border-slate-800/80 opacity-75'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const enabledIds = config.profile.sourceGroups.filter((x) => x.enabled).map((x) => x.id);
+                          const current = isAutoGroups ? enabledIds : job.sourceGroupIds;
+                          const next = current.includes(g.id)
+                            ? current.filter((id) => id !== g.id)
+                            : [...current, g.id];
+                          edit(job.id, { sourceGroupIds: next });
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-200 truncate">{g.name}</div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          {formatBackupMethod(effFmt)} · {effMode.toUpperCase()} ·{' '}
+                          {g.useDefaultExcludes !== false ? 'Excludes ON' : 'All files'}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {config.profile.destinations.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-slate-300">
+                    Destination override{' '}
+                    <span className="text-slate-400 font-normal">
+                      ({!job.destinationIdsOverride?.length ? 'Using each group’s destinations' : `${job.destinationIdsOverride.length} destination(s) pinned for this job`})
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        edit(job.id, {
+                          destinationIdsOverride: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
+                        })
+                      }
+                      className="text-slate-300 hover:text-sky-300"
+                    >
+                      Select all
+                    </button>
+                    {Boolean(job.destinationIdsOverride?.length) && (
+                      <button
+                        type="button"
+                        onClick={() => edit(job.id, { destinationIdsOverride: [] })}
+                        className="text-sky-400 hover:text-sky-300"
+                      >
+                        Inherit from group
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                  {config.profile.destinations.map((d) => {
+                    const hasOverride = Boolean(job.destinationIdsOverride?.length);
+                    const checked = hasOverride ? job.destinationIdsOverride!.includes(d.id) : false;
+                    return (
+                      <label
+                        key={d.id}
+                        className={`bb-elevated rounded-md px-2.5 py-1.5 flex items-center gap-2 cursor-pointer border ${
+                          checked ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-slate-800/80 opacity-80'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const cur = job.destinationIdsOverride ?? [];
+                            const next = cur.includes(d.id) ? cur.filter((id) => id !== d.id) : [...cur, d.id];
+                            edit(job.id, { destinationIdsOverride: next });
+                          }}
+                        />
+                        <ProviderLogo type={d.type} connected={d.enabled} className="h-3.5 w-3.5 shrink-0" />
+                        <span className="text-[11px] truncate text-slate-200">{d.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-3 text-xs">
               {(
                 [

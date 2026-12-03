@@ -32,7 +32,7 @@ export const BackupsPage: React.FC<{
     return snapshots.filter((s) => {
       if (machineFilter !== 'ALL' && s.machineName !== machineFilter) return false;
       if (!q) return true;
-      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
+      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${s.backupMode ?? 'full'} ${s.baseArchiveFile ?? ''} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
         .toLowerCase()
         .includes(q);
     });
@@ -127,11 +127,18 @@ export const BackupsPage: React.FC<{
                           </div>
                         </td>
                         <td className="px-3.5 py-3 whitespace-nowrap">
-                          <StatusBadge
-                            label={formatBackupMethod(s.format)}
-                            tone={s.format === 'plain-copy' ? 'amber' : 'violet'}
-                            dot={false}
-                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge
+                              label={formatBackupMethod(s.format)}
+                              tone={s.format === 'plain-copy' ? 'amber' : 'violet'}
+                              dot={false}
+                            />
+                            <StatusBadge
+                              label={s.backupMode === 'differential' ? 'DIFF' : 'FULL'}
+                              tone={s.backupMode === 'differential' ? 'sky' : 'slate'}
+                              dot={false}
+                            />
+                          </div>
                         </td>
                         <td className="px-3.5 py-3">
                           <div className="flex flex-wrap gap-1.5">
@@ -224,6 +231,30 @@ export const BackupsPage: React.FC<{
                   <span className="text-slate-400">Backup Method</span>
                   <span className="text-sky-300 font-semibold text-right">{formatBackupMethod(selected.format)}</span>
                 </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Backup Mode</span>
+                  <span className={selected.backupMode === 'differential' ? 'text-sky-300 font-semibold text-right' : 'text-slate-200 text-right'}>
+                    {selected.backupMode === 'differential' ? 'Differential (Changed Files Only)' : 'Full Snapshot'}
+                  </span>
+                </div>
+                {selected.backupMode === 'differential' && (
+                  <>
+                    {selected.baseArchiveFile && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400 shrink-0">Base Full</span>
+                        <span className="text-slate-300 truncate" title={selected.baseArchiveFile}>
+                          {selected.baseArchiveFile}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Delta Summary</span>
+                      <span className="text-sky-300 text-right">
+                        {(selected.changedFileCount ?? selected.fileCount).toLocaleString()} changed/added · {(selected.deletedFileCount ?? 0).toLocaleString()} deleted
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-400">Origin Machine</span>
                   <span>
@@ -297,6 +328,14 @@ export const BackupsPage: React.FC<{
                   </div>
                 ))}
               </div>
+
+              {selected.backupMode === 'differential' && (
+                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200/90 leading-relaxed">
+                  {selected.format === 'plain-copy'
+                    ? 'Differential plain copy: stores only files added or modified since the Base Full folder, plus a .backup-bridge-diff.json record of deleted paths.'
+                    : 'Auto-merged restore: clicking Restore... automatically extracts the Base Full archive first, overlays this differential snapshot, and applies deletions.'}
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                 {(() => {

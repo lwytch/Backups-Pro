@@ -6,9 +6,11 @@ import {
   Clock,
   FolderOpen,
   HardDrive,
+  Layers,
   Play,
   RefreshCw,
   ShieldCheck,
+  Terminal,
   TestTube2,
   Trash2,
 } from 'lucide-react';
@@ -19,12 +21,13 @@ import { formatBackupMethod, formatBytesUi, formatTimeAgo, type BootstrapPayload
 
 export const DashboardPage: React.FC<{
   data: BootstrapPayload;
-  onRunBackup: (force?: boolean) => void;
+  onRunBackup: (opts?: boolean | { sourceGroupIds?: string[]; force?: boolean; backupModeOverride?: 'full' | 'differential' }) => void;
   onDryRun: () => void;
   onRefresh: () => void;
   onNavigate: (tab: string) => void;
+  onOpenLogs?: () => void;
   onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate, onToast }) => {
+}> = ({ data, onRunBackup, onDryRun, onRefresh, onNavigate, onOpenLogs, onToast }) => {
   const {
     config,
     liveState,
@@ -170,16 +173,23 @@ export const DashboardPage: React.FC<{
                   tone={passStatus.configured ? 'emerald' : 'rose'}
                 />
                 <StatusBadge label={`${config.machine.machineName} (${config.machine.os})`} tone="sky" dot={false} />
+                {latest && (
+                  <StatusBadge
+                    label={latest.backupMode === 'differential' ? 'DIFF' : 'FULL'}
+                    tone={latest.backupMode === 'differential' ? 'violet' : 'slate'}
+                    dot={false}
+                  />
+                )}
               </div>
               <p className="text-xs text-slate-400 mt-1">
                 {latest
-                  ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.fileCount.toLocaleString()} files · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} · ${formatBackupMethod(latest.format)}`
+                  ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.backupMode === 'differential' ? 'Differential' : 'Full'} · ${latest.fileCount.toLocaleString()} files · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} · ${formatBackupMethod(latest.format)}`
                   : 'No snapshots created on this machine yet. Configure a passphrase & destination, then run a Dry Run.'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={onRefresh}
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 flex items-center gap-1.5"
@@ -194,6 +204,15 @@ export const DashboardPage: React.FC<{
             >
               <TestTube2 className="h-3.5 w-3.5 text-sky-400" />
               Dry Run
+            </button>
+            <button
+              onClick={() => onRunBackup({ backupModeOverride: 'differential' })}
+              disabled={liveState.active || missingKey}
+              title="Back up only files added or modified since the last Full snapshot (automatically runs Full if no baseline exists)"
+              className="rounded-md border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 font-semibold px-3 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5"
+            >
+              <Layers className="h-3.5 w-3.5 text-violet-300" />
+              Diff Backup
             </button>
             <button
               onClick={() => onRunBackup(false)}
@@ -277,14 +296,25 @@ export const DashboardPage: React.FC<{
       )}
       {liveState.active && (
         <div className="bb-card border-sky-500/50 p-4 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-mono">
               <Activity className="h-4 w-4 text-sky-400 animate-pulse" />
               <span className="font-semibold text-sky-300 uppercase">{liveState.stage}</span>
               {liveState.sourceGroupName && <span className="text-slate-400">· {liveState.sourceGroupName}</span>}
               <StatusBadge label={liveState.trigger ?? 'active'} tone="sky" dot={false} />
             </div>
-            <span className="font-mono text-slate-400">Updated {new Date(liveState.updatedAt).toLocaleTimeString()}</span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-slate-400">Updated {new Date(liveState.updatedAt).toLocaleTimeString()}</span>
+              {onOpenLogs && (
+                <button
+                  onClick={onOpenLogs}
+                  className="rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-sky-200 flex items-center gap-1"
+                >
+                  <Terminal className="h-3 w-3" />
+                  Watch Live Log
+                </button>
+              )}
+            </div>
           </div>
           <div className="break-words text-sm font-mono">{liveState.message}</div>
           <div className="text-xs text-slate-400">{liveState.scheduleId ? (config.profile.schedules.find(s => s.id === liveState.scheduleId)?.name ?? liveState.scheduleId) : 'Manual or background run'}

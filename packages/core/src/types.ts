@@ -9,6 +9,8 @@ export type BackupFormat =
   | 'encrypted-mirror'
   | 'git-bundle-bbx';
 
+export type BackupMode = 'full' | 'differential';
+
 export type VerificationMode = 'balanced' | 'paranoid';
 
 export type GitLockBehavior = 'retry-then-fail' | 'retry-then-warn' | 'retry-then-skip';
@@ -52,6 +54,8 @@ export interface SourceGroupConfig {
   description?: string;
   enabled: boolean;
   format: BackupFormat;
+  backupMode?: BackupMode;
+  fullBackupIntervalDays?: number;
   backupPreset?: 'inherit' | 'fast' | 'balanced' | 'thorough';
   includeGitHealth: boolean;
   useDefaultExcludes?: boolean;
@@ -90,6 +94,9 @@ export interface ScheduleConfig {
   catchUpOnUnlock: boolean;
   skipIfAlreadyBackedUpToday: boolean;
   sourceGroupIds: string[];
+  formatOverride?: BackupFormat | 'inherit';
+  backupModeOverride?: BackupMode | 'inherit';
+  destinationIdsOverride?: string[];
   maxRuntimeHours: number;
   updatedAt?: string;
 }
@@ -240,6 +247,11 @@ export interface SafeManifest {
   archiveBytes: number;
   archiveSha256: string;
   format: BackupFormat;
+  backupMode?: BackupMode;
+  baseSnapshotId?: string;
+  baseArchiveFile?: string;
+  changedFileCount?: number;
+  deletedFileCount?: number;
   encryption: string;
   keyId: string;
   fileCount: number;
@@ -286,6 +298,11 @@ export interface SnapshotRecord {
   sourceGroupId: string;
   sourceGroupName: string;
   format: BackupFormat;
+  backupMode?: BackupMode;
+  baseSnapshotId?: string;
+  baseArchiveFile?: string;
+  changedFileCount?: number;
+  deletedFileCount?: number;
   encryption: string;
   keyId: string;
   archiveFile: string;

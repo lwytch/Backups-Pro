@@ -13,6 +13,7 @@ Cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and 
   - **7-Zip AES-256 (`-mhe=on` or `.7z.bbx`)**: Universal manual portability or 7-Zip compression wrapped in AEAD outer encryption.
   - **Deduplicated Incremental (`restic`)**: Fast deduplicated snapshots for External USB Drives & Local/NAS (hard-blocked inside desktop cloud sync folders to prevent sync corruption).
   - **Optional Git Bundle Supplement & Legacy Restore**: Supports encrypted `git bundle --all` supplements and restores legacy `.7z` / `.tar.aes` (`GPBK`) archives.
+  - **Full & Differential Modes**: Supports self-contained Full snapshots as well as fast **Differential** snapshots (backing up only files added or modified since the last Base Full, with encrypted deletion metadata, retention protection so referenced Base Full archives are never pruned, and automatic Base Full + Diff merged restore).
   - **`keyId` Fingerprinting & Emergency Recovery Kit**: Instantly detects passphrase mismatches across multiple machines.
 
 - **Multi-Cloud Sync + External USB Drive Identity + Opt-In Audited Cloud-to-Local Pull**
@@ -91,15 +92,17 @@ Desktop backups run in a separate background process. You can quit and reopen th
 3. In **Restore & Vault**, set your master passphrase if needed and keep an offline copy. You need it to restore on another machine.
 4. On the **Dashboard**, select **Dry Run**, then **Back Up Now**. Check the copy in **Backups** and try restoring it to an empty folder. When ready for automatic runs, use `npm run cli -- schedule sync` from this checkout and confirm with `npm run cli -- schedule inspect`.
 
-### Backup formats and presets
+### Backup formats, modes, and presets
 
-In **Sources & Git**, choose a format and destinations for each source group. The native encrypted format is the default. For encrypted archives, **Fast** uses low compression, **Balanced** uses standard compression, and **Thorough** checks every archive by restoring it. The profile can also require a full check for all runs.
+In **Sources & Git**, choose a backup method, mode (**Full** or **Differential** with configurable auto-full refresh interval), exclusions toggle, and target destinations for each source group — both when creating a new group and when editing existing groups, with one-click **Run Full** and **Run Diff** actions. The native encrypted format is the default. For encrypted archives, **Fast** uses low compression, **Balanced** uses standard compression, and **Thorough** checks every archive by restoring it. The profile can also require a full check for all runs.
 
-**Plain file copy (unencrypted)** writes a dated folder to local, USB or NAS storage. The engine applies your exclusions, verifies the copied tree against the scan, and publishes the folder only after verification. Each changed snapshot gets its own folder. Earlier file copies remain until you remove them. Select **Open verified folder** in **Backups** to browse or recover individual files.
+**Differential mode** compares each scan against the machine's saved Base Full baseline index and packs only newly added or modified files (plus an encrypted `.backup-bridge-diff.json` record of deletions). If no Base Full exists yet or the Base Full exceeds the configured interval (default 7 days), Backup Bridge automatically creates a fresh Base Full first. Retention pruning refuses to delete any Base Full archive still referenced by a kept Differential snapshot, and **Restore...** automatically merges the Base Full + Differential archives and applies deletions cleanly.
+
+**Plain file copy (unencrypted)** writes a dated folder (`diff-*` in differential mode) to local, USB or NAS storage. The engine applies your exclusions, verifies the copied tree against the scan, and publishes the folder only after verification. Each changed snapshot gets its own folder. Earlier file copies remain until you remove them. Select **Open verified folder** in **Backups** to browse or recover individual files.
 
 ### Automatic jobs and notifications
 
-In **Automatic jobs**, choose the source groups, time, daily or weekly frequency, catch-up triggers, and runtime limit. **Save & apply jobs** registers enabled jobs with the operating system and removes paused or deleted registrations. The page shows registration status, the latest result and available run times. On Windows, registered jobs run through the CLI while you are signed in, including with the desktop app closed. **Start Backup Bridge in the tray when I sign in to Windows** controls the desktop window separately.
+In **Automatic jobs**, choose each job's source groups (clickable checkboxes), optional **Backup Method**, **Backup Mode (Full vs Differential)**, and **Destination overrides**, time, daily or weekly frequency, catch-up triggers, and runtime limit. **Save & apply jobs** registers enabled jobs with the operating system and removes paused or deleted registrations. The page shows registration status, the latest result, and available run times. On Windows, registered jobs launch silently in the background via a hidden `wscript.exe` wrapper (no visible Command Prompt popup) while you are signed in, even with the desktop app closed, and can be traced live in the desktop app via the Top Bar live status pill and **Watch Live Log** button. **Start Backup Bridge in the tray when I sign in to Windows** controls the desktop window separately.
 
 Choose alerts for starts, completions, warnings, and failures. Interrupted workers appear in the run history when the app next detects their exit. The dashboard and local logs report the failing stage. When archive content differs from the scan, the local log includes counts and examples.
 
@@ -117,8 +120,8 @@ On Windows the app keeps your settings in `%APPDATA%\BackupBridge\profile.json` 
 
 | Command | Description |
 | :--- | :--- |
-| `backup-bridge run [--group <id>] [--force] [--scheduled]` | Run verified encrypted backup & distribute to destinations |
-| `backup-bridge dry-run [--group <id>]` | Preview files, exclusions, Git locks, sizes, and destinations without writing |
+| `backup-bridge run [--group <id>] [--format <fmt>] [--mode full\|differential] [--destinations <ids>] [--force] [--scheduled]` | Run verified backup (Full or Differential, with optional format/destination overrides) & distribute to destinations |
+| `backup-bridge dry-run [--group <id>] [--format <fmt>] [--mode full\|differential] [--destinations <ids>]` | Preview files, differential delta counts, exclusions, Git locks, sizes, and destinations without writing |
 | `backup-bridge resume [--id <checkpointId>]` | Resume copying an already-verified pending archive to remaining destinations |
 | `backup-bridge approvals list \| approve <id> \| discard <id>` | Review, re-verify & publish, or discard jobs paused for live-changed file approval |
 | `backup-bridge staging list [--sizes] \| clear [--all \| --path <p>]` | Inspect and safely clear leftover local staging or destination `.bb-resume-*` folders |

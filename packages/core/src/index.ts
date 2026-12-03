@@ -7,6 +7,7 @@ export * from './credentials.js';
 export * from './config.js';
 export * from './config-vault.js';
 export * from './catalog.js';
+export * from './diff.js';
 export * from './scanner.js';
 export * from './git-inspector.js';
 export * from './archive.js';
