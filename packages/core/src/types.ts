@@ -83,6 +83,8 @@ export interface DestinationConfig {
   updatedAt?: string;
 }
 
+export type ScheduleBackupStrategy = 'inherit' | 'full' | 'differential' | 'weekly-full-daily-diff';
+
 export interface ScheduleConfig {
   id: string;
   name: string;
@@ -90,12 +92,13 @@ export interface ScheduleConfig {
   cadence: 'daily' | 'weekly';
   time: string; // HH:MM 24h
   dayOfWeek?: number; // 0 (Sun) - 6 (Sat) for weekly
+  fullBackupDayOfWeek?: number; // 0 (Sun) - 6 (Sat) for weekly-full-daily-diff
   catchUpOnLogon: boolean;
   catchUpOnUnlock: boolean;
   skipIfAlreadyBackedUpToday: boolean;
   sourceGroupIds: string[];
   formatOverride?: BackupFormat | 'inherit';
-  backupModeOverride?: BackupMode | 'inherit';
+  backupModeOverride?: ScheduleBackupStrategy;
   destinationIdsOverride?: string[];
   maxRuntimeHours: number;
   updatedAt?: string;
@@ -393,6 +396,9 @@ export interface ExternalScheduleInfo {
   nextRunAt?: string;
   lastRunAt?: string;
   lastResult?: string;
+  lastResultLabel?: string;
+  triggerSummary?: string;
+  silentBackground?: boolean;
   commandLine?: string;
   healthy: boolean;
   issues: string[];

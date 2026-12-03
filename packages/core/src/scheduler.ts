@@ -19,12 +19,47 @@ function getLinuxUnitStem(scheduleId: string): string {
   return `backup-bridge-${sanitizeSlug(scheduleId, 'default', 32)}`;
 }
 
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+export function decodeWindowsTaskResult(hex?: string): string {
+  if (!hex) return '—';
+  const norm = hex.trim().toUpperCase();
+  switch (norm) {
+    case '0X0':
+      return 'Success (0x0)';
+    case '0X41300':
+      return 'Ready (0x41300)';
+    case '0X41301':
+      return 'Currently running (0x41301)';
+    case '0X41302':
+      return 'Disabled (0x41302)';
+    case '0X41303':
+      return 'Not run yet (0x41303)';
+    case '0X41306':
+      return 'Stopped by user (0x41306)';
+    case '0X41325':
+      return 'Queued by Task Scheduler (0x41325)';
+    case '0X1':
+      return 'Backup job returned an error (0x1) — check Recent job history or logs';
+    case '0X2':
+      return 'Launcher or file path not found (0x2) — click Save & apply jobs';
+    case '0X800704C7':
+      return 'Canceled by user (0x800704C7)';
+    default:
+      return `Exit code ${hex}`;
+  }
+}
+
 /**
  * Live External OS Schedule Inspector.
  * Reads ACTUAL tasks/timers directly from Windows Task Scheduler or Linux systemd/cron,
- * flags drift, broken binary paths, exit errors, and legacy `GitProjectsSnapshotBackup` tasks.
+ * flags drift, broken binary paths, exit errors, console-popup tasks, and legacy `GitProjectsSnapshotBackup` tasks.
  */
-export async function inspectExternalSchedules(expectedCliPath?: string, reportErrors = false): Promise<ExternalScheduleInfo[]> {
+export async function inspectExternalSchedules(
+  expectedCliPath?: string,
+  reportErrors = false,
+  expectedSchedules?: ScheduleConfig[]
+): Promise<ExternalScheduleInfo[]> {
   const platform = getPlatformOS();
   const out: ExternalScheduleInfo[] = [];
 
@@ -37,12 +72,37 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
         $info = $null
         try { $info = Get-ScheduledTaskInfo -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue } catch {}
         $act = $t.Actions | Select-Object -First 1
+        $trigParts = @()
+        $primaryTime = ''
+        $primaryCadence = ''
+        foreach ($tr in @($t.Triggers)) {
+          $cn = [string]$tr.CimClass.CimClassName
+          $sb = [string]$tr.StartBoundary
+          $hhmm = ''
+          if ($sb -match 'T(\\d{2}:\\d{2})') { $hhmm = $Matches[1] }
+          if ($cn -like '*Daily*') {
+            $primaryCadence = 'daily'
+            $primaryTime = $hhmm
+            $trigParts += ("Daily at " + $hhmm)
+          } elseif ($cn -like '*Weekly*') {
+            $primaryCadence = 'weekly'
+            $primaryTime = $hhmm
+            $trigParts += ("Weekly (" + [string]$tr.DaysOfWeek + ") at " + $hhmm)
+          } elseif ($cn -like '*Logon*') {
+            $trigParts += 'On sign-in'
+          } elseif ($cn -like '*SessionStateChange*') {
+            $trigParts += 'On unlock'
+          }
+        }
         [PSCustomObject]@{
           taskName = [string]$t.TaskName
           state = [string]$t.State
           enabled = [bool]($t.Settings.Enabled)
           execute = if ($act) { [string]$act.Execute } else { '' }
           arguments = if ($act) { [string]$act.Arguments } else { '' }
+          triggerSummary = ($trigParts -join ' + ')
+          primaryCadence = $primaryCadence
+          primaryTime = $primaryTime
           nextRun = if ($info -and $info.NextRunTime -and $info.NextRunTime.Year -gt 1999) { $info.NextRunTime.ToString('o') } else { '' }
           lastRun = if ($info -and $info.LastRunTime -and $info.LastRunTime.Year -gt 1999) { $info.LastRunTime.ToString('o') } else { '' }
           lastResult = if ($info) { ('0x{0:X}' -f ([uint32]$info.LastTaskResult)) } else { '' }
@@ -67,23 +127,47 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
           const enabled = Boolean(row.enabled);
           const cmd = `${String(row.execute ?? '')} ${String(row.arguments ?? '')}`.trim();
           const lastResult = String(row.lastResult ?? '');
+          const silentBackground = String(row.execute ?? '').toLowerCase().includes('wscript');
+          const rawTriggerSummary = String(row.triggerSummary ?? '').trim();
+          const primaryTime = String(row.primaryTime ?? '').trim();
+          const primaryCadence = String(row.primaryCadence ?? '').trim();
           const issues: string[] = [];
 
           if (isLegacy) {
-            issues.push('Legacy backup-scripts scheduled task detected — migrate/remove to avoid duplicate backups.');
+            issues.push('Legacy backup-scripts scheduled task detected — remove it to avoid duplicate backups.');
           }
           if (!enabled) {
             issues.push('Scheduled task is disabled in Windows Task Scheduler.');
           }
-          if (lastResult && lastResult !== '0x0' && lastResult !== '0x41303' && lastResult !== '0x41301') {
-            issues.push(`Last Windows Task Scheduler run exited with code ${lastResult}.`);
+          if (lastResult && lastResult !== '0x0' && lastResult !== '0x41303' && lastResult !== '0x41301' && lastResult !== '0x41300' && lastResult !== '0x41325') {
+            issues.push(`Last Windows run failed: ${decodeWindowsTaskResult(lastResult)}.`);
           }
           if (expectedCliPath && isManaged && !cmd.toLowerCase().includes(path.resolve(expectedCliPath).toLowerCase())) {
-            issues.push('Task command path differs from current Backup Bridge CLI path (click Save & apply jobs).');
+            issues.push('Registered CLI path differs from this Backup Bridge checkout — click "Save & apply jobs" to update.');
           }
-          if (isManaged && !String(row.execute ?? '').toLowerCase().includes('wscript')) {
-            issues.push('Task launches a visible console window — click "Save & apply jobs" to switch to silent background mode.');
+          if (isManaged && !silentBackground) {
+            issues.push('Task still uses the old visible Command Prompt launcher — click "Save & apply jobs" to switch to silent background mode.');
           }
+          if (isManaged && expectedSchedules) {
+            const matchedSched = expectedSchedules.find((s) => getWindowsTaskName(s.id) === taskName);
+            if (matchedSched && matchedSched.enabled) {
+              const expectedCadence =
+                matchedSched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : matchedSched.cadence;
+              if (primaryTime && primaryTime !== matchedSched.time) {
+                issues.push(
+                  `Windows Task Scheduler is still set to ${primaryTime} (saved job is ${matchedSched.time}) — click "Save & apply jobs".`
+                );
+              } else if (primaryCadence && primaryCadence !== expectedCadence) {
+                issues.push(
+                  `Windows Task Scheduler cadence (${primaryCadence}) differs from saved job (${expectedCadence}) — click "Save & apply jobs".`
+                );
+              }
+            }
+          }
+
+          const triggerSummary = rawTriggerSummary
+            ? `${rawTriggerSummary}${isManaged ? (silentBackground ? ' · Silent background' : ' · Visible console (legacy)') : ''}`
+            : undefined;
 
           out.push({
             id: taskName,
@@ -97,6 +181,9 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
             nextRunAt: row.nextRun ? String(row.nextRun) : undefined,
             lastRunAt: row.lastRun ? String(row.lastRun) : undefined,
             lastResult: lastResult || undefined,
+            lastResultLabel: decodeWindowsTaskResult(lastResult),
+            triggerSummary,
+            silentBackground,
             commandLine: cmd,
             healthy: issues.length === 0,
             issues,
@@ -181,11 +268,12 @@ export async function inspectExternalSchedules(expectedCliPath?: string, reportE
  */
 export function validateSchedule(job: ScheduleConfig): void {
   const validFormats = new Set(['inherit', 'tar-zst-bbx', '7z-bbx', '7z-aes256', 'restic', 'plain-copy', 'encrypted-mirror', 'git-bundle-bbx']);
-  const validModes = new Set(['inherit', 'full', 'differential']);
+  const validModes = new Set(['inherit', 'full', 'differential', 'weekly-full-daily-diff']);
   if (!/^[a-zA-Z0-9_-]{1,32}$/.test(job.id) || !job.name.trim() || /[\r\n\0]/.test(job.name) ||
       !['daily', 'weekly'].includes(job.cadence) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(job.time) ||
       !Number.isInteger(job.maxRuntimeHours) || job.maxRuntimeHours < 1 || job.maxRuntimeHours > 168 ||
       (job.dayOfWeek !== undefined && (!Number.isInteger(job.dayOfWeek) || job.dayOfWeek < 0 || job.dayOfWeek > 6)) ||
+      (job.fullBackupDayOfWeek !== undefined && (!Number.isInteger(job.fullBackupDayOfWeek) || job.fullBackupDayOfWeek < 0 || job.fullBackupDayOfWeek > 6)) ||
       (job.formatOverride !== undefined && !validFormats.has(job.formatOverride)) ||
       (job.backupModeOverride !== undefined && !validModes.has(job.backupModeOverride)) ||
       (job.destinationIdsOverride !== undefined && (!Array.isArray(job.destinationIdsOverride) || job.destinationIdsOverride.some(id => !/^[a-zA-Z0-9_-]+$/.test(id)))) ||
@@ -246,10 +334,10 @@ export async function syncSchedulesToOs(
 
       const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
       const args = `//B //NoLogo "${hiddenLauncherVbs}" "${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
-      const daysMap = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const dayName = daysMap[sched.dayOfWeek ?? 0] ?? 'Sunday';
+      const dayName = DAY_NAMES[sched.dayOfWeek ?? 0] ?? 'Sunday';
+      const effectiveCadence = sched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : sched.cadence;
       const primaryTrigger =
-        sched.cadence === 'weekly'
+        effectiveCadence === 'weekly'
           ? `New-ScheduledTaskTrigger -Weekly -DaysOfWeek ${dayName} -At '${sched.time}'`
           : `New-ScheduledTaskTrigger -Daily -At '${sched.time}'`;
 
@@ -331,8 +419,9 @@ export async function syncSchedulesToOs(
         continue;
       }
       const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
+      const effectiveCadence = sched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : sched.cadence;
       const onCal =
-        sched.cadence === 'weekly'
+        effectiveCadence === 'weekly'
           ? `${days[sched.dayOfWeek ?? 0]} *-*-* ${sched.time}:00`
           : `*-*-* ${sched.time}:00`;
 
@@ -401,7 +490,8 @@ export async function syncSchedulesToOs(
   const block = ['# backup-bridge begin'];
   for (const sched of schedules.filter((s) => s.enabled)) {
     const [hh, mm] = sched.time.split(':');
-    const dow = sched.cadence === 'weekly' ? String(sched.dayOfWeek ?? 0) : '*';
+    const effectiveCadence = sched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : sched.cadence;
+    const dow = effectiveCadence === 'weekly' ? String(sched.dayOfWeek ?? 0) : '*';
     const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups '${sched.sourceGroupIds.join(',')}'` : '';
     const cmd = `'${nodeBin}' '${resolvedCli}' run --scheduled --schedule-id '${sched.id}'${groupArg}`;
     block.push(`${Number(mm)} ${Number(hh)} * * ${dow} ${cmd}`);

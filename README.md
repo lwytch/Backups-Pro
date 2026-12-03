@@ -102,13 +102,14 @@ In **Sources & Git**, choose a backup method, mode (**Full** or **Differential**
 
 ### Automatic jobs and notifications
 
-In **Automatic jobs**, choose each job's source groups (clickable checkboxes), optional **Backup Method**, **Backup Mode (Full vs Differential)**, and **Destination overrides**, time, daily or weekly frequency, catch-up triggers, and runtime limit. **Save & apply jobs** registers enabled jobs with the operating system and removes paused or deleted registrations. The page shows registration status, the latest result, and available run times. On Windows, registered jobs launch silently in the background via a hidden `wscript.exe` wrapper (no visible Command Prompt popup) while you are signed in, even with the desktop app closed, and can be traced live in the desktop app via the Top Bar live status pill and **Watch Live Log** button. **Start Backup Bridge in the tray when I sign in to Windows** controls the desktop window separately.
+In **Automatic jobs**, choose each job's **Backup Strategy** (including **Weekly Full + Daily Differential** with selectable Full day and 7-day preview, or Inherit / Always Full / Always Differential), optional **Backup Method** override, source groups (inheriting each group's destinations, with an optional collapsed Advanced destination override), time, catch-up triggers, and runtime limit. **Save & apply jobs** registers enabled jobs with the operating system and removes paused or deleted registrations. Each card displays live OS registration details (exact registered trigger, decoded Windows exit codes, and inline explanations for any `Attention` status). On Windows, registered jobs launch silently in the background via a hidden `wscript.exe` wrapper (no visible Command Prompt popup) while you are signed in, even with the desktop app closed, and can be traced live in the desktop app via the Top Bar live status pill and **Watch Live Log** button. **Start Backup Bridge in the tray when I sign in to Windows** controls the desktop window separately.
 
 Choose alerts for starts, completions, warnings, and failures. Interrupted workers appear in the run history when the app next detects their exit. The dashboard and local logs report the failing stage. When archive content differs from the scan, the local log includes counts and examples.
 
-### Software and downloads
+### Software, security gates, and Cloud Pull
 
-**Software & downloads** explains Git, 7-Zip, rclone and restic, shows installed versions, and opens their official download pages. **Check installed versions and updates** compares installed tools with their upstream releases. rclone handles cloud-to-local transfers. restic stores encrypted, deduplicated backups. Plain copies and native encrypted archives use the built-in engine.
+- **Cloud Pull** has its own dedicated sidebar section (separate from outbound **Destinations**) for opt-in, pull-only `rclone` Cloud → External Drive transfers with zero `C:` drive mirroring, `--backup-dir` versioning, exact command previews, and the `rclone-audit.jsonl` activity trail.
+- **Software & Security** manages per-machine `rclone`/`restic` kill-switches (locked OFF by default), compares installed versions of Git, 7-Zip, rclone, and restic against allowlisted upstream releases, and supports one-click **Update / Install** via official `winget` package IDs on Windows (or self-update / copyable commands on Linux) without ever unlocking security switches.
 
 ### Private use and Git
 

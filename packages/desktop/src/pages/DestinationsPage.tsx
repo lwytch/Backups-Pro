@@ -3,21 +3,18 @@ import {
   CloudDownload,
   FolderSearch,
   HardDrive,
-  Play,
-  Plus,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type {
   AppConfig,
-  CloudPullProvider,
   DestinationConfig,
   DestinationType,
   DetectedDestination,
-  RcloneAuditEntry,
   ResolvedExternalDrive,
 } from '@backup-bridge/core';
 import { ProviderLogo } from '../components/BrandLogos';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi, formatTimeAgo } from '../types/bridge';
 
@@ -34,21 +31,14 @@ const CLOUD_TEMPLATES: Array<{ type: DestinationType; name: string; defaultSplit
 export const DestinationsPage: React.FC<{
   config: AppConfig;
   externalDrives: ResolvedExternalDrive[];
-  rcloneAvailable: boolean;
-  rcloneAudit: RcloneAuditEntry[];
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onNavigate?: (tab: string) => void;
   onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, externalDrives, rcloneAvailable, rcloneAudit, onSaveConfig, onRefresh, onToast }) => {
+}> = ({ config, externalDrives, onSaveConfig, onRefresh, onNavigate, onToast }) => {
   const [detected, setDetected] = useState<DetectedDestination[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [driveNickname, setDriveNickname] = useState('');
-  const [pullName, setPullName] = useState('Google Drive -> External HDD');
-  const [pullProvider, setPullProvider] = useState<CloudPullProvider>('google-drive');
-  const [pullRemote, setPullRemote] = useState('gdrive:');
-  const [pullTargetDest, setPullTargetDest] = useState(
-    config.profile.destinations.find((d) => d.type === 'external-drive')?.id ?? ''
-  );
 
   const runDetect = async () => {
     if (!window.backupBridge) return;
@@ -147,53 +137,13 @@ export const DestinationsPage: React.FC<{
     await onSaveConfig(next);
   };
 
-  const addCloudPullJob = async () => {
-    if (!pullTargetDest) {
-      onToast('Select External Target', 'Register an External Hard Drive or Local destination first.', 'warning');
-      return;
-    }
-    const next: AppConfig = {
-      ...config,
-      profile: {
-        ...config.profile,
-        cloudPullJobs: [
-          ...config.profile.cloudPullJobs,
-          {
-            id: `pull-${Date.now().toString(36)}`,
-            name: pullName.trim() || `${pullProvider} Pull`,
-            enabled: true,
-            provider: pullProvider,
-            rcloneRemote: pullRemote.trim() || `${pullProvider}:`,
-            remoteSubpath: '',
-            targetDestinationId: pullTargetDest,
-            targetSubfolder: pullProvider,
-            versionDeletedFiles: true,
-            encryptAtRest: false,
-          },
-        ],
-      },
-    };
-    await onSaveConfig(next);
-    onToast('Cloud Pull Job Added', 'Streams straight to external drive with --backup-dir versioning (zero C: mirroring).', 'success');
-  };
-
-  const runPullJob = async (jobId: string, dryRun = false) => {
-    if (!window.backupBridge) return;
-    const res = await window.backupBridge.cloudPullRun(jobId, dryRun);
-    if (!res.success) {
-      onToast('Cloud Pull Failed', res.error ?? 'Check rclone setup.', 'error');
-    } else {
-      onToast(dryRun ? 'Cloud Pull Dry Run OK' : 'Cloud Pull Synced ✓', res.targetPath ?? 'Completed', 'success');
-    }
-  };
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">Destinations, Cloud Drives & USB Registry</h1>
+          <h1 className="text-lg font-semibold tracking-tight">Outbound Destinations &amp; USB Drives</h1>
           <p className="text-xs text-slate-400">
-            Zero-OAuth local sync adapters for already-authenticated cloud apps + 3-tier USB drive identity (survives drive-letter swaps)
+            Where backups from this PC are written — Zero-OAuth cloud sync folders + 3-tier USB drive identity (immune to drive-letter changes)
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -203,7 +153,7 @@ export const DestinationsPage: React.FC<{
             className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${detecting ? 'animate-spin' : ''}`} />
-            Auto-Detect Cloud & Drives
+            Auto-Detect Cloud &amp; Drives
           </button>
           <button
             onClick={() => void registerExternalUsbDrive()}
@@ -279,7 +229,7 @@ export const DestinationsPage: React.FC<{
                 <div className="flex items-center gap-3 min-w-0">
                   <ProviderLogo type={dest.type} connected={connected} className="h-8 w-8 shrink-0" />
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold truncate">{dest.name}</span>
                       <StatusBadge
                         label={
@@ -292,6 +242,13 @@ export const DestinationsPage: React.FC<{
                               : dest.type.toUpperCase()
                         }
                         tone={!dest.enabled ? 'slate' : connected ? 'emerald' : 'amber'}
+                        tooltip={
+                          !dest.enabled
+                            ? 'This destination is turned OFF and will be skipped during backups.'
+                            : isExternal && !connected
+                              ? 'This USB drive is currently unplugged. Backup Bridge remembers its identity and will recognize it on any drive letter when reconnected.'
+                              : 'Destination is active and ready to receive verified backups.'
+                        }
                       />
                     </div>
                     <div className="text-[11px] font-mono text-slate-400 mt-0.5">
@@ -342,11 +299,11 @@ export const DestinationsPage: React.FC<{
                 </div>
               )}
 
-              {/* Adjustable Path & Subpath */}
+              {/* Adjustable Path, Subpath, Split Size & Retention */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 {!isExternal && (
                   <div className="space-y-1">
-                    <label className="text-[10px] font-mono text-slate-400">
+                    <label className="text-[10px] font-mono text-slate-400 block">
                       Local Root Path ({config.machine.machineName})
                     </label>
                     <div className="flex gap-1">
@@ -371,7 +328,10 @@ export const DestinationsPage: React.FC<{
                 )}
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-slate-400">Backup Folder Subpath</label>
+                  <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                    <span>Backup Folder Subpath</span>
+                    <InfoTip text="Subfolder created inside this drive or cloud root where Backup Bridge places machine folders and encrypted snapshots." />
+                  </label>
                   <input
                     value={dest.subpath}
                     onChange={(e) => void updateDest(dest.id, { subpath: e.target.value })}
@@ -380,7 +340,10 @@ export const DestinationsPage: React.FC<{
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-slate-400">Split Volume Size (MB, 0=single)</label>
+                  <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                    <span>Split Volume Size (MB, 0=single)</span>
+                    <InfoTip text="Splits large encrypted archives into smaller numbered parts (.part001, .part002). Recommended: 500 MB for iCloud Drive, 0 (single file) for NTFS/exFAT USB drives." />
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -392,7 +355,10 @@ export const DestinationsPage: React.FC<{
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-slate-400">Retention Policy</label>
+                  <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                    <span>Retention Policy</span>
+                    <InfoTip text="Controls how many old encrypted archives are kept before pruning. Base Full archives referenced by kept Differential snapshots are ALWAYS protected from pruning." />
+                  </label>
                   <select
                     value={dest.retention.mode}
                     onChange={(e) =>
@@ -415,176 +381,23 @@ export const DestinationsPage: React.FC<{
         })}
       </div>
 
-      {/* Cloud-to-Local Pull Section (rclone streaming straight to External Drive — Zero C: Mirroring!) */}
-      <div className="bb-card p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <CloudDownload className="h-5 w-5 text-sky-400" />
-            <div>
-              <h2 className="text-sm font-semibold">Cloud-to-Local Pull (Zero C: Mirroring · Opt-In Audited rclone)</h2>
-              <p className="text-[11px] text-slate-400">
-                Streams Google Drive, OneDrive, Dropbox, or iCloud straight from the cloud API over TLS to an External HDD via `rclone` with `--backup-dir` versioning (never syncs through `C:` and never runs automatically unless you invoke or schedule it).
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge
-              label={config.profile.toolSecurity.allowRclone ? 'rclone ENABLED' : 'rclone DISABLED (Safe)'}
-              tone={config.profile.toolSecurity.allowRclone ? 'amber' : 'emerald'}
-            />
-            <StatusBadge label={rcloneAvailable ? 'Binary Found' : 'Not Installed'} tone={rcloneAvailable ? 'sky' : 'slate'} dot={false} />
-          </div>
-        </div>
-
-        {/* Security Kill-Switch right here so user can toggle rclone on ONLY when needed */}
-        <div className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={config.profile.toolSecurity.allowRclone}
-              onChange={(e) =>
-                void onSaveConfig({
-                  ...config,
-                  profile: {
-                    ...config.profile,
-                    toolSecurity: { ...config.profile.toolSecurity, allowRclone: e.target.checked },
-                  },
-                })
-              }
-            />
+      {/* Subtle Pointer to Dedicated Cloud Pull Page */}
+      {onNavigate && (
+        <div className="bb-elevated rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 text-slate-300">
+            <CloudDownload className="h-4 w-4 text-sky-400 shrink-0" />
             <span>
-              <strong>Allow rclone execution on {config.machine.machineName}</strong> (strictly one-way Cloud → Local pull only; keep OFF unless actively pulling)
+              Looking to pull files <strong>from</strong> Google Drive / OneDrive / Dropbox straight onto an external hard drive? Cloud-to-Local Pull now has its own dedicated page.
             </span>
-          </label>
-          <span className="text-[10px] font-mono text-slate-400">
-            Every command is recorded in local logs/rclone-audit.jsonl
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          <input
-            value={pullName}
-            onChange={(e) => setPullName(e.target.value)}
-            placeholder="Job name"
-            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
-          />
-          <select
-            value={pullProvider}
-            onChange={(e) => setPullProvider(e.target.value as CloudPullProvider)}
-            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
-          >
-            <option value="google-drive">Google Drive (A+ rclone)</option>
-            <option value="onedrive-personal">OneDrive Personal (A+ rclone)</option>
-            <option value="onedrive-business">OneDrive Business (A+ rclone)</option>
-            <option value="dropbox">Dropbox (A+ rclone)</option>
-            <option value="icloud">iCloud Drive (Experimental 2FA)</option>
-            <option value="nordlocker">NordLocker (Unlocked Local Only)</option>
-          </select>
-          <input
-            value={pullRemote}
-            onChange={(e) => setPullRemote(e.target.value)}
-            placeholder="rclone remote (e.g. gdrive:)"
-            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
-          />
-          <select
-            value={pullTargetDest}
-            onChange={(e) => setPullTargetDest(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
-          >
-            <option value="">Target External / Local...</option>
-            {config.profile.destinations
-              .filter((d) => d.type === 'external-drive' || d.type === 'local-folder' || d.type === 'nas')
-              .map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-          </select>
+          </div>
           <button
-            onClick={() => void addCloudPullJob()}
-            className="rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1"
+            onClick={() => onNavigate('cloud-pull')}
+            className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1 text-xs font-mono text-sky-300 shrink-0"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add Pull Job
+            Open Cloud Pull →
           </button>
         </div>
-
-        {config.profile.cloudPullJobs.length > 0 && (
-          <div className="space-y-2">
-            {config.profile.cloudPullJobs.map((job) => {
-              const remoteClean = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
-              const cmdPreview = `rclone sync ${remoteClean}${job.remoteSubpath || ''} <ExternalDrive>/Backup-Bridge/Cloud-Pull/${job.targetSubfolder}/current --transfers 4 --checkers 8${job.versionDeletedFiles ? ' --backup-dir .../versions/<stamp>' : ''}`;
-              return (
-                <div key={job.id} className="bb-elevated rounded-lg p-3 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <ProviderLogo type={job.provider} className="h-5 w-5" />
-                      <div>
-                        <div className="font-semibold">{job.name}</div>
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {job.rcloneRemote} → Backup-Bridge/Cloud-Pull/{job.targetSubfolder} (versioned={String(job.versionDeletedFiles)})
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        disabled={!config.profile.toolSecurity.allowRclone}
-                        onClick={() => void runPullJob(job.id, true)}
-                        className="rounded border border-slate-700 px-2.5 py-1 text-[11px] font-mono hover:bg-slate-800 disabled:opacity-40"
-                      >
-                        Dry Run
-                      </button>
-                      <button
-                        disabled={!config.profile.toolSecurity.allowRclone}
-                        onClick={() => void runPullJob(job.id, false)}
-                        className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-mono text-sky-300 hover:bg-sky-500/20 disabled:opacity-40 flex items-center gap-1"
-                      >
-                        <Play className="h-3 w-3" /> Pull Now
-                      </button>
-                    </div>
-                  </div>
-                  <div className="text-[10px] font-mono text-slate-500 bg-slate-950/60 rounded px-2 py-1 break-all">
-                    Exact command: {cmdPreview}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Recent rclone Activity Audit Log */}
-        <details className="bb-elevated rounded-lg p-3 text-xs">
-          <summary className="cursor-pointer font-semibold text-slate-300">
-            rclone Activity Audit Log ({rcloneAudit.length} recent record(s))
-          </summary>
-          {rcloneAudit.length === 0 ? (
-            <p className="mt-2 text-[11px] font-mono text-slate-500">
-              No rclone invocations recorded on this machine.
-            </p>
-          ) : (
-            <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto font-mono text-[10px]">
-              {rcloneAudit.map((entry, idx) => (
-                <div key={idx} className="border-b border-slate-800/80 pb-1.5 space-y-0.5">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <span className="text-slate-200">
-                      [{entry.status.toUpperCase()}] {entry.jobName} ({entry.dryRun ? 'dry-run' : 'pull'})
-                    </span>
-                    <span className="text-slate-500">{entry.ts.slice(0, 19).replace('T', ' ')}</span>
-                  </div>
-                  <div className="text-slate-400 break-all">
-                    {entry.command} {entry.args.join(' ')}
-                  </div>
-                  {(entry.error || entry.summary) && (
-                    <div className={entry.error ? 'text-rose-300' : 'text-emerald-300'}>
-                      {entry.error || entry.summary}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </details>
-      </div>
+      )}
     </div>
   );
 };

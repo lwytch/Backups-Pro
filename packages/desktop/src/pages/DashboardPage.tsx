@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { StagingItemInfo } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod, formatBytesUi, formatTimeAgo, type BootstrapPayload } from '../types/bridge';
 
@@ -123,7 +124,14 @@ export const DashboardPage: React.FC<{
   const requiresKey = config.profile.sourceGroups.some(g => g.enabled && g.format !== 'plain-copy');
   const missingKey = requiresKey && !passStatus.configured;
   const latest = snapshots[0];
+  const fullSnapshotsCount = snapshots.filter((s) => (s.backupMode ?? 'full') === 'full').length;
+  const diffSnapshotsCount = snapshots.filter((s) => s.backupMode === 'differential').length;
+  const latestFull = snapshots.find((s) => (s.backupMode ?? 'full') === 'full');
+  const diffsSinceLatestFull = latestFull
+    ? snapshots.filter((s) => s.backupMode === 'differential' && s.baseSnapshotId === latestFull.id).length
+    : 0;
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
+  const attentionTasks = externalSchedules.filter((s) => s.isManagedByBackupBridge && !s.healthy && !s.isLegacyTask);
   const lowStaging = freeStagingBytes !== null && freeStagingBytes < 25 * 1024 * 1024 * 1024;
 
   const latestRun = runs[0];
@@ -138,7 +146,8 @@ export const DashboardPage: React.FC<{
     latest.status !== 'partial' &&
     !latestHasWarnings &&
     liveState.stage !== 'error' &&
-    !hasLegacyTask;
+    !hasLegacyTask &&
+    attentionTasks.length === 0;
 
   return (
     <div className="space-y-5">
@@ -178,12 +187,17 @@ export const DashboardPage: React.FC<{
                     label={latest.backupMode === 'differential' ? 'DIFF' : 'FULL'}
                     tone={latest.backupMode === 'differential' ? 'violet' : 'slate'}
                     dot={false}
+                    tooltip={
+                      latest.backupMode === 'differential'
+                        ? `Differential snapshot against Base Full ${latest.baseArchiveFile ?? ''} (${latest.changedFileCount ?? latest.fileCount} changed/added, ${latest.deletedFileCount ?? 0} deleted).`
+                        : 'Complete self-contained Full snapshot (serves as Base Full for subsequent Differentials).'
+                    }
                   />
                 )}
               </div>
               <p className="text-xs text-slate-400 mt-1">
                 {latest
-                  ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.backupMode === 'differential' ? 'Differential' : 'Full'} · ${latest.fileCount.toLocaleString()} files · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} · ${formatBackupMethod(latest.format)}`
+                  ? `Last snapshot ${formatTimeAgo(latest.createdAt)} · ${latest.backupMode === 'differential' ? `Differential (${(latest.changedFileCount ?? latest.fileCount).toLocaleString()} changed · ${latest.deletedFileCount ?? 0} deleted)` : `Full (${latest.fileCount.toLocaleString()} files)`} · ${latest.gitRepoCount} Git repos · ${formatBytesUi(latest.archiveBytes)} · ${formatBackupMethod(latest.format)}`
                   : 'No snapshots created on this machine yet. Configure a passphrase & destination, then run a Dry Run.'}
               </p>
             </div>
@@ -240,8 +254,8 @@ export const DashboardPage: React.FC<{
         )}
       </div>
 
-      {/* Proactive Alerts Strip (Low Staging Disk / Legacy Task / Missing Key) */}
-      {(lowStaging || hasLegacyTask || missingKey) && (
+      {/* Proactive Alerts Strip (Low Staging Disk / OS Task Attention / Legacy Task / Missing Key) */}
+      {(lowStaging || hasLegacyTask || attentionTasks.length > 0 || missingKey) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {missingKey && (
             <div className="bb-card border-rose-500/40 p-3.5 flex items-center justify-between gap-3">
@@ -254,6 +268,24 @@ export const DashboardPage: React.FC<{
                 className="rounded border border-rose-500/40 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/15"
               >
                 Configure
+              </button>
+            </div>
+          )}
+          {attentionTasks.length > 0 && (
+            <div className="bb-card border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
+              <div className="text-xs min-w-0">
+                <div className="font-semibold text-amber-400">
+                  {attentionTasks.length} Automatic Job(s) Need Attention
+                </div>
+                <div className="text-slate-400 mt-0.5 break-words">
+                  {attentionTasks[0]!.issues[0] ?? 'Check Automatic jobs and click Save & apply jobs.'}
+                </div>
+              </div>
+              <button
+                onClick={() => onNavigate('schedules')}
+                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-amber-300 hover:bg-amber-500/15 shrink-0"
+              >
+                Fix in Jobs
               </button>
             </div>
           )}
@@ -323,12 +355,19 @@ export const DashboardPage: React.FC<{
         </div>
       )}
 
-      {/* KPI Row: 3-2-1 Rule + Total Snapshots + Next Schedule + Staging Free */}
+      {/* KPI Row: 3-2-1 Rule + Full & Differential Chain + OS Schedules + Staging & Policy */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>3-2-1 Backup Rule</span>
-            <StatusBadge label={compliance.compliant ? 'PASS' : 'PARTIAL'} tone={compliance.compliant ? 'emerald' : 'amber'} />
+            <span className="inline-flex items-center gap-1">
+              3-2-1 Backup Rule
+              <InfoTip text="Best-practice resilience: 3 copies of data (original + 2 backups), across 2 different media types (e.g. external USB + cloud), with at least 1 offsite copy." align="left" />
+            </span>
+            <StatusBadge
+              label={compliance.compliant ? 'PASS' : 'PARTIAL'}
+              tone={compliance.compliant ? 'emerald' : 'amber'}
+              tooltip={compliance.details}
+            />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
             {compliance.totalCopies} Copies · {compliance.mediaTypes.length} Media
@@ -338,19 +377,37 @@ export const DashboardPage: React.FC<{
 
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Cataloged Snapshots</span>
+            <span className="inline-flex items-center gap-1">
+              Snapshots (Full &amp; Diff)
+              <InfoTip text="Shows total Full baseline snapshots vs Differential snapshots. Differentials depend on their Base Full (protected automatically from retention pruning and auto-merged on restore)." />
+            </span>
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
           </div>
-          <div className="mt-2 text-xl font-mono font-semibold">{snapshots.length}</div>
+          <div className="mt-2 text-xl font-mono font-semibold">
+            {fullSnapshotsCount} Full · {diffSnapshotsCount} Diff
+          </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            Across {new Set(snapshots.map((s) => s.machineName)).size || 1} machine(s)
+            {latestFull
+              ? `Base Full ${formatTimeAgo(latestFull.createdAt)}${diffsSinceLatestFull > 0 ? ` · ${diffsSinceLatestFull} diff since` : ''}`
+              : 'No Base Full snapshot yet'}
           </div>
         </div>
 
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>OS Schedules</span>
-            <Clock className="h-4 w-4 text-sky-400" />
+            <span className="inline-flex items-center gap-1">
+              Automatic Jobs
+              <InfoTip text="Live status from Windows Task Scheduler or Linux systemd/cron. Hover any Attention badge or click Automatic jobs for details." />
+            </span>
+            {attentionTasks.length > 0 ? (
+              <StatusBadge
+                label="ATTENTION"
+                tone="amber"
+                tooltip={attentionTasks.map((t) => `${t.taskName}: ${t.issues.join(' ')}`).join(' | ')}
+              />
+            ) : (
+              <Clock className="h-4 w-4 text-sky-400" />
+            )}
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
             {externalSchedules.filter((s) => s.isManagedByBackupBridge && s.enabled).length} Active
@@ -364,12 +421,15 @@ export const DashboardPage: React.FC<{
 
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Staging Free Space</span>
+            <span className="inline-flex items-center gap-1">
+              Staging &amp; Policy
+              <InfoTip text="Temporary space available for packing and thorough restore verification, plus your active verification depth and live-changed file policy." align="right" />
+            </span>
             <HardDrive className="h-4 w-4 text-violet-400" />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">{formatBytesUi(freeStagingBytes)}</div>
           <div className="mt-1 text-[11px] text-slate-400 font-mono">
-            Mode: {config.profile.verificationMode}
+            {config.profile.verificationMode} · live: {config.profile.liveChangePolicy ?? 'ask-approval'}
           </div>
         </div>
       </div>
@@ -512,7 +572,25 @@ export const DashboardPage: React.FC<{
         </div>
       )}
 
-      {/* Staging Data Visibility & Failed-Job Cleanup */}
+      {/* Staging Data Visibility & Failed-Job Cleanup (compact 1-line bar when clean; expands automatically if leftover exists) */}
+      {measuredStaging.length === 0 ? (
+        <div className="bb-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <StatusBadge label="STAGING CLEAN" tone="emerald" dot={false} tooltip={`Staging folder (${data.dirs.stagingDir}) and connected drives have zero leftover failed-job or resume folders.`} />
+            <span className="text-slate-400 truncate">
+              No leftover temporary or interrupted staging folders detected.
+            </span>
+          </div>
+          <button
+            disabled={stagingBusy}
+            onClick={() => void measureStagingSizes()}
+            className="rounded border border-slate-700 px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-1 shrink-0"
+          >
+            <RefreshCw className={`h-3 w-3 ${stagingBusy ? 'animate-spin' : ''}`} />
+            {stagingBusy ? 'Scanning...' : 'Re-scan Staging'}
+          </button>
+        </div>
+      ) : (
       <div className="bb-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -530,25 +608,16 @@ export const DashboardPage: React.FC<{
               <RefreshCw className={`h-3 w-3 ${stagingBusy ? 'animate-spin' : ''}`} />
               {stagingBusy ? 'Scanning...' : 'Measure Sizes'}
             </button>
-            {measuredStaging.length > 0 && (
-              <button
-                disabled={stagingBusy || liveState.active}
-                onClick={() => void handleClearAllStaging()}
-                className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
-              >
-                <Trash2 className="h-3 w-3" />
-                Clear All ({measuredStaging.length})
-              </button>
-            )}
+            <button
+              disabled={stagingBusy || liveState.active}
+              onClick={() => void handleClearAllStaging()}
+              className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
+            >
+              <Trash2 className="h-3 w-3" />
+              Clear All ({measuredStaging.length})
+            </button>
           </div>
         </div>
-
-        {measuredStaging.length === 0 ? (
-          <div className="bb-elevated rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>Staging clean — no leftover temporary or failed-job staging folders detected.</span>
-            <StatusBadge label="0 LEFTOVER" tone="emerald" dot={false} />
-          </div>
-        ) : (
           <div className="space-y-2">
             {measuredStaging.map((item) => (
               <div key={item.id} className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
@@ -603,8 +672,8 @@ export const DashboardPage: React.FC<{
               </div>
             ))}
           </div>
-        )}
       </div>
+      )}
 
       {/* Multi-Machine Fleet Status + Destinations At-a-Glance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -666,6 +735,7 @@ export const DashboardPage: React.FC<{
                               label={!s.enabled ? 'PAUSED' : s.healthy ? (s.lastRunStatus?.toUpperCase() ?? s.state) : 'ISSUE'}
                               tone={!s.enabled ? 'slate' : s.healthy ? 'emerald' : 'rose'}
                               dot={false}
+                              tooltip={s.issues?.length ? s.issues.join(' ') : `${s.name}: ${s.state}`}
                             />
                           </div>
                         </div>

@@ -30,6 +30,8 @@ const api = {
     forceNonEmpty?: boolean;
   }) => ipcRenderer.invoke('bb:restore-archive', payload),
   software: (updates: boolean) => ipcRenderer.invoke('bb:software', updates),
+  updateSoftware: (id: string, mode: 'install' | 'update') =>
+    ipcRenderer.invoke('bb:software-update', { id, mode }),
   openSoftwareDownload: (id: string) => ipcRenderer.invoke('bb:software-download', id),
   startup: (enabled?: boolean) => ipcRenderer.invoke('bb:startup', enabled),
   testToast: () => ipcRenderer.invoke('bb:test-toast'),

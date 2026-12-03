@@ -1,5 +1,5 @@
 import type {
-  AppConfig, SoftwareId, SoftwareStatus, ScheduleConfig,
+  AppConfig, SoftwareId, SoftwareStatus, SoftwareUpdateResult, ScheduleConfig,
   AppDirectories,
   BackupExecutionResult,
   BackupRunRecord,
@@ -84,6 +84,7 @@ export interface BackupBridgeApi {
     forceNonEmpty?: boolean;
   }) => Promise<{ destination: string; manifestChecked: boolean; gitReposChecked: number; warnings: string[] }>;
   software: (updates: boolean) => Promise<SoftwareStatus[]>;
+  updateSoftware: (id: SoftwareId, mode: 'install' | 'update') => Promise<SoftwareUpdateResult>;
   openSoftwareDownload: (id: SoftwareId) => Promise<void>;
   startup: (enabled?: boolean) => Promise<boolean>;
   testToast: () => Promise<{ ok: boolean }>;

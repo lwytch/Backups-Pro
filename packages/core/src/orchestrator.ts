@@ -93,6 +93,7 @@ export interface BackupRunOptions {
   formatOverride?: BackupFormat;
   backupModeOverride?: BackupMode;
   destinationIdsOverride?: string[];
+  now?: Date;
   onProgress?: (state: LiveRunState) => void;
   shouldSuppressOsToast?: () => boolean;
 }
@@ -271,12 +272,32 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       return group.format || config.profile.defaultFormat;
     };
 
-    const resolveRequestedMode = (group: SourceGroupConfig): BackupMode => {
-      if (options.backupModeOverride) return options.backupModeOverride;
-      if (activeSchedule?.backupModeOverride && activeSchedule.backupModeOverride !== 'inherit') {
-        return activeSchedule.backupModeOverride;
+    const runDate = options.now ?? new Date();
+    const resolveRequestedMode = (group: SourceGroupConfig): { mode: BackupMode; intervalDays: number; note?: string } => {
+      const groupInterval = group.fullBackupIntervalDays ?? 7;
+      if (options.backupModeOverride) {
+        return { mode: options.backupModeOverride, intervalDays: groupInterval };
       }
-      return group.backupMode ?? 'full';
+      if (activeSchedule?.backupModeOverride === 'weekly-full-daily-diff') {
+        const fullDay = activeSchedule.fullBackupDayOfWeek ?? 0;
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        if (runDate.getDay() === fullDay) {
+          return {
+            mode: 'full',
+            intervalDays: 7,
+            note: `Weekly Full + Daily Diff schedule: today is ${dayNames[fullDay]} — running scheduled weekly Full baseline.`,
+          };
+        }
+        return {
+          mode: 'differential',
+          intervalDays: 7,
+          note: `Weekly Full + Daily Diff schedule: running Differential (weekly Full is scheduled for ${dayNames[fullDay]}; auto-promotes to Full if baseline is >7 days old).`,
+        };
+      }
+      if (activeSchedule?.backupModeOverride && activeSchedule.backupModeOverride !== 'inherit') {
+        return { mode: activeSchedule.backupModeOverride, intervalDays: groupInterval };
+      }
+      return { mode: group.backupMode ?? 'full', intervalDays: groupInterval };
     };
 
     const resolveEffectiveDestIds = (group: SourceGroupConfig): string[] => {
@@ -307,7 +328,11 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     for (let gIdx = 0; gIdx < targetGroups.length; gIdx++) {
       const group = targetGroups[gIdx]!;
       const effectiveFormat = resolveEffectiveFormat(group);
-      const requestedMode = resolveRequestedMode(group);
+      const modePlan = resolveRequestedMode(group);
+      const requestedMode = modePlan.mode;
+      if (modePlan.note) {
+        logger.log('INFO', modePlan.note);
+      }
       const effectiveDestIds = resolveEffectiveDestIds(group);
       const boundPaths = (config.machine.sourceBindings[group.id] ?? [])
         .map((p) => expandUserPath(p))
@@ -328,9 +353,19 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       }
 
       // Optional schedule skip-if-already-backed-up-today
+      // Never skip a scheduled Full baseline if today's earlier snapshot was only a Differential!
       const sched = activeSchedule;
       const latestSnap = catalog.getLatestSnapshotForGroup(group.id, config.machine.machineId);
-      if (!dryRun && !options.force && sched?.skipIfAlreadyBackedUpToday && latestSnap?.format === effectiveFormat && isSameLocalDate(latestSnap.createdAt)) {
+      const sameModeOrHigher =
+        requestedMode !== 'full' || (latestSnap?.backupMode ?? 'full') === 'full';
+      if (
+        !dryRun &&
+        !options.force &&
+        sched?.skipIfAlreadyBackedUpToday &&
+        latestSnap?.format === effectiveFormat &&
+        sameModeOrHigher &&
+        isSameLocalDate(latestSnap.createdAt)
+      ) {
         const hasSyncedCopy = latestSnap.copies.some((c) => c.status === 'synced');
         if (hasSyncedCopy) {
           logger.log('INFO', `Source group "${group.name}" already has a verified snapshot today — skipping.`);
@@ -450,7 +485,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           config,
           group.id,
           effectiveFormat,
-          group.fullBackupIntervalDays ?? 7
+          modePlan.intervalDays
         );
         if (!usableBase) {
           logger.log(

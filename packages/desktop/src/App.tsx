@@ -3,9 +3,11 @@ import {
   Activity,
   Archive,
   BookOpen,
-  CalendarClock, Download,
+  CalendarClock,
   Cloud,
+  CloudDownload,
   Command,
+  Download,
   FolderGit2,
   LayoutDashboard,
   Moon,
@@ -19,6 +21,7 @@ import { CommandPalette, type PaletteAction } from './components/CommandPalette'
 import { LogDrawer } from './components/LogDrawer';
 import { ToastContainer } from './components/ToastContainer';
 import { BackupsPage } from './pages/BackupsPage';
+import { CloudPullPage } from './pages/CloudPullPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DestinationsPage } from './pages/DestinationsPage';
 import { HelpPage } from './pages/HelpPage';
@@ -28,7 +31,7 @@ import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
 import type { BootstrapPayload, UiToast } from './types/bridge';
 
-type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'schedules' | 'software' | 'settings' | 'help';
+type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'cloud-pull' | 'schedules' | 'software' | 'settings' | 'help';
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('dashboard');
@@ -193,7 +196,8 @@ export const App: React.FC = () => {
       { id: 'nav-dash', label: 'Go to Dashboard & Fleet', category: 'Navigate', run: () => setTab('dashboard') },
       { id: 'nav-bak', label: 'Go to Backups Ledger', category: 'Navigate', run: () => setTab('backups') },
       { id: 'nav-src', label: 'Go to Sources & Repo Health', category: 'Navigate', run: () => setTab('sources') },
-      { id: 'nav-dst', label: 'Go to Destinations & Cloud Pull', category: 'Navigate', run: () => setTab('destinations') },
+      { id: 'nav-dst', label: 'Go to Destinations & USB Drives', category: 'Navigate', run: () => setTab('destinations') },
+      { id: 'nav-pull', label: 'Go to Cloud-to-Local Pull (rclone)', category: 'Navigate', run: () => setTab('cloud-pull') },
       { id: 'nav-sch', label: 'Manage automatic jobs', category: 'Navigate', run: () => setTab('schedules') },
       { id: 'nav-tools', label: 'Software, Security & Downloads', category: 'Navigate', run: () => setTab('software') },
       { id: 'nav-set', label: 'Go to Restore Wizard & Vault', category: 'Navigate', run: () => setTab('settings') },
@@ -207,6 +211,7 @@ export const App: React.FC = () => {
     { id: 'backups', label: 'Backups', icon: <Archive className="h-4 w-4" /> },
     { id: 'sources', label: 'Sources & Git', icon: <FolderGit2 className="h-4 w-4" /> },
     { id: 'destinations', label: 'Destinations', icon: <Cloud className="h-4 w-4" /> },
+    { id: 'cloud-pull', label: 'Cloud Pull', icon: <CloudDownload className="h-4 w-4" /> },
     { id: 'schedules', label: 'Automatic jobs', icon: <CalendarClock className="h-4 w-4" /> },
     { id: 'software', label: 'Software & Security', icon: <Download className="h-4 w-4" /> },
     { id: 'settings', label: 'Restore & Vault', icon: <Settings className="h-4 w-4" /> },
@@ -338,10 +343,19 @@ export const App: React.FC = () => {
                 <DestinationsPage
                   config={data.config}
                   externalDrives={data.externalDrives}
+                  onSaveConfig={handleSaveConfig}
+                  onRefresh={refresh}
+                  onNavigate={(t) => setTab(t as TabId)}
+                  onToast={pushToast}
+                />
+              )}
+              {tab === 'cloud-pull' && (
+                <CloudPullPage
+                  config={data.config}
                   rcloneAvailable={Boolean(data.tools.rcloneBin)}
                   rcloneAudit={data.rcloneAudit}
                   onSaveConfig={handleSaveConfig}
-                  onRefresh={refresh}
+                  onNavigate={(t) => setTab(t as TabId)}
                   onToast={pushToast}
                 />
               )}

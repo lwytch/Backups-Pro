@@ -5,6 +5,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  Info,
   Lock,
   Play,
   Plus,
@@ -14,8 +15,11 @@ import {
 } from 'lucide-react';
 import type { AppConfig, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
 import { ProviderLogo } from '../components/BrandLogos';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
+
+const selectCls = 'rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500';
 
 export const SourcesPage: React.FC<{
   config: AppConfig;
@@ -192,92 +196,67 @@ export const SourcesPage: React.FC<{
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">Sources & Read-Only Git Health</h1>
-          <p className="text-xs text-slate-400">
-            Organize local project folders or any custom folders into independent backup jobs. Backup Bridge is strictly read-only on your repos.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            value={newGroupName}
-            onChange={(e) => setNewGroupName(e.target.value)}
-            placeholder="New group (e.g. Git Plain Copy)"
-            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-48"
-          />
-          <select
-            value={newGroupFormat}
-            onChange={(e) => setNewGroupFormat(e.target.value as BackupFormat)}
-            className="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
-            title="Initial backup method for new group"
-          >
-            <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
-            <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
-            <option value="7z-aes256">Classic 7-Zip (.7z)</option>
-            <option value="plain-copy">Plain File Copy</option>
-            <option value="restic">Restic</option>
-          </select>
-          <select
-            value={newGroupMode}
-            onChange={(e) => setNewGroupMode(e.target.value as BackupMode)}
-            className="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
-            title="Full vs Differential mode"
-          >
-            <option value="full">Full</option>
-            <option value="differential">Diff (changes only)</option>
-          </select>
-          <button
-            onClick={() => void addSourceGroup()}
-            className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center gap-1"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Group
-          </button>
-        </div>
+      {/* Page Title */}
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
+          <FolderGit2 className="h-5 w-5 text-sky-400" />
+          Sources &amp; Read-Only Git Health
+        </h1>
+        <p className="text-xs text-slate-400 mt-0.5">
+          Organize local folders into Source Groups, choose how each group backs up and which drives it targets, and inspect Git repository health read-only.
+        </p>
       </div>
 
-      {/* Quick Subfolder Picker (inspect & bind subfolders of a parent directory) */}
+      {/* Structured Create New Source Group Card */}
       <div className="bb-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-semibold">Quick Parent Folder Explorer</div>
-            <div className="text-[11px] text-slate-400">
-              Inspect subfolders inside your Git root and assign any subfolder to a Source Group in one click
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              value={subfoldersRoot}
-              onChange={(e) => setSubfoldersRoot(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono w-48"
-            />
-            <button
-              onClick={() => void inspectSubfolders()}
-              className="rounded border border-slate-700 px-2.5 py-1 text-xs font-mono hover:bg-slate-800"
-            >
-              List Subfolders
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">Create New Source Group</h2>
+          <InfoTip text="A Source Group defines a named backup set (e.g. 'Git Projects' or 'Documents'), its backup format, exclusions, and which destinations it writes to. Folder paths are bound per machine." />
         </div>
-        {subfolders.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {subfolders.map((sf) => (
-              <button
-                key={sf.fullPath}
-                onClick={() => {
-                  const firstGroup = config.profile.sourceGroups[0];
-                  if (firstGroup) void addFolderToGroup(firstGroup.id, sf.fullPath);
-                }}
-                className="bb-elevated rounded-md px-2.5 py-1.5 text-xs font-mono hover:border-sky-500/50 flex items-center gap-1.5"
-                title={`Add ${sf.fullPath} to ${config.profile.sourceGroups[0]?.name ?? 'first group'}`}
-              >
-                <FolderPlus className="h-3.5 w-3.5 text-sky-400" />
-                {sf.name}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs items-end">
+          <label className="space-y-1">
+            <span className="text-[11px] text-slate-400 block">Group name</span>
+            <input
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="e.g. Git Plain Copy"
+              className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[11px] text-slate-400 block">Backup method</span>
+            <select
+              value={newGroupFormat}
+              onChange={(e) => setNewGroupFormat(e.target.value as BackupFormat)}
+              className={`${selectCls} w-full`}
+            >
+              <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
+              <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
+              <option value="7z-aes256">Classic 7-Zip (.7z)</option>
+              <option value="plain-copy">Plain File Copy (Unencrypted)</option>
+              <option value="restic">Restic (Local/USB/NAS only)</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-[11px] text-slate-400 block">Default backup mode</span>
+            <select
+              value={newGroupMode}
+              onChange={(e) => setNewGroupMode(e.target.value as BackupMode)}
+              className={`${selectCls} w-full`}
+            >
+              <option value="full">Full Snapshot (all scanned files)</option>
+              <option value="differential">Differential (changes since last Full)</option>
+            </select>
+          </label>
+          <button
+            onClick={() => void addSourceGroup()}
+            disabled={!newGroupName.trim()}
+            className="rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Source Group
+          </button>
+        </div>
       </div>
 
       {/* Configured Source Groups */}
@@ -285,9 +264,10 @@ export const SourcesPage: React.FC<{
         {config.profile.sourceGroups.map((group) => {
           const boundPaths = config.machine.sourceBindings[group.id] ?? [];
           return (
-            <div key={group.id} className="bb-card p-4 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
+            <div key={group.id} className="bb-card p-4 space-y-3.5">
+              {/* Clean Card Header — ONLY name, enable toggle, mode badge, and delete */}
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <input
                       type="checkbox"
@@ -295,121 +275,171 @@ export const SourcesPage: React.FC<{
                       onChange={(e) => void changeGroup(group.id, { enabled: e.target.checked })}
                       title="Enable or pause this source group"
                     />
-                    <FolderGit2 className="h-4 w-4 text-sky-400" />
-                    <span className={`text-sm font-semibold ${group.enabled ? '' : 'line-through text-slate-500'}`}>{group.name}</span>
-                    <StatusBadge label={group.enabled ? (group.backupMode === 'differential' ? 'DIFF' : 'FULL') : 'PAUSED'} tone={!group.enabled ? 'slate' : group.backupMode === 'differential' ? 'sky' : 'emerald'} dot={false} />
+                    <FolderGit2 className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span className={`text-sm font-semibold truncate ${group.enabled ? '' : 'line-through text-slate-500'}`}>
+                      {group.name}
+                    </span>
+                    <StatusBadge
+                      label={group.enabled ? (group.backupMode === 'differential' ? 'DIFF' : 'FULL') : 'PAUSED'}
+                      tone={!group.enabled ? 'slate' : group.backupMode === 'differential' ? 'sky' : 'emerald'}
+                      dot={false}
+                      tooltip={
+                        !group.enabled
+                          ? 'This source group is paused and skipped by manual and automatic backups.'
+                          : group.backupMode === 'differential'
+                            ? 'Default manual mode is Differential (packs only changes since the last Full snapshot). Automatic jobs can also use Weekly Full + Daily Diff.'
+                            : 'Default manual mode is Full Snapshot (complete self-contained backup).'
+                      }
+                    />
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    {boundPaths.length} folder(s) bound on {config.machine.machineName}
+                    {boundPaths.length} folder(s) bound on <span className="font-mono text-slate-300">{config.machine.machineName}</span>
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                {config.profile.sourceGroups.length > 1 && (
+                  <button
+                    onClick={() => void deleteGroup(group.id)}
+                    className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 shrink-0"
+                    title="Delete source group"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Clean Labeled Backup Settings Block (Backup Method ABOVE Backup Mode & Preset) */}
+              <div className="bb-elevated rounded-lg p-3 space-y-2.5 text-xs">
+                <label className="space-y-1 block">
+                  <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                    <span>Backup method</span>
+                    <InfoTip text="Native AEAD (.tar.zst.bbx) is pure Node.js with zero external tools and preserves symlinks on exFAT. 7-Zip AEAD gives smaller archives via 7z. Plain File Copy writes a readable unencrypted folder directly to Local/USB/NAS drives." />
+                  </span>
                   <select
                     value={group.format}
                     onChange={(e) => void updateGroupFormat(group.id, e.target.value as BackupFormat)}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono"
-                    title="Backup archive format for this source group"
+                    className={`${selectCls} w-full`}
                   >
-                    <option value="tar-zst-bbx">AEAD .tar.zst.bbx (Default)</option>
-                    <option value="7z-bbx">AEAD .7z.bbx (Zero CLI leak)</option>
-                    <option value="7z-aes256">Classic .7z AES-256</option>
-                    <option value="restic">Restic (External/Local only)</option>
-                    <option value="plain-copy">Plain file copy (unencrypted)</option>
+                    <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx — Default)</option>
+                    <option value="7z-bbx">7-Zip AEAD (.7z.bbx — Zero CLI leak)</option>
+                    <option value="7z-aes256">Classic 7-Zip AES-256 (.7z)</option>
+                    <option value="plain-copy">Plain File Copy (Unencrypted folder)</option>
+                    <option value="restic">Restic Encrypted Repo (External/Local only)</option>
                     {group.format === 'git-bundle-bbx' && <option value="git-bundle-bbx">Git bundle (legacy selection)</option>}
                   </select>
-                  {config.profile.sourceGroups.length > 1 && (
-                    <button
-                      onClick={() => void deleteGroup(group.id)}
-                      className="p-1 text-slate-500 hover:text-rose-400"
-                      title="Delete source group"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
+                </label>
 
-              {group.format !== 'restic' && (
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <label className="flex items-center gap-2">
-                    <span className="text-slate-300">Backup mode</span>
+                {group.format !== 'restic' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="space-y-1">
+                      <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                        <span>Backup mode</span>
+                        <InfoTip text="Full saves everything in one standalone backup. Differential saves only files added/changed since the last Base Full (and automatically merges Base Full + Diff when you restore). To run Weekly Full + Daily Diff automatically, configure that under Automatic jobs." />
+                      </span>
+                      <select
+                        className={`${selectCls} w-full`}
+                        value={group.backupMode ?? 'full'}
+                        onChange={(e) => {
+                          const mode = e.target.value as BackupMode;
+                          void changeGroup(group.id, { backupMode: mode }).then(() =>
+                            onToast(
+                              'Backup Mode Saved ✓',
+                              `${group.name}: ${mode === 'differential' ? 'Differential (changed files since last Full)' : 'Full Snapshot'}.`,
+                              'success'
+                            )
+                          );
+                        }}
+                      >
+                        <option value="full">Full Snapshot (everything)</option>
+                        <option value="differential">Differential (changes only)</option>
+                      </select>
+                    </label>
+
+                    {(group.backupMode ?? 'full') === 'differential' ? (
+                      <label className="space-y-1">
+                        <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                          <span>Auto-Full interval (days)</span>
+                          <InfoTip text="When running in Differential mode, automatically takes a fresh Base Full baseline once the previous Full is older than this many days (set 0 to only refresh manually)." align="right" />
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={90}
+                          value={group.fullBackupIntervalDays ?? 7}
+                          onChange={(e) =>
+                            void changeGroup(group.id, {
+                              fullBackupIntervalDays: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
+                            })
+                          }
+                          className={`${selectCls} w-full`}
+                        />
+                      </label>
+                    ) : group.format !== 'plain-copy' ? (
+                      <label className="space-y-1">
+                        <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                          <span>Compression &amp; verify preset</span>
+                          <InfoTip text="Fast uses light compression. Balanced uses standard compression + AEAD stream verification (full restore check every 7 days). Thorough extracts and verifies every file SHA-256 + git fsck on every single run." align="right" />
+                        </span>
+                        <select
+                          className={`${selectCls} w-full`}
+                          value={group.backupPreset ?? 'inherit'}
+                          onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
+                        >
+                          <option value="inherit">Use profile settings</option>
+                          <option value="fast">Fast · low compression</option>
+                          <option value="balanced">Balanced · standard</option>
+                          <option value="thorough">Thorough · full restore check</option>
+                        </select>
+                      </label>
+                    ) : null}
+                  </div>
+                )}
+
+                {group.format !== 'plain-copy' && group.format !== 'restic' && (group.backupMode ?? 'full') === 'differential' && (
+                  <label className="space-y-1 block">
+                    <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                      <span>Compression &amp; verify preset</span>
+                      <InfoTip text="Controls archive compression level and verification depth for this group." />
+                    </span>
                     <select
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px]"
-                      value={group.backupMode ?? 'full'}
-                      onChange={(e) => {
-                        const mode = e.target.value as BackupMode;
-                        void changeGroup(group.id, { backupMode: mode }).then(() =>
-                          onToast(
-                            'Backup Mode Saved ✓',
-                            `${group.name}: ${mode === 'differential' ? 'Differential (changed files since last Full)' : 'Full Snapshot'}.`,
-                            'success'
-                          )
-                        );
-                      }}
+                      className={`${selectCls} w-full`}
+                      value={group.backupPreset ?? 'inherit'}
+                      onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
                     >
-                      <option value="full">Full Snapshot (everything)</option>
-                      <option value="differential">Differential (changes only since last Full)</option>
+                      <option value="inherit">Use profile settings</option>
+                      <option value="fast">Fast · low compression</option>
+                      <option value="balanced">Balanced · standard</option>
+                      <option value="thorough">Thorough · full restore check</option>
                     </select>
                   </label>
-                  {(group.backupMode ?? 'full') === 'differential' && (
-                    <label className="flex items-center gap-1.5">
-                      <span className="text-slate-400">New Full every</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={90}
-                        value={group.fullBackupIntervalDays ?? 7}
-                        onChange={(e) =>
-                          void changeGroup(group.id, {
-                            fullBackupIntervalDays: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-14 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px]"
-                      />
-                      <span className="text-slate-400">days (0 = manual)</span>
-                    </label>
-                  )}
-                </div>
-              )}
+                )}
 
-              {group.format === 'plain-copy' ? (
-                <p className="text-xs text-amber-300">
-                  Writes a dated, readable folder on local, USB or NAS storage. Files are verified before publication, interrupted copies resume cleanly, and previous copies are kept until you remove them.
-                </p>
-              ) : group.format === 'restic' ? (
-                !config.profile.toolSecurity.allowRestic && (
-                  <p className="text-xs text-amber-300">
-                    Restic is disabled in Software &amp; Security settings. Enable &quot;Allow restic&quot; there before running this group.
+                {group.format === 'plain-copy' && (
+                  <p className="text-[11px] text-amber-300/95 leading-relaxed">
+                    Writes a dated, readable folder directly onto Local, USB, or NAS storage (blocked on cloud sync drives). Files are 100% SHA-256 verified before publishing and interrupted runs resume cleanly.
                   </p>
-                )
-              ) : (
-                <label className="block text-xs">
-                  Backup preset
-                  <select
-                    className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-1"
-                    value={group.backupPreset ?? 'inherit'}
-                    onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
-                  >
-                    <option value="inherit">Use profile settings</option>
-                    <option value="fast">Fast · low compression</option>
-                    <option value="balanced">Balanced · standard compression</option>
-                    <option value="thorough">Thorough · full restore check every run</option>
-                  </select>
-                </label>
-              )}
+                )}
+                {group.format === 'restic' && !config.profile.toolSecurity.allowRestic && (
+                  <p className="text-[11px] text-amber-300 leading-relaxed">
+                    Restic is locked OFF in Software &amp; Security. Enable &quot;Allow restic&quot; there before running this group.
+                  </p>
+                )}
+              </div>
+
+              {/* Exclusions Checkbox */}
               <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
+                  className="mt-0.5"
                   checked={group.useDefaultExcludes !== false}
                   onChange={(e) => void changeGroup(group.id, { useDefaultExcludes: e.target.checked })}
                 />
                 <span>
-                  Exclude rebuildable dependency/build folders (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>build</code>, <code>.venv</code>…).{' '}
-                  <span className="text-slate-400">
-                    Source code &amp; <code>.git</code> history are always included (explains why a 20+ GB dev tree backs up as ~6 GB). Uncheck only if you want a raw copy of every build cache.
-                  </span>
+                  Exclude rebuildable dependency/build folders (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>.venv</code>…){' '}
+                  <InfoTip text="Source code, hidden files (.env), and complete .git history are ALWAYS backed up (exclusions never run inside .git/). Skipping rebuildable packages is why a 20+ GB code folder backs up as ~6–16 GB. Uncheck for a 100% raw copy." />
                 </span>
               </label>
+
+              {/* Multi-Select Destinations */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">
@@ -422,6 +452,7 @@ export const SourcesPage: React.FC<{
                       }
                       tone={group.destinationIds.length === 0 ? 'sky' : 'emerald'}
                       dot={false}
+                      tooltip="Automatic jobs inherit these destinations unless you explicitly set an Advanced destination override on a job."
                     />
                   </div>
                   {config.profile.destinations.length > 0 && (
@@ -443,7 +474,7 @@ export const SourcesPage: React.FC<{
                         className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
                         title="Use every enabled destination automatically"
                       >
-                        Auto (all enabled)
+                        Auto (all)
                       </button>
                     </div>
                   )}
@@ -497,16 +528,14 @@ export const SourcesPage: React.FC<{
                     })}
                   </div>
                 )}
-                {config.profile.destinations.length > 0 && (
-                  <p className="text-[11px] text-slate-400">
-                    Click any drive or cloud checkbox to select multiple destinations or deselect them. Unchecking all switches back to Auto (all enabled destinations).
-                  </p>
-                )}
               </div>
+
+              {/* Bound Local Folders */}
               <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-300">Folders bound on {config.machine.machineName}</div>
                 {boundPaths.length === 0 ? (
                   <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">
-                    No folders bound on this machine yet.
+                    No folders bound on this machine yet. Click &quot;Add Folder&quot; below.
                   </div>
                 ) : (
                   boundPaths.map((p) => (
@@ -524,7 +553,8 @@ export const SourcesPage: React.FC<{
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              {/* Action Row */}
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   onClick={() => void addFolderToGroup(group.id)}
                   className="flex-1 rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 px-2.5 text-xs font-mono text-slate-300 hover:text-sky-300 flex items-center justify-center gap-1.5"
@@ -538,7 +568,7 @@ export const SourcesPage: React.FC<{
                       disabled={liveActive || !group.enabled || boundPaths.length === 0}
                       onClick={() => onRunGroup(group.id, 'full')}
                       className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1"
-                      title="Run a Full backup of this group right now"
+                      title="Run a complete Full backup of this group right now"
                     >
                       <Play className="h-3 w-3 fill-current" />
                       Run Full
@@ -548,7 +578,7 @@ export const SourcesPage: React.FC<{
                         disabled={liveActive || !group.enabled || boundPaths.length === 0}
                         onClick={() => onRunGroup(group.id, 'differential')}
                         className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1"
-                        title="Back up only files changed since this group's last Full snapshot"
+                        title="Back up only files added or modified since this group's last Full snapshot"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         Run Diff
@@ -562,19 +592,64 @@ export const SourcesPage: React.FC<{
         })}
       </div>
 
+      {/* Collapsible Quick Subfolder Explorer (kept compact when not in use) */}
+      <details className="bb-card p-4">
+        <summary className="cursor-pointer text-xs font-semibold text-slate-200 flex items-center gap-2">
+          <span>Quick Parent Folder Explorer (inspect &amp; bind subfolders in one click)</span>
+          <InfoTip text="Optional helper: enter a parent directory (e.g. C:\Path\To\Projects or ~/projects) and click List Subfolders to bind individual subfolders into your first Source Group." />
+        </summary>
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={subfoldersRoot}
+              onChange={(e) => setSubfoldersRoot(e.target.value)}
+              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono w-56"
+            />
+            <button
+              onClick={() => void inspectSubfolders()}
+              className="rounded border border-slate-700 px-2.5 py-1 text-xs font-mono hover:bg-slate-800"
+            >
+              List Subfolders
+            </button>
+          </div>
+          {subfolders.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {subfolders.map((sf) => (
+                <button
+                  key={sf.fullPath}
+                  onClick={() => {
+                    const firstGroup = config.profile.sourceGroups[0];
+                    if (firstGroup) void addFolderToGroup(firstGroup.id, sf.fullPath);
+                  }}
+                  className="bb-elevated rounded-md px-2.5 py-1.5 text-xs font-mono hover:border-sky-500/50 flex items-center gap-1.5"
+                  title={`Add ${sf.fullPath} to ${config.profile.sourceGroups[0]?.name ?? 'first group'}`}
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-sky-400" />
+                  {sf.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
+
       {/* Read-Only Git Repository Health & Lock Inspector */}
       <div className="bb-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold">Read-Only Git Repository Health & Active Lock Detector</h2>
-            <p className="text-[11px] text-slate-400">
-              Detects active `.git/index.lock`, in-progress merges/rebases, dirty files, unpushed commits, and runs optional `git fsck`
+            <h2 className="text-sm font-semibold flex items-center gap-1.5">
+              <span>Read-Only Git Repository Health &amp; Lock Inspector</span>
+              <InfoTip text="Strictly read-only diagnostic tool — runs git status, rev-list, lock checks, and optional git fsck without ever modifying, committing, resetting, or pushing your repos." />
+            </h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Pre-flight check across every Git repository inside your bound source folders.
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => void scanRepos(false)}
               disabled={scanning}
+              title="Fast read-only scan (~2s): checks branch, dirty edits, unpushed commits, and active .git/index.lock files"
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1.5"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
@@ -583,6 +658,7 @@ export const SourcesPage: React.FC<{
             <button
               onClick={() => void scanRepos(true)}
               disabled={scanning}
+              title="Deep integrity scan: runs the fast scan PLUS `git fsck` on every repository to verify .git object integrity on disk"
               className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -591,9 +667,37 @@ export const SourcesPage: React.FC<{
           </div>
         </div>
 
+        {/* Clear Plain-English Explanation of Git Health */}
+        <div className="bb-elevated rounded-lg p-3 text-[11px] text-slate-300 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="flex items-start gap-2">
+            <Info className="h-3.5 w-3.5 text-sky-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-slate-100">Working Tree:</strong> Uncommitted edits or new untracked files (backed up normally, but active IDE saves can trigger live-change checks).
+            </div>
+          </div>
+          <div className="flex items-start gap-2">
+            <Info className="h-3.5 w-3.5 text-violet-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-slate-100">Unpushed:</strong> Local commits not yet pushed to GitHub/remote — these exist <em>only</em> on this PC until backed up or pushed.
+            </div>
+          </div>
+          <div className="flex items-start gap-2">
+            <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-slate-100">Git Lock / Safety:</strong> Detects active <code>.git/index.lock</code> or in-progress merges/rebases so backups never snapshot a half-finished Git operation.
+            </div>
+          </div>
+          <div className="flex items-start gap-2">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-slate-100">fsck Integrity:</strong> Runs <code>git fsck</code> to verify every Git commit and object file inside <code>.git</code> is uncorrupted on disk.
+            </div>
+          </div>
+        </div>
+
         {repos.length === 0 ? (
           <div className="text-xs font-mono text-slate-500 py-5 text-center">
-            Click &quot;Scan Repos&quot; to inspect all Git repositories under your configured source folders.
+            Click &quot;Scan Repos&quot; (fast) or &quot;Scan + git fsck&quot; (deep integrity check) to inspect all Git repositories under your configured source folders.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -602,10 +706,30 @@ export const SourcesPage: React.FC<{
                 <tr>
                   <th className="py-2 pr-3">Repository</th>
                   <th className="py-2 pr-3">Branch</th>
-                  <th className="py-2 pr-3">Working Tree</th>
-                  <th className="py-2 pr-3">Unpushed</th>
-                  <th className="py-2 pr-3">Git Lock / Safety</th>
-                  <th className="py-2 pr-3">fsck</th>
+                  <th className="py-2 pr-3">
+                    <span className="inline-flex items-center gap-1">
+                      Working Tree
+                      <InfoTip text="Modified or untracked files in your working directory that have not been committed yet." />
+                    </span>
+                  </th>
+                  <th className="py-2 pr-3">
+                    <span className="inline-flex items-center gap-1">
+                      Unpushed
+                      <InfoTip text="Local Git commits ahead of the remote tracking branch that are not yet backed up on GitHub/GitLab." />
+                    </span>
+                  </th>
+                  <th className="py-2 pr-3">
+                    <span className="inline-flex items-center gap-1">
+                      Git Lock / Safety
+                      <InfoTip text="Checks for active .git/index.lock files or in-progress merge/rebase/cherry-pick operations." />
+                    </span>
+                  </th>
+                  <th className="py-2 pr-3">
+                    <span className="inline-flex items-center gap-1">
+                      fsck
+                      <InfoTip text="Result of `git fsck` object database verification (populated when clicking 'Scan + git fsck')." align="right" />
+                    </span>
+                  </th>
                   <th className="py-2 text-right">Open</th>
                 </tr>
               </thead>

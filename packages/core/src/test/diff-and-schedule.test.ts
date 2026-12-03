@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import {
   DIFF_META_FILENAME,
   applyRetentionInDirectory,
+  decodeWindowsTaskResult,
   executeBackupRun,
   executeSafeRestore,
   findGitExecutable,
@@ -318,6 +319,99 @@ test('schedule overrides control format, differential mode, and target destinati
     assert.deepEqual(diffMeta.deletedPaths, ['delete-me.txt']);
     assert.equal(diffMeta.baseSnapshotId, snap1.id);
     assert.deepEqual(await fs.readdir(dstA), []);
+  } finally {
+    restoreEnv(keys, prev);
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('weekly-full-daily-diff runs Full on configured Full day, Diff on other days, and decodes Windows task results', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-weekly-diff-'));
+  const keys = [
+    'BACKUP_BRIDGE_HOME',
+    'BACKUP_BRIDGE_PASSPHRASE',
+    'BACKUP_BRIDGE_FORCE_KEYFILE',
+    'BACKUP_BRIDGE_DISABLE_TOASTS',
+    'BACKUP_BRIDGE_DESKTOP',
+  ];
+  const prev = snapshotEnv(keys);
+  try {
+    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
+    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
+    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+
+    assert.equal(decodeWindowsTaskResult('0x0'), 'Success (0x0)');
+    assert.equal(decodeWindowsTaskResult('0x41303'), 'Not run yet (0x41303)');
+    assert.equal(decodeWindowsTaskResult('0x41301'), 'Currently running (0x41301)');
+
+    const src = path.join(tmp, 'source');
+    const dst = path.join(tmp, 'dest');
+    await fs.mkdir(src, { recursive: true });
+    await fs.mkdir(dst, { recursive: true });
+    await fs.writeFile(path.join(src, 'a.txt'), 'day1');
+    await fs.writeFile(path.join(src, 'b.txt'), 'steady');
+
+    const cfg = await loadAppConfig();
+    cfg.profile.sourceGroups[0]!.format = 'plain-copy';
+    cfg.profile.sourceGroups[0]!.backupMode = 'full';
+    cfg.profile.sourceGroups[0]!.destinationIds = ['local'];
+    cfg.machine.sourceBindings = { 'git-projects': [src] };
+    cfg.machine.destinationBindings = { local: dst };
+    cfg.profile.destinations = [
+      {
+        id: 'local',
+        name: 'Local USB',
+        type: 'local-folder',
+        enabled: true,
+        required: true,
+        subpath: 'Backups',
+        retention: { mode: 'count', keepCount: 5 },
+        splitVolumeMb: 0,
+        encryptionOverride: 'inherit',
+      },
+    ];
+    const weeklyDiffSched: ScheduleConfig = {
+      id: 'sched-week-diff',
+      name: 'Sunday Full + Mon-Sat Diff',
+      enabled: true,
+      cadence: 'daily',
+      time: '02:00',
+      fullBackupDayOfWeek: 0, // Sunday
+      catchUpOnLogon: true,
+      catchUpOnUnlock: false,
+      skipIfAlreadyBackedUpToday: false,
+      sourceGroupIds: ['git-projects'],
+      formatOverride: 'plain-copy',
+      backupModeOverride: 'weekly-full-daily-diff',
+      maxRuntimeHours: 4,
+    };
+    validateSchedule(weeklyDiffSched);
+    assert.throws(
+      () => validateSchedule({ ...weeklyDiffSched, fullBackupDayOfWeek: 9 }),
+      /Invalid automatic job/
+    );
+
+    cfg.profile.schedules = [weeklyDiffSched];
+    await saveAppConfig(cfg);
+
+    // Sunday (2026-12-06 is a Sunday, getDay() === 0) -> MUST run FULL
+    const sunday = new Date(2026, 11, 6, 2, 0, 0);
+    assert.equal(sunday.getDay(), 0);
+    const sunRun = await executeBackupRun({ scheduleId: 'sched-week-diff', now: sunday });
+    assert.equal(sunRun.snapshots.length, 1);
+    assert.equal(sunRun.snapshots[0]!.backupMode, 'full');
+
+    // Monday (2026-12-07 is a Monday, getDay() === 1) -> after modifying 1 file, MUST run DIFFERENTIAL
+    await fs.writeFile(path.join(src, 'a.txt'), 'day2-modified');
+    const monday = new Date(2026, 11, 7, 2, 0, 0);
+    assert.equal(monday.getDay(), 1);
+    const monRun = await executeBackupRun({ scheduleId: 'sched-week-diff', now: monday });
+    assert.equal(monRun.snapshots.length, 1);
+    assert.equal(monRun.snapshots[0]!.backupMode, 'differential');
+    assert.equal(monRun.snapshots[0]!.baseSnapshotId, sunRun.snapshots[0]!.id);
+    assert.equal(monRun.snapshots[0]!.changedFileCount, 1);
   } finally {
     restoreEnv(keys, prev);
     await fs.rm(tmp, { recursive: true, force: true });

@@ -1,31 +1,56 @@
 import React, { useEffect, useState } from 'react';
-import { Terminal } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
 import type {
   AppConfig,
   BackupFormat,
-  BackupMode,
   BackupRunRecord,
   ExternalScheduleInfo,
   LiveRunState,
   NotificationSettings,
+  ScheduleBackupStrategy,
   ScheduleConfig,
 } from '@backup-bridge/core';
 import { ProviderLogo } from '../components/BrandLogos';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
 
-const field = 'rounded border border-slate-700 bg-slate-900 px-2 py-1.5';
-const button = 'rounded border border-slate-600 px-3 py-1.5 text-xs hover:bg-slate-800 disabled:opacity-40';
+const field = 'rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs outline-none focus:border-sky-500';
+const btn = 'rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-40 inline-flex items-center gap-1.5';
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const localTime = (v?: string) => (v ? new Date(v).toLocaleString() : '—');
 const alertLabels = {
   toastOnStart: 'Job started',
   toastOnSuccess: 'Job completed',
   toastOnWarning: 'Warning',
   toastOnFailure: 'Failure or interruption',
-  desktopNoteOnFailure: 'Write a failure note to Desktop',
-  desktopNoteOnWarning: 'Write a warning note to Desktop',
+  desktopNoteOnFailure: 'Write failure note to Desktop',
+  desktopNoteOnWarning: 'Write warning note to Desktop',
 } as const;
+
+function strategyLabel(strategy?: ScheduleBackupStrategy): string {
+  switch (strategy) {
+    case 'weekly-full-daily-diff':
+      return 'WEEKLY FULL + DAILY DIFF';
+    case 'full':
+      return 'ALWAYS FULL';
+    case 'differential':
+      return 'ALWAYS DIFF';
+    default:
+      return 'GROUP DEFAULT';
+  }
+}
 
 export function SchedulesPage({
   config,
@@ -71,6 +96,7 @@ export function SchedulesPage({
       setError(String(err));
     }
   };
+
   useEffect(() => {
     void inspect();
     void bridge
@@ -80,28 +106,32 @@ export function SchedulesPage({
     const timer = setInterval(() => void inspect(), 60000);
     return () => clearInterval(timer);
   }, []);
+
   const edit = (id: string, patch: Partial<ScheduleConfig>) =>
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
+
   const add = () =>
     setJobs((prev) => [
       ...prev,
       {
         id: 'job-' + crypto.randomUUID().slice(0, 8),
-        name: 'New backup job',
+        name: 'Nightly Backup (Weekly Full + Daily Diff)',
         enabled: true,
         cadence: 'daily',
-        time: '01:30',
+        time: '02:00',
         dayOfWeek: 0,
+        fullBackupDayOfWeek: 0,
         sourceGroupIds: [],
         formatOverride: 'inherit',
-        backupModeOverride: 'inherit',
+        backupModeOverride: 'weekly-full-daily-diff',
         destinationIdsOverride: [],
-        catchUpOnLogon: false,
+        catchUpOnLogon: true,
         catchUpOnUnlock: false,
         skipIfAlreadyBackedUpToday: true,
         maxRuntimeHours: 6,
       },
     ]);
+
   const action = async (work: () => Promise<void>) => {
     setBusy(true);
     setMessage('');
@@ -114,13 +144,17 @@ export function SchedulesPage({
       setBusy(false);
     }
   };
+
   const apply = () =>
     action(async () => {
       const result = await bridge.syncSchedules(jobs);
       await onRefresh();
       await inspect();
-      setMessage(`Applied to ${result.engine}. ${result.synced.length} active jobs.`);
+      setMessage(
+        `Saved & applied to ${result.engine} (${result.synced.length} active silent background job${result.synced.length === 1 ? '' : 's'}).`
+      );
     });
+
   const alertChange = (key: keyof NotificationSettings, checked: boolean) =>
     action(async () => {
       await onSaveConfig({
@@ -129,456 +163,689 @@ export function SchedulesPage({
       });
       setMessage(`Notification setting "${alertLabels[key as keyof typeof alertLabels] ?? key}" ${checked ? 'enabled' : 'disabled'}.`);
     });
+
+  const resolveGroupDestinationsLabel = (destIds: string[]): string => {
+    const enabledDests = config.profile.destinations.filter((d) => d.enabled);
+    const active = destIds.length === 0 ? enabledDests : enabledDests.filter((d) => destIds.includes(d.id));
+    if (active.length === 0) return 'No enabled destinations';
+    return active.map((d) => d.name).join(', ');
+  };
+
   return (
     <div className="space-y-5">
+      {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">Automatic jobs</h1>
-          <p className="text-xs text-slate-400">
+          <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
+            <CalendarClock className="h-5 w-5 text-sky-400" />
+            Automatic Jobs &amp; Notifications
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
             {windows
-              ? 'Windows Task Scheduler runs saved jobs silently in the background (no Command Prompt popup) while you are signed in, live-traceable right inside Backup Bridge.'
-              : 'systemd user timers or cron run saved jobs silently in the background, live-traceable right inside Backup Bridge.'}
+              ? 'Registered directly with Windows Task Scheduler to run silently in the background (zero Command Prompt popups), live-traceable inside Backup Bridge.'
+              : 'Registered with systemd --user timers (or cron fallback) to run silently in the background, live-traceable inside Backup Bridge.'}
           </p>
         </div>
-        <div className="flex gap-2">
-          <button className={button} onClick={add} disabled={busy}>
+        <div className="flex items-center gap-2">
+          <button className={btn} onClick={add} disabled={busy}>
+            <Plus className="h-3.5 w-3.5" />
             Add job
           </button>
-          <button className={button} onClick={() => void apply()} disabled={busy}>
-            Save &amp; apply jobs
+          <button
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 transition-colors ${
+              dirty
+                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg shadow-amber-500/20'
+                : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-500/15'
+            }`}
+            onClick={() => void apply()}
+            disabled={busy}
+          >
+            <Save className="h-3.5 w-3.5" />
+            {busy ? 'Applying...' : dirty ? 'Save & apply changes to OS' : 'Save & apply jobs'}
           </button>
         </div>
       </div>
+
+      {/* Unsaved / Status / Error Alerts */}
       {dirty && (
-        <p className="text-xs text-amber-300">
-          Pending changes. Save &amp; apply jobs to update the operating system.
-        </p>
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            You have unsaved schedule changes. Click <strong>Save &amp; apply changes to OS</strong> so {windows ? 'Windows Task Scheduler' : 'systemd / cron'} receives your updated schedule.
+          </span>
+        </div>
       )}
       {message && (
-        <p role="status" className="text-sm text-emerald-300">
-          {message}
-        </p>
+        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{message}</span>
+        </div>
       )}
       {error && (
-        <p role="alert" className="text-sm text-rose-300">
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
           {error}
-        </p>
+        </div>
       )}
-      <div className="bb-card p-4">
+
+      {/* Live Run Strip + Collapsible History */}
+      <div className="bb-card p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">{liveState.active ? 'Running now (live traceable)' : 'No backup running'}</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold">{liveState.active ? 'Running now (live traceable)' : 'Background Runner Status'}</h2>
+            <StatusBadge
+              label={liveState.active ? liveState.stage.toUpperCase() : 'IDLE'}
+              tone={liveState.active ? 'sky' : 'slate'}
+            />
+          </div>
           {onOpenLogs && (
-            <button className={button + ' flex items-center gap-1.5'} onClick={onOpenLogs}>
+            <button className={btn} onClick={onOpenLogs}>
               <Terminal className="h-3.5 w-3.5 text-sky-400" />
               {liveState.active ? 'Watch Live Log' : 'Open Logs'}
             </button>
           )}
         </div>
-        {liveState.active && (
-          <p className="text-sm mt-1">
-            {jobs.find((j) => j.id === liveState.scheduleId)?.name ?? liveState.trigger} · {liveState.stage} ·{' '}
-            {liveState.message}
+        {liveState.active ? (
+          <p className="text-xs font-mono text-sky-200 break-words">
+            {jobs.find((j) => j.id === liveState.scheduleId)?.name ?? liveState.trigger} · {liveState.message}
           </p>
+        ) : runs[0] ? (
+          <p className="text-xs text-slate-400">
+            Latest run: <span className="font-mono text-slate-300">{localTime(runs[0].startedAt)}</span> ·{' '}
+            <span className="uppercase font-mono text-slate-200">{runs[0].status}</span> · {runs[0].summary}
+          </p>
+        ) : (
+          <p className="text-xs text-slate-500">No backup runs recorded yet.</p>
         )}
-        {runs[0] && (
-          <p className="mt-2 text-xs text-slate-400">
-            Latest run · {localTime(runs[0].startedAt)} · {runs[0].status} · {runs[0].summary}
-          </p>
+        {runs.length > 0 && (
+          <details className="pt-1 border-t border-slate-800/70">
+            <summary className="cursor-pointer text-xs font-mono text-slate-400 hover:text-slate-200">
+              Recent job history ({Math.min(runs.length, 12)} runs)
+            </summary>
+            <div className="mt-2.5 space-y-1.5 max-h-48 overflow-y-auto">
+              {runs.slice(0, 12).map((run) => (
+                <div key={run.id} className="bb-elevated rounded px-2.5 py-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-slate-200">
+                      {jobs.find((j) => j.id === run.scheduleId)?.name ?? run.scheduleId ?? run.trigger}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {localTime(run.startedAt)} · {run.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 break-words mt-0.5">{run.error || run.summary}</div>
+                </div>
+              ))}
+            </div>
+          </details>
         )}
       </div>
-      {runs.length > 0 && (
-        <details className="bb-card p-4">
-          <summary className="cursor-pointer text-sm font-semibold">Recent job history</summary>
-          <div className="mt-3 space-y-2">
-            {runs.slice(0, 12).map((run) => (
-              <div key={run.id} className="text-xs">
-                <strong>
-                  {jobs.find((j) => j.id === run.scheduleId)?.name ?? run.scheduleId ?? run.trigger}
-                </strong>{' '}
-                · {localTime(run.startedAt)} · {run.status}
-                <div className="text-slate-400 break-words">{run.error || run.summary}</div>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-      {jobs.map((job) => {
-        const slug = sanitizeJobSlug(job.id);
-        const task = tasks.find(
-          (t) =>
-            t.taskName === 'BackupBridge-' + slug ||
-            t.taskName === 'BackupBridge-' + job.id ||
-            t.taskName === 'backup-bridge-' + slug + '.timer' ||
-            t.taskName === 'backup-bridge-' + job.id + '.timer' ||
-            t.id === 'cron:' + job.id,
-        );
-        const savedJob = config.profile.schedules.find((s) => s.id === job.id);
-        const jobPendingSave = JSON.stringify(job) !== JSON.stringify(savedJob);
-        return (
-          <fieldset disabled={busy} key={job.id} className="bb-card p-4 space-y-3">
-            <div className="flex flex-wrap justify-between gap-2">
-              <label className="text-xs">
-                Job name{' '}
-                <input
-                  className={field}
-                  value={job.name}
-                  onChange={(e) => edit(job.id, { name: e.target.value })}
-                />
-              </label>
-              <div className="flex items-center gap-2">
-                {jobPendingSave && <StatusBadge label="Unsaved — click Save & apply" tone="amber" />}
-                <StatusBadge
-                  label={
-                    !inspected
-                      ? 'Checking scheduler'
-                      : task
-                        ? `${task.state}${task.healthy ? '' : ' (Attention)'}`
-                        : job.enabled
-                          ? 'Not registered yet'
-                          : 'Paused'
-                  }
-                  tone={task?.healthy ? 'emerald' : job.enabled ? 'amber' : 'slate'}
-                />
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-3 text-xs items-end">
-              <label>
-                Frequency{' '}
-                <select
-                  className={field}
-                  value={job.cadence}
-                  onChange={(e) => edit(job.id, { cadence: e.target.value as ScheduleConfig['cadence'] })}
-                >
-                  <option value="daily">Daily</option>
-                  <option value="weekly">Weekly</option>
-                </select>
-              </label>
-              {job.cadence === 'weekly' && (
-                <label>
-                  Day{' '}
-                  <select
-                    className={field}
-                    value={job.dayOfWeek ?? 0}
-                    onChange={(e) => edit(job.id, { dayOfWeek: Number(e.target.value) })}
-                  >
-                    {dayNames.map((d, i) => (
-                      <option key={d} value={i}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label>
-                Local time{' '}
-                <input
-                  className={field}
-                  type="time"
-                  value={job.time}
-                  onChange={(e) => edit(job.id, { time: e.target.value })}
-                />
-              </label>
-              <label>
-                Runtime limit (hours){' '}
-                <input
-                  className={field + ' w-16'}
-                  type="number"
-                  min={1}
-                  max={168}
-                  value={job.maxRuntimeHours}
-                  onChange={(e) => edit(job.id, { maxRuntimeHours: Number(e.target.value) })}
-                />
-              </label>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1">
-                <span className="text-slate-300 font-medium block">Backup method for this job</span>
-                <select
-                  className={field + ' w-full font-mono text-[11px]'}
-                  value={job.formatOverride ?? 'inherit'}
-                  onChange={(e) =>
-                    edit(job.id, { formatOverride: e.target.value as BackupFormat | 'inherit' })
-                  }
-                >
-                  <option value="inherit">Use each source group&apos;s method (Inherit)</option>
-                  <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
-                  <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
-                  <option value="7z-aes256">Classic 7-Zip AES-256 (.7z)</option>
-                  <option value="plain-copy">Plain File Copy (Unencrypted)</option>
-                  <option value="restic">Restic (Local/USB/NAS only)</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-300 font-medium block">Backup mode for this job</span>
-                <select
-                  className={field + ' w-full font-mono text-[11px]'}
-                  value={job.backupModeOverride ?? 'inherit'}
-                  onChange={(e) =>
-                    edit(job.id, { backupModeOverride: e.target.value as BackupMode | 'inherit' })
-                  }
-                >
-                  <option value="inherit">Use each source group&apos;s mode (Inherit)</option>
-                  <option value="full">Full Snapshot (all scanned files)</option>
-                  <option value="differential">Differential (only changes since last Full)</option>
-                </select>
-              </label>
-            </div>
 
-            <div className="space-y-1.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-slate-300">
-                  Source groups{' '}
-                  <span className="text-slate-400 font-normal">
-                    ({job.sourceGroupIds.length === 0 ? 'All enabled groups' : `${job.sourceGroupIds.length} selected`})
-                  </span>
-                </span>
-                {job.sourceGroupIds.length > 0 && (
+      {/* Scheduled Jobs List */}
+      <div className="space-y-4">
+        {jobs.map((job) => {
+          const slug = sanitizeJobSlug(job.id);
+          const task = tasks.find(
+            (t) =>
+              t.taskName === 'BackupBridge-' + slug ||
+              t.taskName === 'BackupBridge-' + job.id ||
+              t.taskName === 'backup-bridge-' + slug + '.timer' ||
+              t.taskName === 'backup-bridge-' + job.id + '.timer' ||
+              t.id === 'cron:' + job.id,
+          );
+          const savedJob = config.profile.schedules.find((s) => s.id === job.id);
+          const jobPendingSave = JSON.stringify(job) !== JSON.stringify(savedJob);
+          const strategy: ScheduleBackupStrategy = job.backupModeOverride ?? 'inherit';
+          const isWeeklyFullDailyDiff = strategy === 'weekly-full-daily-diff';
+          const fullDay = job.fullBackupDayOfWeek ?? 0;
+          const hasDestOverride = Boolean(job.destinationIdsOverride?.length);
+
+          const statusTooltip = !inspected
+            ? 'Checking the live OS task scheduler...'
+            : !task
+              ? job.enabled
+                ? 'This job is not registered in the OS scheduler yet. Click "Save & apply jobs" at the top right to register it.'
+                : 'This job is paused and unregistered from the OS scheduler.'
+              : task.healthy
+                ? `Registered and healthy in ${task.engine}. ${task.triggerSummary ?? ''}`
+                : task.issues.join(' ');
+
+          return (
+            <fieldset disabled={busy} key={job.id} className="bb-card p-5 space-y-4">
+              {/* Job Card Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div className="flex items-center gap-2.5 flex-1 min-w-[220px]">
+                  <input
+                    type="checkbox"
+                    checked={job.enabled}
+                    onChange={(e) => edit(job.id, { enabled: e.target.checked })}
+                    title="Enable or pause this automatic job (click Save & apply jobs to update OS)"
+                  />
+                  <input
+                    className={`${field} font-semibold text-sm flex-1 max-w-sm ${job.enabled ? 'text-slate-100' : 'text-slate-500 line-through'}`}
+                    value={job.name}
+                    onChange={(e) => edit(job.id, { name: e.target.value })}
+                    aria-label="Job name"
+                  />
+                  <StatusBadge
+                    label={strategyLabel(strategy)}
+                    tone={isWeeklyFullDailyDiff ? 'violet' : strategy === 'differential' ? 'sky' : 'slate'}
+                    dot={false}
+                    tooltip="Backup strategy used when this schedule fires."
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  {jobPendingSave && (
+                    <StatusBadge
+                      label="Unsaved"
+                      tone="amber"
+                      tooltip="Local changes have not been written to Windows Task Scheduler / Linux systemd yet. Click 'Save & apply jobs' above."
+                    />
+                  )}
+                  <StatusBadge
+                    label={
+                      !inspected
+                        ? 'Checking OS...'
+                        : task
+                          ? `${task.state}${task.healthy ? '' : ' (Attention)'}`
+                          : job.enabled
+                            ? 'Not registered yet'
+                            : 'Paused'
+                    }
+                    tone={task?.healthy ? 'emerald' : job.enabled ? 'amber' : 'slate'}
+                    tooltip={statusTooltip}
+                  />
                   <button
                     type="button"
-                    onClick={() => edit(job.id, { sourceGroupIds: [] })}
-                    className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+                    onClick={() => setJobs((prev) => prev.filter((s) => s.id !== job.id))}
+                    className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"
+                    title="Remove this automatic job"
                   >
-                    Use all enabled
+                    <Trash2 className="h-4 w-4" />
                   </button>
-                )}
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {config.profile.sourceGroups.map((g) => {
-                  const isAutoGroups = job.sourceGroupIds.length === 0;
-                  const checked = isAutoGroups ? g.enabled : job.sourceGroupIds.includes(g.id);
-                  const effFmt =
-                    job.formatOverride && job.formatOverride !== 'inherit' ? job.formatOverride : g.format;
-                  const effMode =
-                    job.backupModeOverride && job.backupModeOverride !== 'inherit'
-                      ? job.backupModeOverride
-                      : (g.backupMode ?? 'full');
-                  return (
-                    <label
-                      key={g.id}
-                      className={`bb-elevated rounded-md px-2.5 py-2 flex items-start gap-2 cursor-pointer border ${
-                        checked ? 'border-sky-500/45 bg-sky-500/10' : 'border-slate-800/80 opacity-75'
-                      }`}
+
+              {/* Explicit Attention Explanation Box (no mystery orange badges!) */}
+              {task && !task.healthy && task.issues.length > 0 && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 space-y-1">
+                  <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Why this scheduled task needs attention:
+                  </div>
+                  {task.issues.map((issue, idx) => (
+                    <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed">
+                      • {issue}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Section 1: Schedule & Backup Strategy */}
+              <div className="bb-elevated rounded-lg p-3.5 space-y-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                  1. Schedule &amp; Backup Strategy
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-slate-300 font-medium flex items-center gap-1">
+                      <span>Backup strategy</span>
+                      <InfoTip text="Choose 'Weekly Full + Daily Differential' to run one complete Base Full snapshot per week and fast changed-files-only Differentials on all other days (auto-promotes to Full if your PC missed the Full day)." />
+                    </span>
+                    <select
+                      className={`${field} w-full font-mono text-[11px]`}
+                      value={strategy}
+                      onChange={(e) => {
+                        const nextStrat = e.target.value as ScheduleBackupStrategy;
+                        edit(job.id, {
+                          backupModeOverride: nextStrat,
+                          ...(nextStrat === 'weekly-full-daily-diff'
+                            ? { cadence: 'daily', fullBackupDayOfWeek: job.fullBackupDayOfWeek ?? 0 }
+                            : {}),
+                        });
+                      }}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const enabledIds = config.profile.sourceGroups.filter((x) => x.enabled).map((x) => x.id);
-                          const current = isAutoGroups ? enabledIds : job.sourceGroupIds;
-                          const next = current.includes(g.id)
-                            ? current.filter((id) => id !== g.id)
-                            : [...current, g.id];
-                          edit(job.id, { sourceGroupIds: next });
-                        }}
-                      />
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-200 truncate">{g.name}</div>
-                        <div className="text-[10px] font-mono text-slate-400">
-                          {formatBackupMethod(effFmt)} · {effMode.toUpperCase()} ·{' '}
-                          {g.useDefaultExcludes !== false ? 'Excludes ON' : 'All files'}
-                        </div>
+                      <option value="weekly-full-daily-diff">Weekly Full + Daily Diff (Recommended)</option>
+                      <option value="inherit">Use each group&apos;s mode (Inherit)</option>
+                      <option value="full">Always Full Snapshot</option>
+                      <option value="differential">Always Differential (auto-Full per group)</option>
+                    </select>
+                  </label>
+
+                  {isWeeklyFullDailyDiff ? (
+                    <label className="space-y-1">
+                      <span className="text-slate-300 font-medium flex items-center gap-1">
+                        <span>Weekly Full day</span>
+                        <InfoTip text="Runs a complete Base Full snapshot on this day every week; the other 6 days run fast Differentials against it." />
+                      </span>
+                      <select
+                        className={`${field} w-full`}
+                        value={fullDay}
+                        onChange={(e) => edit(job.id, { fullBackupDayOfWeek: Number(e.target.value), cadence: 'daily' })}
+                      >
+                        {dayNames.map((d, i) => (
+                          <option key={d} value={i}>
+                            {d} (Full) · Other days Diff
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="space-y-1">
+                      <span className="text-slate-300 font-medium block">Frequency</span>
+                      <div className="flex gap-1.5">
+                        <select
+                          className={`${field} flex-1`}
+                          value={job.cadence}
+                          onChange={(e) => edit(job.id, { cadence: e.target.value as ScheduleConfig['cadence'] })}
+                        >
+                          <option value="daily">Daily</option>
+                          <option value="weekly">Weekly</option>
+                        </select>
+                        {job.cadence === 'weekly' && (
+                          <select
+                            className={`${field} flex-1`}
+                            value={job.dayOfWeek ?? 0}
+                            onChange={(e) => edit(job.id, { dayOfWeek: Number(e.target.value) })}
+                          >
+                            {dayNames.map((d, i) => (
+                              <option key={d} value={i}>
+                                {d.slice(0, 3)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                       </div>
                     </label>
-                  );
-                })}
-              </div>
-            </div>
+                  )}
 
-            {config.profile.destinations.length > 0 && (
-              <div className="space-y-1.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-slate-300">
-                    Destination override{' '}
-                    <span className="text-slate-400 font-normal">
-                      ({!job.destinationIdsOverride?.length ? 'Using each group’s destinations' : `${job.destinationIdsOverride.length} destination(s) pinned for this job`})
+                  <label className="space-y-1">
+                    <span className="text-slate-300 font-medium block">Run time (local)</span>
+                    <input
+                      className={`${field} w-full font-mono`}
+                      type="time"
+                      value={job.time}
+                      onChange={(e) => edit(job.id, { time: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-slate-300 font-medium flex items-center gap-1">
+                      <span>Backup method</span>
+                      <InfoTip text="Keep 'Use each group’s method' so every Source Group uses its configured format, or pick a specific format to override it for this scheduled job." />
                     </span>
-                  </span>
-                  <div className="flex items-center gap-2 text-[11px] font-mono">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        edit(job.id, {
-                          destinationIdsOverride: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
-                        })
-                      }
-                      className="text-slate-300 hover:text-sky-300"
+                    <select
+                      className={`${field} w-full font-mono text-[11px]`}
+                      value={job.formatOverride ?? 'inherit'}
+                      onChange={(e) => edit(job.id, { formatOverride: e.target.value as BackupFormat | 'inherit' })}
                     >
-                      Select all
-                    </button>
-                    {Boolean(job.destinationIdsOverride?.length) && (
-                      <button
-                        type="button"
-                        onClick={() => edit(job.id, { destinationIdsOverride: [] })}
-                        className="text-sky-400 hover:text-sky-300"
-                      >
-                        Inherit from group
-                      </button>
-                    )}
+                      <option value="inherit">Use each group&apos;s method</option>
+                      <option value="tar-zst-bbx">Native AEAD (.tar.zst.bbx)</option>
+                      <option value="7z-bbx">7-Zip AEAD (.7z.bbx)</option>
+                      <option value="7z-aes256">Classic 7-Zip AES-256 (.7z)</option>
+                      <option value="plain-copy">Plain File Copy (Unencrypted)</option>
+                      <option value="restic">Restic (Local/USB/NAS only)</option>
+                    </select>
+                  </label>
+                </div>
+
+                {/* 7-Day Visual Plan Strip */}
+                <div className="pt-2 border-t border-slate-800/70 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-400">Weekly run preview at <span className="font-mono text-slate-200">{job.time}</span>:</span>
+                    <label className="inline-flex items-center gap-1.5 text-slate-400">
+                      <span>Max runtime</span>
+                      <InfoTip text="Maximum hours the OS scheduler lets this backup run before stopping it (prevents runaway tasks)." align="right" />
+                      <input
+                        className={`${field} w-14 py-0.5 text-[11px] font-mono text-center`}
+                        type="number"
+                        min={1}
+                        max={168}
+                        value={job.maxRuntimeHours}
+                        onChange={(e) => edit(job.id, { maxRuntimeHours: Math.max(1, Math.min(168, Number(e.target.value) || 6)) })}
+                      />
+                      <span>hrs</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5 text-center font-mono text-[10px]">
+                    {dayShort.map((short, idx) => {
+                      const runsToday = isWeeklyFullDailyDiff || job.cadence === 'daily' || (job.dayOfWeek ?? 0) === idx;
+                      const label = !runsToday
+                        ? '—'
+                        : isWeeklyFullDailyDiff
+                          ? idx === fullDay
+                            ? 'FULL'
+                            : 'DIFF'
+                          : strategy === 'full'
+                            ? 'FULL'
+                            : strategy === 'differential'
+                              ? 'DIFF'
+                              : 'RUN';
+                      const pillStyle =
+                        label === 'FULL'
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                          : label === 'DIFF'
+                            ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
+                            : label === 'RUN'
+                              ? 'border-violet-500/45 bg-violet-500/15 text-violet-300'
+                              : 'border-slate-800 bg-slate-950/40 text-slate-600';
+                      return (
+                        <div key={short} className={`rounded border py-1 px-1 ${pillStyle}`}>
+                          <div className="text-[9px] opacity-80">{short}</div>
+                          <div className="font-semibold">{label}</div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                  {config.profile.destinations.map((d) => {
-                    const hasOverride = Boolean(job.destinationIdsOverride?.length);
-                    const checked = hasOverride ? job.destinationIdsOverride!.includes(d.id) : false;
+              </div>
+
+              {/* Section 2: Source Groups Included */}
+              <div className="space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                    2. Source Groups Included ({job.sourceGroupIds.length === 0 ? 'All enabled groups' : `${job.sourceGroupIds.length} selected`})
+                  </span>
+                  {job.sourceGroupIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => edit(job.id, { sourceGroupIds: [] })}
+                      className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+                    >
+                      Use all enabled groups
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {config.profile.sourceGroups.map((g) => {
+                    const isAutoGroups = job.sourceGroupIds.length === 0;
+                    const checked = isAutoGroups ? g.enabled : job.sourceGroupIds.includes(g.id);
+                    const effFmt =
+                      job.formatOverride && job.formatOverride !== 'inherit' ? job.formatOverride : g.format;
+                    const groupDests = hasDestOverride
+                      ? resolveGroupDestinationsLabel(job.destinationIdsOverride ?? [])
+                      : resolveGroupDestinationsLabel(g.destinationIds);
                     return (
                       <label
-                        key={d.id}
-                        className={`bb-elevated rounded-md px-2.5 py-1.5 flex items-center gap-2 cursor-pointer border ${
-                          checked ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-slate-800/80 opacity-80'
+                        key={g.id}
+                        className={`bb-elevated rounded-lg px-3 py-2 flex items-start gap-2.5 cursor-pointer border transition-colors ${
+                          checked ? 'border-sky-500/45 bg-sky-500/10' : 'border-slate-800/80 opacity-70 hover:opacity-100'
                         }`}
                       >
                         <input
                           type="checkbox"
+                          className="mt-0.5"
                           checked={checked}
                           onChange={() => {
-                            const cur = job.destinationIdsOverride ?? [];
-                            const next = cur.includes(d.id) ? cur.filter((id) => id !== d.id) : [...cur, d.id];
-                            edit(job.id, { destinationIdsOverride: next });
+                            const enabledIds = config.profile.sourceGroups.filter((x) => x.enabled).map((x) => x.id);
+                            const current = isAutoGroups ? enabledIds : job.sourceGroupIds;
+                            const next = current.includes(g.id)
+                              ? current.filter((id) => id !== g.id)
+                              : [...current, g.id];
+                            edit(job.id, { sourceGroupIds: next });
                           }}
                         />
-                        <ProviderLogo type={d.type} connected={d.enabled} className="h-3.5 w-3.5 shrink-0" />
-                        <span className="text-[11px] truncate text-slate-200">{d.name}</span>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="font-semibold text-slate-200 truncate">{g.name}</div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            {formatBackupMethod(effFmt)} · {g.useDefaultExcludes !== false ? 'Default excludes ON' : 'All files'}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Targets: <span className="text-slate-300">{groupDests}</span>
+                          </div>
+                        </div>
                       </label>
                     );
                   })}
                 </div>
+
+                {/* Collapsed Advanced Destination Override (only needed for rare split schedules) */}
+                {config.profile.destinations.length > 0 && (
+                  <details open={hasDestOverride} className="pt-1">
+                    <summary className="cursor-pointer text-[11px] font-mono text-slate-400 hover:text-slate-200 inline-flex items-center gap-1.5">
+                      <span>
+                        Advanced: override target destinations for this job only{' '}
+                        {hasDestOverride ? `(${job.destinationIdsOverride!.length} pinned)` : '(using each group’s destinations)'}
+                      </span>
+                      <InfoTip text="By default this job automatically writes to the destinations selected on each Source Group. Expand this ONLY if you want this specific schedule to target a different subset of drives (for example, cloud-only on weekdays and USB on weekends)." />
+                    </summary>
+                    <div className="mt-2 bb-elevated rounded-lg p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="text-slate-400">
+                          {hasDestOverride ? 'Overriding group destinations for this schedule:' : 'Check drives below only if you want to override group destinations:'}
+                        </span>
+                        {hasDestOverride && (
+                          <button
+                            type="button"
+                            onClick={() => edit(job.id, { destinationIdsOverride: [] })}
+                            className="text-sky-400 hover:text-sky-300"
+                          >
+                            Reset to group destinations
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                        {config.profile.destinations.map((d) => {
+                          const checked = hasDestOverride ? job.destinationIdsOverride!.includes(d.id) : false;
+                          return (
+                            <label
+                              key={d.id}
+                              className={`rounded-md px-2.5 py-1.5 flex items-center gap-2 cursor-pointer border ${
+                                checked ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-slate-800/80 bg-slate-900/40'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const cur = job.destinationIdsOverride ?? [];
+                                  const next = cur.includes(d.id) ? cur.filter((id) => id !== d.id) : [...cur, d.id];
+                                  edit(job.id, { destinationIdsOverride: next });
+                                }}
+                              />
+                              <ProviderLogo type={d.type} connected={d.enabled} className="h-3.5 w-3.5 shrink-0" />
+                              <span className="text-[11px] truncate text-slate-200">{d.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </details>
+                )}
               </div>
-            )}
-            <div className="flex flex-wrap gap-3 text-xs">
-              {(
-                [
-                  ['enabled', 'Enabled'],
-                  ['catchUpOnLogon', windows ? 'On sign-in' : 'On startup'],
-                  ...(windows ? [['catchUpOnUnlock', 'On unlock']] : []),
-                  ['skipIfAlreadyBackedUpToday', 'Skip groups already backed up today'],
-                ] as [keyof ScheduleConfig, string][]
-              ).map(([key, label]) => (
-                <label key={key}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(job[key])}
-                    onChange={(e) => edit(job.id, { [key]: e.target.checked })}
-                  />{' '}
-                  {label}
-                </label>
-              ))}
+
+              {/* Section 3: Catch-up Options, OS Verification & Action Footer */}
+              <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(job.catchUpOnLogon)}
+                      onChange={(e) => edit(job.id, { catchUpOnLogon: e.target.checked })}
+                    />
+                    <span>{windows ? 'Catch up on sign-in' : 'Catch up on startup'}</span>
+                    <InfoTip text="Runs 2 minutes after sign-in/boot if your computer was powered off during the scheduled run time." />
+                  </label>
+                  {windows && (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(job.catchUpOnUnlock)}
+                        onChange={(e) => edit(job.id, { catchUpOnUnlock: e.target.checked })}
+                      />
+                      <span>Catch up on unlock</span>
+                      <InfoTip text="Also triggers 1 minute after unlocking Windows if today's backup has not yet run." />
+                    </label>
+                  )}
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(job.skipIfAlreadyBackedUpToday)}
+                      onChange={(e) => edit(job.id, { skipIfAlreadyBackedUpToday: e.target.checked })}
+                    />
+                    <span>Skip groups already backed up today</span>
+                    <InfoTip text="Prevents duplicate runs from sign-in/unlock catch-up triggers if a verified backup already succeeded today (never skips a scheduled weekly Full if only a Differential ran earlier)." />
+                  </label>
+                </div>
+
+                {/* Live Registered OS Task Details */}
+                <div className="bb-elevated rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+                  {task ? (
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="text-slate-300 flex flex-wrap items-center gap-2">
+                        <span>OS Task: <strong className="text-sky-300">{task.taskName}</strong></span>
+                        {task.triggerSummary && <span className="text-slate-400">· {task.triggerSummary}</span>}
+                      </div>
+                      <div className="text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>Next: <span className="text-slate-200">{localTime(task.nextRunAt)}</span></span>
+                        <span>Last: <span className="text-slate-200">{localTime(task.lastRunAt)}</span></span>
+                        <span>Result: <span className={task.healthy ? 'text-emerald-300' : 'text-amber-300'}>{task.lastResultLabel ?? task.lastResult ?? '—'}</span></span>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-slate-400">
+                      {job.enabled
+                        ? 'Not yet registered in OS scheduler — click "Save & apply jobs" above.'
+                        : 'Paused — unregistered from OS scheduler.'}
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    className={btn}
+                    disabled={dirty || !task?.enabled || liveState.active || task.engine === 'cron'}
+                    title={
+                      dirty
+                        ? 'Click Save & apply jobs first before testing the OS task'
+                        : 'Asks Windows Task Scheduler / systemd to start this registered job immediately so you can verify silent execution end-to-end'
+                    }
+                    onClick={() =>
+                      void action(async () => {
+                        await bridge.testSchedule(job.id);
+                        setMessage('Run requested from the operating system — watch the Top Bar or Logs to trace it live.');
+                        await inspect();
+                      })
+                    }
+                  >
+                    <Play className="h-3 w-3 text-sky-400 fill-current" />
+                    Test registered OS job
+                  </button>
+                </div>
+              </div>
+            </fieldset>
+          );
+        })}
+      </div>
+
+      {/* Bottom 2-Column Row: OS Registrations + Notifications & Tray Startup */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bb-card p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">Operating System Registrations</h2>
+              <InfoTip text="Live readout straight from Windows Task Scheduler or Linux systemd/cron. Any mismatch between your saved settings and what the OS actually has registered is flagged here." />
             </div>
-            {task && (
-              <div className="text-xs text-slate-400">
-                Next {localTime(task.nextRunAt)} · Last {localTime(task.lastRunAt)} · Result{' '}
-                {task.lastResult ?? '—'} {task.issues.join(' ')}
+            <button className={btn} onClick={() => void inspect()}>
+              <RefreshCw className="h-3 w-3" />
+              Refresh
+            </button>
+          </div>
+          {inspected && !tasks.length && <p className="text-xs text-slate-400">No registered backup tasks found in the OS scheduler.</p>}
+          <div className="space-y-1.5">
+            {tasks.map((t) => (
+              <div key={t.id} className="bb-elevated rounded-md p-2.5 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-semibold text-slate-200">{t.taskName}</span>
+                  <StatusBadge
+                    label={t.healthy ? `${t.state} ✓` : `${t.state} (Attention)`}
+                    tone={t.healthy ? 'emerald' : 'amber'}
+                    tooltip={t.healthy ? `Healthy (${t.triggerSummary ?? t.engine})` : t.issues.join(' ')}
+                  />
+                </div>
+                {t.triggerSummary && <div className="text-[11px] font-mono text-slate-400">{t.triggerSummary}</div>}
+                {t.issues.length > 0 && (
+                  <div className="text-[11px] text-amber-300 leading-relaxed">{t.issues.join(' ')}</div>
+                )}
               </div>
-            )}
-            <div className="flex gap-2">
+            ))}
+          </div>
+          {tasks.some((t) => t.isLegacyTask) && (
+            <button
+              className={btn}
+              onClick={() =>
+                void action(async () => {
+                  await bridge.removeLegacySchedules();
+                  await inspect();
+                })
+              }
+            >
+              Remove legacy schedule
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          <div className="bb-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">Job Notifications ({windows ? 'Windows' : 'Linux'} OS Popups)</h2>
+                <p className="text-[11px] text-slate-400">
+                  Saves immediately when toggled. Appears even when minimized to the system tray.
+                </p>
+              </div>
               <button
-                className={button}
-                disabled={dirty || !task?.enabled || liveState.active || task.engine === 'cron'}
+                className={btn}
+                disabled={busy}
                 onClick={() =>
                   void action(async () => {
-                    await bridge.testSchedule(job.id);
-                    setMessage('Run requested from the operating system.');
-                    await inspect();
+                    await bridge.testToast();
+                    setMessage('Sent test OS notification.');
                   })
                 }
               >
-                Run registered job now
-              </button>
-              <button
-                className={button}
-                onClick={() => setJobs((prev) => prev.filter((s) => s.id !== job.id))}
-              >
-                Remove job
+                Send test popup
               </button>
             </div>
-          </fieldset>
-        );
-      })}
-      <div className="bb-card p-4 space-y-2">
-        <div className="flex justify-between">
-          <h2 className="font-semibold">Operating system registrations</h2>
-          <button className={button} onClick={() => void inspect()}>
-            Refresh status
-          </button>
-        </div>
-        {inspected && !tasks.length && <p className="text-xs text-slate-400">No registered backup jobs.</p>}
-        {tasks.map((t) => (
-          <div key={t.id} className="text-xs break-words">
-            {t.taskName} · {t.engine} · {t.state} {t.issues.join(' ')}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              {(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map((key) => (
+                <label key={key} className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={Boolean(config.profile.notifications[key])}
+                    onChange={(e) => void alertChange(key, e.target.checked)}
+                  />
+                  <span>{alertLabels[key]}</span>
+                </label>
+              ))}
+            </div>
           </div>
-        ))}
-        {tasks.some((t) => t.isLegacyTask) && (
-          <button
-            className={button}
-            onClick={() =>
-              void action(async () => {
-                await bridge.removeLegacySchedules();
-                await inspect();
-              })
-            }
-          >
-            Remove legacy schedule
-          </button>
-        )}
-      </div>
-      <div className="bb-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-semibold">Job notifications ({windows ? 'Windows' : 'Linux'} OS popups)</h2>
-            <p className="text-xs text-slate-400">
-              Saves immediately when toggled. Native OS popups appear even when Backup Bridge is minimized to the system tray.
-            </p>
-          </div>
-          <button
-            className={button}
-            disabled={busy}
-            onClick={() =>
-              void action(async () => {
-                await bridge.testToast();
-                setMessage('Sent test OS notification.');
-              })
-            }
-          >
-            Send test notification
-          </button>
-        </div>
-        <div className="flex flex-wrap gap-4 text-xs">
-          {(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map((key) => (
-            <label key={key} className="inline-flex items-center gap-2 cursor-pointer select-none">
+
+          <div className="bb-card p-4 space-y-1.5">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium">
               <input
                 type="checkbox"
-                disabled={busy}
-                checked={Boolean(config.profile.notifications[key])}
-                onChange={(e) => void alertChange(key, e.target.checked)}
+                disabled={busy || startup === null}
+                checked={startup ?? false}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  void action(async () => {
+                    const verified = await bridge.startup(enabled);
+                    setStartup(verified);
+                    setMessage(
+                      verified
+                        ? `Enabled: Backup Bridge will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
+                        : 'Disabled tray auto-start on sign-in.'
+                    );
+                  });
+                }}
               />
-              <span>{alertLabels[key]}</span>
+              <span>Start Backup Bridge in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
             </label>
-          ))}
+            <p className="text-[11px] text-slate-400">
+              Status: <span className="font-mono text-slate-300">{startup === null ? 'Checking OS login item…' : startup ? 'Active in OS startup' : 'Off'}</span> — independent of background scheduled jobs.
+            </p>
+          </div>
         </div>
-      </div>
-      <div className="bb-card p-4 space-y-1.5 text-sm">
-        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            disabled={busy || startup === null}
-            checked={startup ?? false}
-            onChange={(e) => {
-              const enabled = e.target.checked;
-              void action(async () => {
-                const verified = await bridge.startup(enabled);
-                setStartup(verified);
-                setMessage(
-                  verified
-                    ? `Enabled: Backup Bridge will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
-                    : 'Disabled tray auto-start on sign-in.'
-                );
-              });
-            }}
-          />
-          <span>Start Backup Bridge in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
-        </label>
-        <p className="text-xs text-slate-400">
-          Status: {startup === null ? 'Checking OS login item…' : startup ? 'Active in OS startup entries' : 'Off'} — independent of background OS scheduled jobs.
-        </p>
       </div>
     </div>
   );

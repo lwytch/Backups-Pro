@@ -143,7 +143,8 @@
         "skipIfAlreadyBackedUpToday": true,
         "sourceGroupIds": ["git-projects"],
         "formatOverride": "inherit",
-        "backupModeOverride": "inherit",
+        "backupModeOverride": "weekly-full-daily-diff",
+        "fullBackupDayOfWeek": 0,
         "destinationIdsOverride": [],
         "maxRuntimeHours": 6
       }

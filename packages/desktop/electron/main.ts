@@ -22,7 +22,7 @@ import {
   buildLocalFleetStatus,
   clearAllStaging,
   clearStagingItem,
-  software, checkSoftware, type SoftwareId, type ScheduleConfig,
+  software, checkSoftware, installOrUpdateSoftware, type SoftwareId, type ScheduleConfig,
   collectFleetStatusesFromDestinations,
   detectAvailableDestinations,
   discardPendingApproval,
@@ -411,7 +411,7 @@ function registerIpcHandlers(): void {
         readLiveRunState(catalog),
         getAvailableDiskBytes(dirs.stagingDir),
         listMountedVolumes(),
-        inspectExternalSchedules(getCliEntryPath()),
+        inspectExternalSchedules(getCliEntryPath(), false, config.profile.schedules),
         listRecentLogs(20),
         findGitExecutable(config.machine.gitPath),
         findSevenZipExecutable(config.machine.sevenZipPath),
@@ -634,6 +634,11 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('bb:software', async (_event, updates: boolean) => checkSoftware((await loadAppConfig()).machine, updates === true));
+  ipcMain.handle('bb:software-update', async (_event, payload: { id: SoftwareId; mode: 'install' | 'update' }) => {
+    const res = await installOrUpdateSoftware(payload.id, payload.mode, (await loadAppConfig()).machine);
+    mainWindow?.webContents.send('bb:catalog-updated');
+    return res;
+  });
   ipcMain.handle('bb:software-download', async (_event, id: SoftwareId) => {
     if (!Object.hasOwn(software, id)) throw new Error('Unknown software');
     await shell.openExternal(software[id].url);
@@ -677,7 +682,7 @@ function registerIpcHandlers(): void {
     if (cred && config.profile.configSync.gitRepo.enabled && config.profile.configSync.gitRepo.autoPushOnConfigChange) {
       const catalog = new BackupCatalog();
       try {
-        const extScheds = await inspectExternalSchedules(getCliEntryPath()).catch(() => []);
+        const extScheds = await inspectExternalSchedules(getCliEntryPath(), false, config.profile.schedules).catch(() => []);
         const passSt = await getPassphraseStatus();
         const fleetStatus = buildLocalFleetStatus(config, catalog, passSt.keyIdHex, extScheds);
         catalog.upsertFleetStatus(fleetStatus);
@@ -698,7 +703,8 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('bb:inspect-schedules', async () => {
-    return inspectExternalSchedules(getCliEntryPath(), true);
+    const config = await loadAppConfig();
+    return inspectExternalSchedules(getCliEntryPath(), true, config.profile.schedules);
   });
 
   ipcMain.handle('bb:test-schedule', async (_ev, scheduleId: string) => {
@@ -716,7 +722,7 @@ function registerIpcHandlers(): void {
     const catalog = new BackupCatalog();
     try {
       if (direction === 'push') {
-        const extScheds = await inspectExternalSchedules(getCliEntryPath()).catch(() => []);
+        const extScheds = await inspectExternalSchedules(getCliEntryPath(), false, config.profile.schedules).catch(() => []);
         const passSt = await getPassphraseStatus();
         const fleetStatus = buildLocalFleetStatus(config, catalog, passSt.keyIdHex, extScheds);
         catalog.upsertFleetStatus(fleetStatus);

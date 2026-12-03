@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import type { AppConfig, SoftwareStatus } from '@backup-bridge/core';
+import { CheckCircle2, Copy, Download, ExternalLink, RefreshCw } from 'lucide-react';
+import type { AppConfig, SoftwareId, SoftwareStatus } from '@backup-bridge/core';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 
 export function SoftwarePage({
@@ -11,6 +13,8 @@ export function SoftwarePage({
 }) {
   const [tools, setTools] = useState<SoftwareStatus[]>([]);
   const [busy, setBusy] = useState(true);
+  const [updatingId, setUpdatingId] = useState<SoftwareId | null>(null);
+  const [updateLogs, setUpdateLogs] = useState<Record<string, { ok: boolean; message: string; output: string }>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -31,6 +35,35 @@ export function SoftwarePage({
     void check(false);
   }, []);
 
+  const handleUpdateOrInstall = async (id: SoftwareId, mode: 'install' | 'update') => {
+    setUpdatingId(id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await window.backupBridge!.updateSoftware(id, mode);
+      setTools((prev) => prev.map((t) => (t.id === id ? res.status : t)));
+      setUpdateLogs((prev) => ({
+        ...prev,
+        [id]: { ok: res.ok, message: res.message, output: res.output },
+      }));
+      if (res.ok) setNotice(res.message);
+      else setError(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const copyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setNotice(`Copied command: ${cmd}`);
+    } catch {
+      setNotice(`Run in terminal: ${cmd}`);
+    }
+  };
+
   const updateToolSecurity = async (patch: Partial<AppConfig['profile']['toolSecurity']>, label: string) => {
     setError('');
     setNotice('');
@@ -49,20 +82,21 @@ export function SoftwarePage({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">Software, Security Controls &amp; Updates</h1>
-          <p className="text-xs text-slate-400">
-            Native encrypted backups (.tar.zst.bbx) and plain file copies use the built-in Node.js engine. Optional tools (`rclone`, `restic`) are disabled by default until you explicitly allow them.
+          <h1 className="text-lg font-semibold tracking-tight">Software, Security Controls &amp; Updates</h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Native encrypted backups (.tar.zst.bbx) and plain file copies use the built-in Node.js engine. Optional tools (<code>rclone</code>, <code>restic</code>) stay locked OFF until you explicitly allow them.
           </p>
         </div>
         <button
-          className="rounded border border-slate-600 px-3 py-1 text-sm hover:bg-slate-800 disabled:opacity-50"
-          disabled={busy}
+          className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-50 inline-flex items-center gap-1.5"
+          disabled={busy || updatingId !== null}
           onClick={() => void check(true)}
         >
-          {busy ? 'Checking…' : 'Check installed versions and updates'}
+          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+          {busy ? 'Checking…' : 'Check installed versions & updates'}
         </button>
       </div>
 
@@ -70,14 +104,25 @@ export function SoftwarePage({
       <section className="bb-card border-amber-500/30 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">Optional External Tool Security Gates (Local to {config.machine.machineName})</h2>
+            <h2 className="text-sm font-semibold flex items-center gap-1.5">
+              <span>Optional External Tool Security Gates (Local to {config.machine.machineName})</span>
+              <InfoTip text="Installing or updating rclone or restic below NEVER unlocks these switches. Settings stay local per machine and are never overwritten by multi-machine config sync." />
+            </h2>
             <p className="text-xs text-slate-400">
-              Keep `rclone` and `restic` disabled unless you actively need them. Settings here stay local to this machine and are never silently unlocked by multi-machine config pulls.
+              Keep <code>rclone</code> and <code>restic</code> disabled unless you actively need them.
             </p>
           </div>
           <div className="flex gap-1.5">
-            <StatusBadge label={config.profile.toolSecurity.allowRclone ? 'rclone ENABLED' : 'rclone LOCKED OFF'} tone={config.profile.toolSecurity.allowRclone ? 'amber' : 'emerald'} />
-            <StatusBadge label={config.profile.toolSecurity.allowRestic ? 'restic ENABLED' : 'restic LOCKED OFF'} tone={config.profile.toolSecurity.allowRestic ? 'amber' : 'emerald'} />
+            <StatusBadge
+              label={config.profile.toolSecurity.allowRclone ? 'rclone ENABLED' : 'rclone LOCKED OFF'}
+              tone={config.profile.toolSecurity.allowRclone ? 'amber' : 'emerald'}
+              tooltip="Controls whether Backup Bridge is permitted to invoke rclone for Cloud Pull jobs."
+            />
+            <StatusBadge
+              label={config.profile.toolSecurity.allowRestic ? 'restic ENABLED' : 'restic LOCKED OFF'}
+              tone={config.profile.toolSecurity.allowRestic ? 'amber' : 'emerald'}
+              tooltip="Controls whether Backup Bridge is permitted to invoke restic for Local/USB deduplicated repos."
+            />
           </div>
         </div>
         <div className="space-y-2 text-xs">
@@ -95,7 +140,7 @@ export function SoftwarePage({
               }
             />
             <span>
-              <strong>Allow rclone Cloud-to-Local Pull</strong> — strictly one-way pull from cloud to local external drive with full command audit logging (`rclone-audit.jsonl`). Disable again when finished.
+              <strong>Allow rclone Cloud-to-Local Pull</strong> — strictly one-way pull from cloud to local external drive with full command audit logging (<code>rclone-audit.jsonl</code>). Disable again when finished.
             </span>
           </label>
           <label className="flex items-start gap-2 cursor-pointer">
@@ -127,44 +172,148 @@ export function SoftwarePage({
               }
             />
             <span>
-              <strong>Allow restic deduplicated repositories</strong> — local/USB/NAS only (always blocked on desktop cloud sync folders). Not needed if you use native `.tar.zst.bbx` or Plain File Copy.
+              <strong>Allow restic deduplicated repositories</strong> — local/USB/NAS only (always blocked on desktop cloud sync folders). Not needed if you use native <code>.tar.zst.bbx</code> or Plain File Copy.
             </span>
           </label>
         </div>
       </section>
 
-      {notice && <p role="status" className="text-xs text-emerald-300">{notice}</p>}
-      {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
+      {notice && (
+        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
+          {error}
+        </div>
+      )}
 
-      {tools.map((t) => (
-        <section key={t.id} className="bb-card p-4 space-y-2">
-          <div className="flex justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="font-semibold">{t.name}</h2>
-              {t.update === true && <StatusBadge label={`Update ${t.latest}`} tone="amber" />}
-              {t.update === false && t.installed && <StatusBadge label="Up to date" tone="emerald" dot={false} />}
-            </div>
-            <button
-              className="text-sm text-sky-300 hover:underline"
-              onClick={() =>
-                window.backupBridge!.openSoftwareDownload(t.id).catch((e) => setError(String(e)))
-              }
-            >
-              Official downloads ↗
-            </button>
-          </div>
-          <p className="text-sm text-slate-300">{t.description}</p>
-          <p className="text-xs font-mono text-slate-400">
-            {t.installed ? 'Installed ' + t.installed : 'Not installed'}
-            {t.latest && ' · Latest ' + t.latest}
-            {t.update === true ? ' · Update available' : t.update === false ? ' · Up to date' : ''}
-          </p>
-          {t.executable && <p className="text-xs text-slate-400 break-all">{t.executable}</p>}
-          {t.lookupError && (
-            <p className="text-xs text-amber-300">Update check unavailable · {t.lookupError}</p>
-          )}
-        </section>
-      ))}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {tools.map((t) => {
+          const isUpdating = updatingId === t.id;
+          const anyUpdating = updatingId !== null;
+          const log = updateLogs[t.id];
+          return (
+            <section key={t.id} className="bb-card p-4 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm font-semibold">{t.name}</h2>
+                    {t.update === true && (
+                      <StatusBadge
+                        label={`Update ${t.latest}`}
+                        tone="amber"
+                        tooltip={`A newer official upstream release (${t.latest}) is available compared to your installed version (${t.installed}).`}
+                      />
+                    )}
+                    {t.update === false && t.installed && (
+                      <StatusBadge label="Up to date" tone="emerald" dot={false} />
+                    )}
+                    {!t.installed && (
+                      <StatusBadge label="Not installed" tone="slate" dot={false} />
+                    )}
+                  </div>
+                  <button
+                    className="text-xs font-mono text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
+                    onClick={() =>
+                      window.backupBridge!.openSoftwareDownload(t.id).catch((e) => setError(String(e)))
+                    }
+                  >
+                    Official downloads
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <p className="text-xs text-slate-300 leading-relaxed">{t.description}</p>
+
+                <div className="bb-elevated rounded-md px-2.5 py-2 text-[11px] font-mono text-slate-400 space-y-0.5">
+                  <div>
+                    Installed: <span className="text-slate-200">{t.installed ?? 'Not installed'}</span>
+                    {t.latest && (
+                      <>
+                        {' · '}Latest: <span className="text-sky-300">{t.latest}</span>
+                      </>
+                    )}
+                  </div>
+                  {t.executable && <div className="text-[10px] text-slate-500 truncate" title={t.executable}>{t.executable}</div>}
+                </div>
+
+                {t.lookupError && (
+                  <p className="text-xs text-amber-300">Update check unavailable · {t.lookupError}</p>
+                )}
+
+                {log && (
+                  <div
+                    className={`rounded border px-2.5 py-2 text-[11px] space-y-1 ${
+                      log.ok
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                        : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                    }`}
+                  >
+                    <div className="font-medium">{log.message}</div>
+                    {log.output && (
+                      <details>
+                        <summary className="cursor-pointer font-mono text-[10px] opacity-80">Show installer output</summary>
+                        <pre className="mt-1 text-[10px] font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto opacity-90">
+                          {log.output}
+                        </pre>
+                      </details>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Row: One-Click Update / Install + Copy Command */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                {t.canAutoUpdate ? (
+                  t.installed ? (
+                    <button
+                      disabled={anyUpdating || busy}
+                      onClick={() => void handleUpdateOrInstall(t.id, 'update')}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 ${
+                        t.update === true
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          : 'border border-slate-700 text-slate-200 hover:bg-slate-800'
+                      }`}
+                      title={`Run official ${t.updateMethodLabel} upgrade for ${t.name} (never changes rclone/restic security switches)`}
+                    >
+                      <Download className={`h-3.5 w-3.5 ${isUpdating ? 'animate-bounce' : ''}`} />
+                      {isUpdating
+                        ? 'Updating...'
+                        : t.update === true && t.latest
+                          ? `Update to ${t.latest} (${t.updateMethodLabel})`
+                          : `Re-check / Update (${t.updateMethodLabel})`}
+                    </button>
+                  ) : (
+                    <button
+                      disabled={anyUpdating || busy}
+                      onClick={() => void handleUpdateOrInstall(t.id, 'install')}
+                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 text-xs font-mono text-sky-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      title={`Install ${t.name} via official ${t.updateMethodLabel}`}
+                    >
+                      <Download className={`h-3.5 w-3.5 ${isUpdating ? 'animate-bounce' : ''}`} />
+                      {isUpdating ? 'Installing...' : `Install via ${t.updateMethodLabel}`}
+                    </button>
+                  )
+                ) : null}
+
+                {t.updateCommandHint && (
+                  <button
+                    onClick={() => void copyCommand(t.updateCommandHint!)}
+                    className="rounded-md border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:bg-slate-800 inline-flex items-center gap-1"
+                    title={`Copy command: ${t.updateCommandHint}`}
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy CLI command
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

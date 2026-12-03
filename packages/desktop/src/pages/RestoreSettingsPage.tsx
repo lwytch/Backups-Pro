@@ -11,6 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AppConfig, PassphraseStatus, PassphraseStrength, TarListItem } from '@backup-bridge/core';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi } from '../types/bridge';
 
@@ -237,6 +238,7 @@ export const RestoreSettingsPage: React.FC<{
           </div>
           <p className="text-xs text-slate-400">
             Backup Bridge ALWAYS refuses to overwrite live source directories. Restore into a fresh empty folder, inspect files, then move across.
+            If you choose a <strong>Differential (<code>_diff</code>)</strong> archive, Backup Bridge automatically locates its Base Full archive, extracts Base Full first, overlays the differential changes, applies recorded deletions, and runs <code>git fsck</code> on the merged repositories.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -407,7 +409,10 @@ export const RestoreSettingsPage: React.FC<{
               </label>
 
               <label className="space-y-1">
-                <span className="text-[10px] font-mono text-slate-400">Verification Mode</span>
+                <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                  <span>Verification Mode</span>
+                  <InfoTip text="Balanced verifies the full cryptographic AEAD stream on every run and performs a full extract + SHA-256 + git fsck check every 7 days. Paranoid extracts and verifies every single file on every run (needs ~2x staging free space)." align="right" />
+                </span>
                 <select
                   value={config.profile.verificationMode}
                   onChange={(e) =>
@@ -424,7 +429,10 @@ export const RestoreSettingsPage: React.FC<{
               </label>
 
               <label className="space-y-1">
-                <span className="text-[10px] font-mono text-slate-400">Files Modified Live During Backup</span>
+                <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                  <span>Files Modified Live During Backup</span>
+                  <InfoTip text="Controls what happens when an IDE or Git modifies a file mid-backup while 0 files are missing and 0 are corrupted. Genuine storage corruption ALWAYS fails hard." />
+                </span>
                 <select
                   value={config.profile.liveChangePolicy ?? 'ask-approval'}
                   onChange={(e) =>
@@ -492,24 +500,8 @@ export const RestoreSettingsPage: React.FC<{
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 text-[11px] pt-1">
-              <label className="flex items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={config.profile.notifications.toastOnSuccess}
-                  onChange={(e) =>
-                    void onSaveConfig({
-                      ...config,
-                      profile: {
-                        ...config.profile,
-                        notifications: { ...config.profile.notifications, toastOnSuccess: e.target.checked },
-                      },
-                    })
-                  }
-                />
-                Completion Toasts
-              </label>
-              <label className="flex items-center gap-1.5">
+            <div className="flex flex-wrap gap-4 text-[11px] pt-1">
+              <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={config.profile.skipIfUnchanged}
@@ -520,9 +512,10 @@ export const RestoreSettingsPage: React.FC<{
                     })
                   }
                 />
-                Skip Unchanged
+                <span>Skip Unchanged</span>
+                <InfoTip text="Skips creating a duplicate archive when the source folder tree SHA-256 hash matches the previous verified snapshot." />
               </label>
-              <label className="flex items-center gap-1.5">
+              <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={config.profile.requireGitFsck}
@@ -533,7 +526,8 @@ export const RestoreSettingsPage: React.FC<{
                     })
                   }
                 />
-                Require `git fsck`
+                <span>Require <code>git fsck</code></span>
+                <InfoTip text="Runs `git fsck` on restored Git repositories during full verification and restores to prove zero Git object corruption." />
               </label>
             </div>
           </div>

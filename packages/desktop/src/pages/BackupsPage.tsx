@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, FolderOpen, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import type { BackupRunRecord, SnapshotRecord } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
+import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod, formatBytesUi, formatTimeAgo } from '../types/bridge';
 
@@ -13,6 +14,7 @@ export const BackupsPage: React.FC<{
 }> = ({ snapshots, runs = [], onVerifyArchive, onStartRestore }) => {
   const [search, setSearch] = useState('');
   const [machineFilter, setMachineFilter] = useState('ALL');
+  const [modeFilter, setModeFilter] = useState<'ALL' | 'full' | 'differential'>('ALL');
   const [selected, setSelected] = useState<SnapshotRecord | null>(snapshots[0] ?? null);
 
   useEffect(() => {
@@ -31,12 +33,14 @@ export const BackupsPage: React.FC<{
     const q = search.trim().toLowerCase();
     return snapshots.filter((s) => {
       if (machineFilter !== 'ALL' && s.machineName !== machineFilter) return false;
+      const mode = s.backupMode ?? 'full';
+      if (modeFilter !== 'ALL' && mode !== modeFilter) return false;
       if (!q) return true;
-      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${s.backupMode ?? 'full'} ${s.baseArchiveFile ?? ''} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
+      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${mode} ${s.baseArchiveFile ?? ''} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
         .toLowerCase()
         .includes(q);
     });
-  }, [snapshots, search, machineFilter]);
+  }, [snapshots, search, machineFilter, modeFilter]);
 
   const resolveFirstMountedArchivePath = (snap: SnapshotRecord): string | null => {
     const synced = snap.copies.find((c) => c.status === 'synced' && c.mountPath);
@@ -69,6 +73,16 @@ export const BackupsPage: React.FC<{
             />
           </div>
           <select
+            value={modeFilter}
+            onChange={(e) => setModeFilter(e.target.value as 'ALL' | 'full' | 'differential')}
+            className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono"
+            title="Filter by Full vs Differential snapshots"
+          >
+            <option value="ALL">All Modes</option>
+            <option value="full">Full Only</option>
+            <option value="differential">Differential Only</option>
+          </select>
+          <select
             value={machineFilter}
             onChange={(e) => setMachineFilter(e.target.value)}
             className="rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs font-mono"
@@ -96,9 +110,19 @@ export const BackupsPage: React.FC<{
                 <thead className="bg-slate-900/70 text-[11px] font-mono text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="px-3.5 py-2.5">Origin (Machine · Drive · Source)</th>
-                    <th className="px-3.5 py-2.5">Method</th>
+                    <th className="px-3.5 py-2.5">
+                      <span className="inline-flex items-center gap-1">
+                        Method &amp; Mode
+                        <InfoTip text="Format used (Native AEAD, 7-Zip AEAD, Plain File Copy) plus whether the snapshot is a standalone FULL baseline or a changed-files-only DIFF." />
+                      </span>
+                    </th>
                     <th className="px-3.5 py-2.5">Stored On</th>
-                    <th className="px-3.5 py-2.5">Status &amp; Proofs</th>
+                    <th className="px-3.5 py-2.5">
+                      <span className="inline-flex items-center gap-1">
+                        Status &amp; Proofs
+                        <InfoTip text="FULL ✓ = full extract & SHA-256 verification passed; STREAM ✓ = cryptographic AEAD stream verified; fsck ✓ = git fsck passed on every repo." align="right" />
+                      </span>
+                    </th>
                     <th className="px-3.5 py-2.5 text-right">Size</th>
                   </tr>
                 </thead>
