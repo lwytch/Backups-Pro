@@ -258,6 +258,7 @@ async function triggerBackupFromMain(opts: {
   sourceGroupIds?: string[];
   force?: boolean;
   dryRun?: boolean;
+  previewSchedule?: AppConfig['profile']['schedules'][number];
   formatOverride?: AppConfig['profile']['defaultFormat'];
   backupModeOverride?: 'full' | 'differential';
   destinationIdsOverride?: string[];
@@ -499,6 +500,7 @@ function registerIpcHandlers(): void {
         sourceGroupIds?: string[];
         force?: boolean;
         dryRun?: boolean;
+        previewSchedule?: AppConfig['profile']['schedules'][number];
         formatOverride?: AppConfig['profile']['defaultFormat'];
         backupModeOverride?: 'full' | 'differential';
         destinationIdsOverride?: string[];
@@ -509,6 +511,7 @@ function registerIpcHandlers(): void {
         sourceGroupIds: opts?.sourceGroupIds,
         force: opts?.force,
         dryRun: opts?.dryRun,
+        previewSchedule: opts?.previewSchedule,
         formatOverride: opts?.formatOverride,
         backupModeOverride: opts?.backupModeOverride,
         destinationIdsOverride: opts?.destinationIdsOverride,
@@ -675,7 +678,7 @@ function registerIpcHandlers(): void {
       config.profile.deletedIds = deletedIds;
       config.profile.schedules = next.map((j) => ({ ...j, updatedAt: nowIso }));
       config.profile.updatedAt = nowIso;
-      await saveAppConfig(config);
+      config.profile = (await saveAppConfig(config)).profile;
     }
     // Publish updated per-machine schedule status to fleet heartbeat / private config repo if configured
     const cred = await loadMasterPassphrase();
@@ -699,7 +702,7 @@ function registerIpcHandlers(): void {
         catalog.close();
       }
     }
-    return result;
+    return { ...result, schedules: config.profile.schedules };
   });
 
   ipcMain.handle('bb:inspect-schedules', async () => {

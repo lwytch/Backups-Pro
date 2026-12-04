@@ -65,7 +65,15 @@ export const HelpPage: React.FC<{
         items: [
           {
             heading: 'Complete Copies and Explicit Exclusions',
-            body: 'Plain File Copy includes every regular file and hidden file by default, including node_modules, build, dist, bin, target and caches. In Sources & Git, Apply development exclusions is an explicit choice for plain copies. Encrypted groups can use the development exclusions to reduce their size. Name-based rules omit matching directories and all their descendants wherever they occur; those directories can contain important data. Additional group exclusion rules still apply when development exclusions are off. Exclusions never apply inside .git/. An automatic job uses the source group rules even when it overrides the backup format. Older groups without an exclusion preference use complete selection when the effective job method is Plain File Copy.',
+            body: 'Sources & Git and Automatic jobs share the File selection control. All files includes regular and hidden files, dependencies, build outputs and caches, with exclusion lists inactive. Development exclusions applies the standard dependency/build folder and filename rules plus any additional names you enter. Custom exclusions only applies the names you enter. Automatic jobs can use each source group selection or override it for that job. This override is independent of archive format and Full/Differential strategy. Names match at every depth. Exclusions never apply inside .git/. Older settings retain their saved choices; a plain copy without a saved preference includes all files.',
+          },
+          {
+            heading: 'Requirements, Lock Files and Reinstallable Dependencies',
+            body: 'A requirements.txt file, package manifest or lock file can help reinstall dependencies. It does not prove that a dependency folder or build output can be recreated exactly. Local package edits, unavailable versions, generated assets and files placed under names such as bin or build may be important. Choose All files when you need those copies, or inspect the Development exclusions list and preview before using it. Keep the requirements, package and lock files you need for recovery.',
+          },
+          {
+            heading: 'Previewing Manual and Automatic Selections',
+            body: 'Preview selected files in Sources & Git saves that group selection and runs the manual preview. The same button in Automatic jobs previews the current draft, including unsaved method, strategy, group, file-selection and destination overrides, without registering or running an automatic backup. The preview evaluates weekly strategies for today. Both previews use the backup engine and display selected file/folder/link counts, excluded folder samples, rules, unreadable entries and destinations. Use Save & apply jobs to activate job changes. Custom lists accept one folder or filename, or *.extension pattern, per line; paths and recursive globs are unsupported.',
           },
           {
             heading: 'Comparing Source File Counts with a Backup',

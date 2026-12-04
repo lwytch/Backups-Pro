@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   FolderGit2,
@@ -13,11 +13,13 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { AppConfig, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
+import type { AppConfig, BackupExecutionResult, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
 import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
+import { FileSelectionControl, type FileSelectionDraft } from '../components/FileSelectionControl';
+import { BackupPreview } from '../components/BackupPreview';
 import { formatBackupMethod } from '../types/bridge';
 
 const selectCls = 'rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono outline-none focus:border-sky-500';
@@ -36,6 +38,11 @@ export const SourcesPage: React.FC<{
   const [newGroupMode, setNewGroupMode] = useState<BackupMode>('full');
   const [subfoldersRoot, setSubfoldersRoot] = useState('');
   const [subfolders, setSubfolders] = useState<Array<{ name: string; fullPath: string }>>([]);
+  const [previewGroup, setPreviewGroup] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, BackupExecutionResult>>({});
+  const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
+  const configSignature = JSON.stringify(config);
+  useEffect(() => setPreviews({}), [configSignature]);
 
   const addSourceGroup = async () => {
     const trimmed = newGroupName.trim();
@@ -55,6 +62,7 @@ export const SourcesPage: React.FC<{
             format: newGroupFormat,
             backupMode: newGroupMode,
             fullBackupIntervalDays: 7,
+            fileSelection: newGroupFormat === 'plain-copy' ? 'all' : 'development',
             useDefaultExcludes: newGroupFormat === 'plain-copy' ? false : undefined,
             includeGitHealth: true,
             excludeDirectories: [],
@@ -114,7 +122,7 @@ export const SourcesPage: React.FC<{
 
   const updateGroupFormat = async (groupId: string, format: BackupFormat) => {
     const group = config.profile.sourceGroups.find((g) => g.id === groupId);
-    await changeGroup(groupId, { format, ...(format === 'plain-copy' ? { useDefaultExcludes: false } : {}) });
+    await changeGroup(groupId, { format, ...(format === 'plain-copy' ? { fileSelection: 'all', useDefaultExcludes: false } : {}) });
     onToast(
       'Backup Method Updated ✓',
       `${group?.name ?? groupId} now uses ${formatBackupMethod(format)}.`,
@@ -153,6 +161,28 @@ export const SourcesPage: React.FC<{
         ),
       },
     });
+  };
+
+  const saveSelection = (groupId: string, selection: FileSelectionDraft) => changeGroup(groupId, {
+    fileSelection: selection.mode === 'inherit' ? undefined : selection.mode,
+    useDefaultExcludes: selection.mode === 'development',
+    excludeDirectories: selection.excludeDirectories,
+    excludeFileNames: selection.excludeFileNames,
+  });
+
+  const previewSelection = async (groupId: string, selection: FileSelectionDraft) => {
+    if (!window.backupBridge) return;
+    setPreviewGroup(groupId);
+    setPreviewErrors(prev => ({ ...prev, [groupId]: '' }));
+    try {
+      await saveSelection(groupId, selection);
+      const result = await window.backupBridge.runBackup({ sourceGroupIds: [groupId], dryRun: true });
+      setPreviews(prev => ({ ...prev, [groupId]: result }));
+    } catch (error) {
+      setPreviewErrors(prev => ({ ...prev, [groupId]: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setPreviewGroup(null);
+    }
   };
 
   const deleteGroup = async (groupId: string) => {
@@ -426,28 +456,18 @@ export const SourcesPage: React.FC<{
                 )}
               </div>
 
-              {/* Exclusions Checkbox */}
-              <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={resolveSourceSelection(config.profile, group).useDefaultExcludes}
-                  onChange={(e) => void changeGroup(group.id, { useDefaultExcludes: e.target.checked })}
-                />
-                <span>
-                  Apply development exclusions (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>bin</code>…){' '}
-                  <InfoTip text="These name-based rules omit entire folder trees wherever they occur, including files you may want to keep. Leave this unchecked for a complete plain file copy. Git metadata is included. Links are preserved when supported; their targets are not traversed." />
-                </span>
-              </label>
+              <FileSelectionControl
+                value={{ mode: resolveSourceSelection(config.profile, group).mode, excludeDirectories: group.excludeDirectories, excludeFileNames: group.excludeFileNames }}
+                defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
+                onChange={selection => saveSelection(group.id, selection)}
+                onPreview={selection => previewSelection(group.id, selection)}
+                previewing={previewGroup === group.id}
+                disabled={liveActive || !group.enabled || boundPaths.length === 0 || Boolean(previewGroup)}
+              />
+              {previewErrors[group.id] && <p role="alert" className="text-xs text-rose-300">{previewErrors[group.id]}</p>}
+              {previews[group.id] && <BackupPreview result={previews[group.id]!} />}
 
               {/* Multi-Select Destinations */}
-              <p className="text-xs text-slate-400">
-                {resolveSourceSelection(config.profile, group).useDefaultExcludes
-                  ? 'This group omits matching development folders and files. Each backup reports the exclusions.'
-                  : 'Development exclusions are off. Regular files and hidden files are included.'}
-                {(group.excludeDirectories.length > 0 || group.excludeFileNames.length > 0) &&
-                  ` Additional group rules still apply: ${[...group.excludeDirectories, ...group.excludeFileNames].join(', ')}.`}
-              </p>
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">

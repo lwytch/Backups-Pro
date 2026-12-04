@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Replaced the hidden inherited exclusion checkbox with shared File selection controls for manual groups and automatic jobs. Jobs can inherit, copy all files, use development exclusions, or use custom rules. Effective source/destination summaries and engine-backed previews include unsaved job settings. Added manual/scheduled selection and actual-copy parity checks.
+- Job editors now retain the persisted settings after Save & apply, so saved updates clear the unsaved marker. Previewing an unchanged job preserves its saved state.
+
 - Plain file copies now include all regular files by default when no exclusion preference was saved, including when selected by an automatic job override. Changing to plain copy disables inherited development exclusions in the source editor. Daily skips respect changes to source paths and exclusion rules.
 - Added local snapshot coverage reports with selected file/folder/link counts, exclusion rules and omitted path samples. Applied exclusions produce visible warnings. Unsupported filesystem entry types are reported as unreadable. Clarified Full and Differential file counts in the backup ledger and Help guide.
 

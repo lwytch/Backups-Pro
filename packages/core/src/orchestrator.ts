@@ -59,8 +59,8 @@ import {
 } from './paths.js';
 import { checkPlainDestination, copyPlainSnapshot, reconcileLiveChangedFilesInDir } from './plain-copy.js';
 import { scanSourceRoots } from './scanner.js';
-import { resolveSourceSelection } from './source-selection.js';
-import { inspectExternalSchedules } from './scheduler.js';
+import { resolveSourceSelection, validateFileSelection } from './source-selection.js';
+import { inspectExternalSchedules, validateSchedule } from './scheduler.js';
 import {
   clearStagingItem,
   deletePendingApproval,
@@ -82,6 +82,7 @@ import type {
   RunStatus,
   RunTrigger,
   SafeManifest,
+  ScheduleConfig,
   SnapshotRecord,
   SourceGroupConfig,
 } from './types.js';
@@ -92,6 +93,7 @@ export interface BackupRunOptions {
   dryRun?: boolean;
   force?: boolean;
   scheduleId?: string;
+  previewSchedule?: ScheduleConfig;
   formatOverride?: BackupFormat;
   backupModeOverride?: BackupMode;
   destinationIdsOverride?: string[];
@@ -101,6 +103,7 @@ export interface BackupRunOptions {
 }
 
 export interface DryRunGroupPreview {
+  selection?: ReturnType<typeof resolveSourceSelection>;
   sourceGroupId: string;
   sourceGroupName: string;
   sourcePaths: string[];
@@ -214,10 +217,15 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   const heartbeatDestinations = new Set<string>();
   const dryRunPreviews: DryRunGroupPreview[] = [];
 
+  const activeSchedule = options.previewSchedule ?? (options.scheduleId
+    ? config.profile.schedules.find((schedule) => schedule.id === options.scheduleId)
+    : undefined);
+  const groupIds = options.sourceGroupIds ?? activeSchedule?.sourceGroupIds;
+
   const targetGroups: SourceGroupConfig[] = config.profile.sourceGroups.filter((g) => {
     if (!g.enabled) return false;
-    if (options.sourceGroupIds && options.sourceGroupIds.length > 0) {
-      return options.sourceGroupIds.includes(g.id);
+    if (groupIds && groupIds.length > 0) {
+      return groupIds.includes(g.id);
     }
     return true;
   });
@@ -249,6 +257,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
   }
   try {
     await readLiveRunState(catalog);
+    if (options.previewSchedule) {
+      if (!dryRun) throw new Error('Unsaved job settings can only be used for a preview.');
+      validateSchedule(options.previewSchedule);
+    }
     if (!dryRun) catalog.upsertRun(runRecord);
     await emitProgress('preflight', 5, 'Running pre-flight checks...');
     if (!dryRun && config.profile.notifications.toastOnStart && !options.shouldSuppressOsToast?.()) {
@@ -261,10 +273,6 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     if (targetGroups.length === 0) {
       throw new Error('No enabled source groups are configured. Add at least one source folder in Sources.');
     }
-
-    const activeSchedule = options.scheduleId
-      ? config.profile.schedules.find((s) => s.id === options.scheduleId)
-      : undefined;
 
     const resolveEffectiveFormat = (group: SourceGroupConfig): BackupFormat => {
       if (options.formatOverride) return options.formatOverride;
@@ -336,8 +344,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         logger.log('INFO', modePlan.note);
       }
       const effectiveDestIds = resolveEffectiveDestIds(group);
-      const selection = resolveSourceSelection(config.profile, group, effectiveFormat);
+      const selection = resolveSourceSelection(config.profile, group, effectiveFormat, activeSchedule);
       const { excludeDirectories: excludeDirs, excludeFileNames: excludeFiles } = selection;
+      const selectionIssues = validateFileSelection(selection.mode, excludeDirs, excludeFiles);
+      if (selectionIssues.length) throw new Error(`Invalid file selection for "${group.name}": ${selectionIssues.join(' ')}`);
       const boundPaths = (config.machine.sourceBindings[group.id] ?? [])
         .map((p) => expandUserPath(p))
         .filter((p) => p.length > 0);
@@ -532,6 +542,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
       if (dryRun) {
         dryRunPreviews.push({
+          selection,
           sourceGroupId: group.id,
           sourceGroupName: group.name,
           sourcePaths: boundPaths,

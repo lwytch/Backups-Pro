@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   AppConfig,
+  BackupExecutionResult,
   BackupFormat,
   BackupRunRecord,
   ExternalScheduleInfo,
@@ -24,6 +25,9 @@ import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
+import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
+import { FileSelectionControl, type FileSelectionDraft } from '../components/FileSelectionControl';
+import { BackupPreview } from '../components/BackupPreview';
 
 const field = 'rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs outline-none focus:border-sky-500';
 const btn = 'rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-40 inline-flex items-center gap-1.5';
@@ -76,6 +80,11 @@ export function SchedulesPage({
   const [busy, setBusy] = useState(false);
   const [startup, setStartup] = useState<boolean | null>(null);
   const [inspected, setInspected] = useState(false);
+  const [previewJob, setPreviewJob] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, BackupExecutionResult>>({});
+  const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
+  const configSignature = JSON.stringify(config);
+  useEffect(() => setPreviews({}), [configSignature]);
   const dirty = JSON.stringify(jobs) !== JSON.stringify(config.profile.schedules);
   const bridge = window.backupBridge!;
   const windows = config.machine.os === 'windows';
@@ -107,8 +116,36 @@ export function SchedulesPage({
     return () => clearInterval(timer);
   }, []);
 
-  const edit = (id: string, patch: Partial<ScheduleConfig>) =>
+  const edit = (id: string, patch: Partial<ScheduleConfig>) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
+    setPreviews(prev => { const next = { ...prev }; delete next[id]; return next; });
+    setPreviewErrors(prev => ({ ...prev, [id]: '' }));
+  };
+
+  const selectionPatch = (selection: FileSelectionDraft): Partial<ScheduleConfig> => ({
+    fileSelectionOverride: selection.mode,
+    excludeDirectoriesOverride: selection.excludeDirectories,
+    excludeFileNamesOverride: selection.excludeFileNames,
+  });
+
+  const previewSelection = async (job: ScheduleConfig, selection: FileSelectionDraft) => {
+    const draft = { ...job, ...selectionPatch(selection) };
+    const changed = (job.fileSelectionOverride ?? 'inherit') !== selection.mode ||
+      JSON.stringify(job.excludeDirectoriesOverride ?? []) !== JSON.stringify(selection.excludeDirectories) ||
+      JSON.stringify(job.excludeFileNamesOverride ?? []) !== JSON.stringify(selection.excludeFileNames);
+    if (changed) edit(job.id, selectionPatch(selection));
+    setPreviews(prev => { const next = { ...prev }; delete next[job.id]; return next; });
+    setPreviewErrors(prev => ({ ...prev, [job.id]: '' }));
+    setPreviewJob(job.id);
+    try {
+      const result = await bridge.runBackup({ dryRun: true, previewSchedule: draft });
+      setPreviews(prev => ({ ...prev, [job.id]: result }));
+    } catch (err) {
+      setPreviewErrors(prev => ({ ...prev, [job.id]: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setPreviewJob(null);
+    }
+  };
 
   const add = () =>
     setJobs((prev) => [
@@ -123,6 +160,7 @@ export function SchedulesPage({
         fullBackupDayOfWeek: 0,
         sourceGroupIds: [],
         formatOverride: 'inherit',
+        fileSelectionOverride: 'inherit',
         backupModeOverride: 'weekly-full-daily-diff',
         destinationIdsOverride: [],
         catchUpOnLogon: true,
@@ -148,6 +186,7 @@ export function SchedulesPage({
   const apply = () =>
     action(async () => {
       const result = await bridge.syncSchedules(jobs);
+      setJobs(result.schedules);
       await onRefresh();
       await inspect();
       setMessage(
@@ -310,7 +349,7 @@ export function SchedulesPage({
                 : task.issues.join(' ');
 
           return (
-            <fieldset disabled={busy} key={job.id} className="bb-card p-5 space-y-4">
+            <fieldset disabled={busy || Boolean(previewJob)} key={job.id} className="bb-card p-5 space-y-4">
               {/* Job Card Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
                 <div className="flex items-center gap-2.5 flex-1 min-w-[220px]">
@@ -540,6 +579,20 @@ export function SchedulesPage({
               </div>
 
               {/* Section 2: Source Groups Included */}
+              <div className="bb-elevated rounded-lg p-3.5 space-y-3">
+                <FileSelectionControl
+                  allowInherit
+                  value={{ mode: job.fileSelectionOverride ?? 'inherit', excludeDirectories: job.excludeDirectoriesOverride ?? [], excludeFileNames: job.excludeFileNamesOverride ?? [] }}
+                  defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
+                  onChange={selection => edit(job.id, selectionPatch(selection))}
+                  onPreview={selection => previewSelection(job, selection)}
+                  previewing={previewJob === job.id}
+                  disabled={liveState.active || busy}
+                />
+                <p className="text-xs text-slate-400">Preview uses this job's current method, strategy for today, groups, file selection and destinations. Save &amp; apply jobs to activate changes.</p>
+                {previewErrors[job.id] && <p role="alert" className="text-xs text-rose-300">{previewErrors[job.id]}</p>}
+                {previews[job.id] && <BackupPreview result={previews[job.id]!} />}
+              </div>
               <div className="space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
@@ -561,6 +614,7 @@ export function SchedulesPage({
                     const checked = isAutoGroups ? g.enabled : job.sourceGroupIds.includes(g.id);
                     const effFmt =
                       job.formatOverride && job.formatOverride !== 'inherit' ? job.formatOverride : g.format;
+                    const selection = resolveSourceSelection(config.profile, g, effFmt, job);
                     const groupDests = hasDestOverride
                       ? resolveGroupDestinationsLabel(job.destinationIdsOverride ?? [])
                       : resolveGroupDestinationsLabel(g.destinationIds);
@@ -587,8 +641,9 @@ export function SchedulesPage({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="font-semibold text-slate-200 truncate">{g.name}</div>
                           <div className="text-[10px] font-mono text-slate-400 truncate">
-                            {formatBackupMethod(effFmt)} · {g.useDefaultExcludes !== false ? 'Default excludes ON' : 'All files'}
+                            {formatBackupMethod(effFmt)} · {selection.mode === 'all' ? 'All files' : selection.mode === 'development' ? 'Development exclusions' : 'Custom exclusions'}
                           </div>
+                          {(config.machine.sourceBindings[g.id] ?? []).map(root => <div key={root} className="break-all text-[10px] text-slate-400">{root}</div>)}
                           <div className="text-[10px] text-slate-400 truncate">
                             Targets: <span className="text-slate-300">{groupDests}</span>
                           </div>

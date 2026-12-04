@@ -11,6 +11,7 @@ import {
   writeFileAtomic,
 } from './paths.js';
 import type { AppConfig, MachineConfig, ProfileConfig } from './types.js';
+import { validateFileSelection } from './source-selection.js';
 
 export const DEFAULT_EXCLUDE_DIRS: string[] = [
   'node_modules',
@@ -310,9 +311,13 @@ export function validateAppConfig(config: AppConfig): string[] {
     issues.push('maxLiveChangedFiles must be between 0 and 5000.');
   }
   for (const sched of config.profile.schedules) {
+    issues.push(...validateFileSelection(sched.fileSelectionOverride, sched.excludeDirectoriesOverride, sched.excludeFileNamesOverride, true));
     if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(sched.time)) {
       issues.push(`Schedule "${sched.name}" has invalid HH:MM time "${sched.time}".`);
     }
+  }
+  for (const group of config.profile.sourceGroups) {
+    issues.push(...validateFileSelection(group.fileSelection, group.excludeDirectories, group.excludeFileNames));
   }
   for (const dest of config.profile.destinations) {
     if (

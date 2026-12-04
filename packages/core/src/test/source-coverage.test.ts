@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { BackupCatalog, executeBackupRun, loadAppConfig, saveAppConfig } from '../index.js';
+import { validateSchedule } from '../scheduler.js';
 
 test('scheduled plain copies include all files by default and selection changes invalidate daily skips', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-source-coverage-'));
@@ -102,6 +103,139 @@ test('scheduled plain copies include all files by default and selection changes 
     keys.forEach((key, i) => {
       if (previous[i] === undefined) delete process.env[key];
       else process.env[key] = previous[i];
+    });
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('manual and automatic file selections agree, including unsaved job previews and explicit job overrides', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-selection-parity-'));
+  const keys = [
+    'BACKUP_BRIDGE_HOME',
+    'BACKUP_BRIDGE_FORCE_KEYFILE',
+    'BACKUP_BRIDGE_DISABLE_TOASTS',
+    'BACKUP_BRIDGE_PASSPHRASE',
+    'BACKUP_BRIDGE_DESKTOP',
+  ];
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
+    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
+    const source = path.join(tmp, 'source');
+    const otherSource = path.join(tmp, 'other-source');
+    const destination = path.join(tmp, 'destination');
+    await fs.mkdir(otherSource);
+    await fs.mkdir(destination);
+    await fs.writeFile(path.join(otherSource, 'other.txt'), 'different group');
+    const members = [
+      'normal.txt',
+      'requirements.txt',
+      '.venv/local/custom.py',
+      'node_modules/custom.js',
+      'build/notes.txt',
+      'bin/asset.dat',
+      'scratch/work.txt',
+      'temporary.tmp',
+      '[draft].txt',
+    ];
+    for (const name of members) {
+      await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true });
+      await fs.writeFile(path.join(source, name), name);
+    }
+    const config = await loadAppConfig();
+    const group = config.profile.sourceGroups[0]!;
+    group.format = 'plain-copy';
+    group.fileSelection = 'custom';
+    group.useDefaultExcludes = true; // The explicit selector takes priority over a legacy checkbox.
+    group.excludeDirectories = ['scratch'];
+    group.excludeFileNames = ['*.tmp'];
+    config.profile.sourceGroups.push({ ...group, id: 'other', name: 'Other group' });
+    config.machine.sourceBindings = { [group.id]: [source], other: [otherSource] };
+    config.machine.destinationBindings = { local: destination };
+    config.profile.destinations = [
+      {
+        id: 'local',
+        name: 'Temporary destination',
+        type: 'local-folder',
+        enabled: true,
+        required: true,
+        subpath: 'Backup-Bridge',
+        retention: { mode: 'count', keepCount: 5 },
+        splitVolumeMb: 0,
+        encryptionOverride: 'inherit',
+      },
+    ];
+    const job = config.profile.schedules[0]!;
+    job.sourceGroupIds = [group.id];
+    job.fileSelectionOverride = 'inherit';
+    job.skipIfAlreadyBackedUpToday = false;
+    await saveAppConfig(config);
+
+    const manual = await executeBackupRun({ dryRun: true, sourceGroupIds: [group.id] });
+    const automatic = await executeBackupRun({ dryRun: true, scheduleId: job.id });
+    const preview = await executeBackupRun({ dryRun: true, previewSchedule: job });
+    assert.deepEqual(automatic.dryRunPreviews, manual.dryRunPreviews);
+    assert.deepEqual(preview.dryRunPreviews, manual.dryRunPreviews);
+    assert.equal(preview.dryRunPreviews![0]!.fileCount, 7);
+    assert.equal(preview.dryRunPreviews!.length, 1);
+
+    const manualCopy = (await executeBackupRun({ sourceGroupIds: [group.id], force: true })).snapshots[0]!;
+    const automaticCopy = (
+      await executeBackupRun({ trigger: 'scheduled-os', scheduleId: job.id, force: true })
+    ).snapshots[0]!;
+    assert.equal(manualCopy.contentSha256, automaticCopy.contentSha256);
+    assert.equal(manualCopy.fileCount, automaticCopy.fileCount);
+    assert.equal(manualCopy.fileCount, 7);
+    for (const copy of [manualCopy, automaticCopy]) {
+      const folder = path.join(copy.copies[0]!.mountPath!, copy.archiveFile);
+      assert.equal(await fs.readFile(path.join(folder, 'requirements.txt'), 'utf8'), 'requirements.txt');
+      assert.equal(await fs.readFile(path.join(folder, 'bin', 'asset.dat'), 'utf8'), 'bin/asset.dat');
+      assert.equal(
+        await fs.readFile(path.join(folder, '.venv', 'local', 'custom.py'), 'utf8'),
+        '.venv/local/custom.py',
+      );
+    }
+
+    const savedJobs = (await loadAppConfig()).profile.schedules;
+    const all = { ...job, fileSelectionOverride: 'all' as const, excludeDirectoriesOverride: ['scratch'] };
+    const allPreview = await executeBackupRun({ dryRun: true, previewSchedule: all });
+    assert.equal(allPreview.dryRunPreviews![0]!.fileCount, members.length);
+    assert.deepEqual(allPreview.dryRunPreviews![0]!.selection?.excludeDirectories, []);
+    const development = {
+      ...job,
+      fileSelectionOverride: 'development' as const,
+      excludeDirectoriesOverride: ['scratch'],
+      excludeFileNamesOverride: ['*.tmp'],
+    };
+    const devPreview = await executeBackupRun({ dryRun: true, previewSchedule: development });
+    assert.equal(devPreview.dryRunPreviews![0]!.fileCount, 3);
+    assert.ok(devPreview.dryRunPreviews![0]!.selection?.excludeDirectories.includes('node_modules'));
+    const custom = {
+      ...job,
+      fileSelectionOverride: 'custom' as const,
+      excludeDirectoriesOverride: ['build'],
+      excludeFileNamesOverride: ['*.txt'],
+    };
+    const customPreview = await executeBackupRun({ dryRun: true, previewSchedule: custom });
+    assert.equal(customPreview.dryRunPreviews![0]!.fileCount, 4);
+    assert.deepEqual(customPreview.dryRunPreviews![0]!.selection?.excludeDirectories, ['build']);
+    assert.deepEqual((await loadAppConfig()).profile.schedules, savedJobs);
+    await assert.rejects(executeBackupRun({ previewSchedule: all }), /only be used for a preview/);
+    assert.throws(
+      () => validateSchedule({ ...job, fileSelectionOverride: 'unsupported' as 'all' }),
+      /file selection/,
+    );
+    assert.throws(
+      () => validateSchedule({ ...custom, excludeDirectoriesOverride: ['**\/build'] }),
+      /recursive globs/,
+    );
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
     });
     await fs.rm(tmp, { recursive: true, force: true });
   }

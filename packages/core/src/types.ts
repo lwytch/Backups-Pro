@@ -10,6 +10,7 @@ export type BackupFormat =
   | 'git-bundle-bbx';
 
 export type BackupMode = 'full' | 'differential';
+export type FileSelectionMode = 'all' | 'development' | 'custom';
 
 export type VerificationMode = 'balanced' | 'paranoid';
 
@@ -58,6 +59,7 @@ export interface SourceGroupConfig {
   fullBackupIntervalDays?: number;
   backupPreset?: 'inherit' | 'fast' | 'balanced' | 'thorough';
   includeGitHealth: boolean;
+  fileSelection?: FileSelectionMode;
   useDefaultExcludes?: boolean; // Unset uses the effective format default; plain copies include all files.
   excludeDirectories: string[];
   excludeFileNames: string[];
@@ -100,6 +102,9 @@ export interface ScheduleConfig {
   formatOverride?: BackupFormat | 'inherit';
   backupModeOverride?: ScheduleBackupStrategy;
   destinationIdsOverride?: string[];
+  fileSelectionOverride?: FileSelectionMode | 'inherit';
+  excludeDirectoriesOverride?: string[];
+  excludeFileNamesOverride?: string[];
   maxRuntimeHours: number;
   updatedAt?: string;
 }

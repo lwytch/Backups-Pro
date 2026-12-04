@@ -159,10 +159,15 @@ export async function runCli(argv: string[]): Promise<number> {
       }
 
       if (dryRun && result.dryRunPreviews) {
-        console.log('\nDry Run Preview (no files written or deleted):');
+        console.log('\nSource and Destination Preview:');
         for (const p of result.dryRunPreviews) {
           console.log(`\n  Group: ${p.sourceGroupName} (${p.sourceGroupId}) · ${p.effectiveFormat ?? 'default'} [${(p.backupMode ?? 'full').toUpperCase()}]`);
           console.log(`  Sources: ${p.sourcePaths.join(', ')}`);
+          if (p.selection) {
+            console.log(`  File selection: ${p.selection.mode}`);
+            console.log(`  Folder exclusion rules: ${p.selection.excludeDirectories.join(', ') || 'none'}`);
+            console.log(`  Filename exclusion rules: ${p.selection.excludeFileNames.join(', ') || 'none'}`);
+          }
           console.log(
             `  Files: ${p.fileCount} | Dirs: ${p.directoryCount} | Repos: ${p.gitRepoCount} | Size: ${formatBytes(p.totalBytes)}`
           );
@@ -173,7 +178,7 @@ export async function runCli(argv: string[]): Promise<number> {
           }
           if (p.excludedDirCount > 0 || p.excludedFileCount > 0) {
             console.log(
-              `  Excluded: ${p.excludedDirCount} build/dependency dir(s), ${p.excludedFileCount} file(s) (e.g. ${p.excludedSampleDirs.slice(0, 5).join(', ') || 'none'})`
+              `  Excluded: ${p.excludedDirCount} folder tree(s), ${p.excludedFileCount} individual file/link entries (e.g. ${p.excludedSampleDirs.slice(0, 5).join(', ') || 'none'})`
             );
           }
           console.log(`  Unchanged since last verified: ${p.unchangedSinceLast ? 'YES (would skip)' : 'NO'}`);

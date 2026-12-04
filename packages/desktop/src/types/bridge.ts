@@ -62,6 +62,7 @@ export interface BackupBridgeApi {
     sourceGroupIds?: string[];
     force?: boolean;
     dryRun?: boolean;
+    previewSchedule?: AppConfig['profile']['schedules'][number];
     formatOverride?: AppConfig['profile']['defaultFormat'];
     backupModeOverride?: 'full' | 'differential';
     destinationIdsOverride?: string[];
@@ -88,7 +89,7 @@ export interface BackupBridgeApi {
   openSoftwareDownload: (id: SoftwareId) => Promise<void>;
   startup: (enabled?: boolean) => Promise<boolean>;
   testToast: () => Promise<{ ok: boolean }>;
-  syncSchedules: (schedules?: ScheduleConfig[]) => Promise<{ synced: string[]; engine: string; notes: string[] }>;
+  syncSchedules: (schedules?: ScheduleConfig[]) => Promise<{ synced: string[]; engine: string; notes: string[]; schedules: ScheduleConfig[] }>;
   inspectSchedules: () => Promise<ExternalScheduleInfo[]>;
   testSchedule: (scheduleId: string) => Promise<{ started: boolean; taskName: string }>;
   removeLegacySchedules: () => Promise<{ removed: string[] }>;

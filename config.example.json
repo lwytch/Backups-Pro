@@ -78,6 +78,7 @@
         "fullBackupIntervalDays": 7,
         "backupPreset": "inherit",
         "includeGitHealth": true,
+        "fileSelection": "development",
         "excludeDirectories": [],
         "excludeFileNames": [],
         "destinationIds": ["dest-gdrive", "dest-ext-1"]
@@ -143,6 +144,9 @@
         "skipIfAlreadyBackedUpToday": true,
         "sourceGroupIds": ["git-projects"],
         "formatOverride": "inherit",
+        "fileSelectionOverride": "inherit",
+        "excludeDirectoriesOverride": [],
+        "excludeFileNamesOverride": [],
         "backupModeOverride": "weekly-full-daily-diff",
         "fullBackupDayOfWeek": 0,
         "destinationIdsOverride": [],

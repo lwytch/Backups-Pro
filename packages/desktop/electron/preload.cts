@@ -7,6 +7,7 @@ const api = {
     sourceGroupIds?: string[];
     force?: boolean;
     dryRun?: boolean;
+    previewSchedule?: unknown;
     formatOverride?: string;
     backupModeOverride?: 'full' | 'differential';
     destinationIdsOverride?: string[];
