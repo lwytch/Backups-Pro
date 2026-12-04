@@ -58,7 +58,7 @@ export interface SourceGroupConfig {
   fullBackupIntervalDays?: number;
   backupPreset?: 'inherit' | 'fast' | 'balanced' | 'thorough';
   includeGitHealth: boolean;
-  useDefaultExcludes?: boolean;
+  useDefaultExcludes?: boolean; // Unset uses the effective format default; plain copies include all files.
   excludeDirectories: string[];
   excludeFileNames: string[];
   destinationIds: string[];
@@ -288,7 +288,25 @@ export interface DestinationCopyRecord {
   updatedAt: string;
 }
 
+/** Local-only scan coverage. Relative source paths must never enter public manifests. */
+export interface BackupCoverage {
+  scannedAt: string;
+  useDefaultExcludes: boolean;
+  excludeDirectories: string[];
+  excludeFileNames: string[];
+  sourceFileCount: number;
+  sourceDirectoryCount: number;
+  sourceSymlinkCount: number;
+  sourceBytes: number;
+  excludedDirectoryCount: number;
+  excludedFileCount: number;
+  excludedDirectorySamples: string[];
+  excludedFileSamples: string[];
+  unreadableCount: number;
+}
+
 export interface SnapshotRecord {
+  coverage?: BackupCoverage;
   id: string;
   runId: string;
   createdAt: string;

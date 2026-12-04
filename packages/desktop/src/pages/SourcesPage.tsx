@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AppConfig, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
+import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
@@ -54,7 +55,7 @@ export const SourcesPage: React.FC<{
             format: newGroupFormat,
             backupMode: newGroupMode,
             fullBackupIntervalDays: 7,
-            useDefaultExcludes: true,
+            useDefaultExcludes: newGroupFormat === 'plain-copy' ? false : undefined,
             includeGitHealth: true,
             excludeDirectories: [],
             excludeFileNames: [],
@@ -113,7 +114,7 @@ export const SourcesPage: React.FC<{
 
   const updateGroupFormat = async (groupId: string, format: BackupFormat) => {
     const group = config.profile.sourceGroups.find((g) => g.id === groupId);
-    await changeGroup(groupId, { format });
+    await changeGroup(groupId, { format, ...(format === 'plain-copy' ? { useDefaultExcludes: false } : {}) });
     onToast(
       'Backup Method Updated ✓',
       `${group?.name ?? groupId} now uses ${formatBackupMethod(format)}.`,
@@ -333,7 +334,7 @@ export const SourcesPage: React.FC<{
                     <label className="space-y-1">
                       <span className="text-slate-300 font-medium flex items-center gap-1.5">
                         <span>Backup mode</span>
-                        <InfoTip text="Full saves everything in one standalone backup. Differential saves only files added/changed since the last Base Full (and automatically merges Base Full + Diff when you restore). To run Weekly Full + Daily Diff automatically, configure that under Automatic jobs." />
+                        <InfoTip text="Full saves all selected files in one standalone backup and respects explicit exclusions. Differential saves files added or changed since the last Base Full and merges Base Full + Diff when you restore. Configure Weekly Full + Daily Diff under Automatic jobs." />
                       </span>
                       <select
                         className={`${selectCls} w-full`}
@@ -349,7 +350,7 @@ export const SourcesPage: React.FC<{
                           );
                         }}
                       >
-                        <option value="full">Full Snapshot (everything)</option>
+                        <option value="full">Full Snapshot (all selected files)</option>
                         <option value="differential">Differential (changes only)</option>
                       </select>
                     </label>
@@ -430,16 +431,23 @@ export const SourcesPage: React.FC<{
                 <input
                   type="checkbox"
                   className="mt-0.5"
-                  checked={group.useDefaultExcludes !== false}
+                  checked={resolveSourceSelection(config.profile, group).useDefaultExcludes}
                   onChange={(e) => void changeGroup(group.id, { useDefaultExcludes: e.target.checked })}
                 />
                 <span>
-                  Exclude rebuildable dependency/build folders (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>.venv</code>…){' '}
-                  <InfoTip text="Source code, hidden files (.env), and complete .git history are ALWAYS backed up (exclusions never run inside .git/). Skipping rebuildable packages is why a 20+ GB code folder backs up as ~6–16 GB. Uncheck for a 100% raw copy." />
+                  Apply development exclusions (<code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>bin</code>…){' '}
+                  <InfoTip text="These name-based rules omit entire folder trees wherever they occur, including files you may want to keep. Leave this unchecked for a complete plain file copy. Git metadata is included. Links are preserved when supported; their targets are not traversed." />
                 </span>
               </label>
 
               {/* Multi-Select Destinations */}
+              <p className="text-xs text-slate-400">
+                {resolveSourceSelection(config.profile, group).useDefaultExcludes
+                  ? 'This group omits matching development folders and files. Each backup reports the exclusions.'
+                  : 'Development exclusions are off. Regular files and hidden files are included.'}
+                {(group.excludeDirectories.length > 0 || group.excludeFileNames.length > 0) &&
+                  ` Additional group rules still apply: ${[...group.excludeDirectories, ...group.excludeFileNames].join(', ')}.`}
+              </p>
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">

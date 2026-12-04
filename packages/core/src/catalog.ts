@@ -43,6 +43,7 @@ export class BackupCatalog {
       if (!snapCols.has('base_archive_file')) this.db.exec('ALTER TABLE snapshots ADD COLUMN base_archive_file TEXT');
       if (!snapCols.has('changed_file_count')) this.db.exec('ALTER TABLE snapshots ADD COLUMN changed_file_count INTEGER');
       if (!snapCols.has('deleted_file_count')) this.db.exec('ALTER TABLE snapshots ADD COLUMN deleted_file_count INTEGER');
+      if (!snapCols.has('coverage_json')) this.db.exec('ALTER TABLE snapshots ADD COLUMN coverage_json TEXT');
       this.db.exec('COMMIT');
     } catch (err) { this.db.exec('ROLLBACK'); this.db.close(); throw err; }
   }
@@ -243,8 +244,8 @@ export class BackupCatalog {
         origin_paths, source_group_id, source_group_name, format, encryption, key_id, archive_file,
         split_parts, archive_bytes, archive_sha256, content_sha256, file_count, directory_count,
         symlink_count, total_bytes, git_repo_count, git_fsck, verification, status,
-        backup_mode, base_snapshot_id, base_archive_file, changed_file_count, deleted_file_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        backup_mode, base_snapshot_id, base_archive_file, changed_file_count, deleted_file_count, coverage_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       snap.id,
@@ -278,7 +279,8 @@ export class BackupCatalog {
       snap.baseSnapshotId ?? null,
       snap.baseArchiveFile ?? null,
       snap.changedFileCount ?? null,
-      snap.deletedFileCount ?? null
+      snap.deletedFileCount ?? null,
+      snap.coverage ? JSON.stringify(snap.coverage) : null
     );
     for (const copy of snap.copies) {
       this.upsertDestinationCopy(copy);
@@ -381,6 +383,7 @@ export class BackupCatalog {
         archiveSha256: String(r.archive_sha256),
         contentSha256: String(r.content_sha256),
         fileCount: Number(r.file_count),
+        coverage: r.coverage_json ? JSON.parse(String(r.coverage_json)) as SnapshotRecord['coverage'] : undefined,
         directoryCount: Number(r.directory_count),
         symlinkCount: Number(r.symlink_count),
         totalBytes: Number(r.total_bytes),

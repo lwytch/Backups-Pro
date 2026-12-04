@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  BackupCatalog,
   createEncryptedArchive,
   executeBackupRun,
   extractEncryptedArchive,
@@ -11,6 +12,7 @@ import {
   loadAppConfig,
   saveAppConfig,
   scanSourceRoots,
+  readLogTail,
   validateSchedule,
   verifyEncryptedArchiveStream,
 } from '../index.js';
@@ -96,6 +98,7 @@ test('plain copies publish verified, versioned files with exclusions and reject 
     await fs.writeFile(path.join(src, 'target', 'skip.txt'), 'skip');
     const cfg = await loadAppConfig();
     cfg.profile.sourceGroups[0]!.format = 'plain-copy';
+    cfg.profile.sourceGroups[0]!.useDefaultExcludes = true;
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { local: dst };
     cfg.profile.destinations = [
@@ -112,11 +115,25 @@ test('plain copies publish verified, versioned files with exclusions and reject 
       },
     ];
     await saveAppConfig(cfg);
-    const first = (await executeBackupRun()).snapshots[0]!;
+    const firstRun = await executeBackupRun();
+    const first = firstRun.snapshots[0]!;
     const firstDir = path.join(first.copies[0]!.mountPath!, first.archiveFile);
     assert.equal(await fs.readFile(path.join(firstDir, 'hello.txt'), 'utf8'), 'first');
     assert.deepEqual(await fs.readdir(firstDir), ['hello.txt']);
     assert.equal(first.encryption, 'none');
+    assert.equal(firstRun.run.status, 'warning');
+    assert.equal(first.status, 'warning');
+    assert.equal(first.coverage?.excludedDirectoryCount, 1);
+    assert.deepEqual(first.coverage?.excludedDirectorySamples, ['target']);
+    assert.equal(first.coverage?.sourceFileCount, 1);
+    assert.ok(firstRun.run.warnings.some(w => w.includes('including their contents')));
+    assert.ok((await readLogTail(firstRun.run.logFile!)).some(line => line.level === 'WARN' && line.message.includes('Exclusions applied')));
+    const catalog = new BackupCatalog();
+    try {
+      assert.deepEqual(catalog.listSnapshots({ limit: 1 })[0]!.coverage, first.coverage);
+    } finally {
+      catalog.close();
+    }
     assert.equal(first.copies[0]!.verifiedSha256, first.contentSha256);
     await fs.writeFile(path.join(src, 'hello.txt'), 'second');
     const next = (await executeBackupRun()).snapshots[0]!;

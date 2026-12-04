@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Plain file copies now include all regular files by default when no exclusion preference was saved, including when selected by an automatic job override. Changing to plain copy disables inherited development exclusions in the source editor. Daily skips respect changes to source paths and exclusion rules.
+- Added local snapshot coverage reports with selected file/folder/link counts, exclusion rules and omitted path samples. Applied exclusions produce visible warnings. Unsupported filesystem entry types are reported as unreadable. Clarified Full and Differential file counts in the backup ledger and Help guide.
+
 - Fixed 7-Zip (`.7z.bbx` / `.7z`) thorough verification failing with missing symlinks/junctions when Staging is on an exFAT drive or on Windows (where 7-Zip extracts NTFS directory junctions as empty folders): `createEncryptedArchive` now reports staging-skipped symlinks, verification keeps 100% SHA-256 verification on all regular files while recording a clear warning and syncing `.manifest.json`'s `contentSha256` for clean future restores, and staging cleanup uses read-only-safe removal on Windows.
 - Fixed source group format selections (such as `7-Zip AEAD`) being reverted during Private Config Git Repo auto-push when item `updatedAt` timestamps tied: `saveProfileConfig` now automatically stamps fresh `updatedAt` timestamps on modified items, `pushConfigToPrivateGitRepo` prefers local edits on timestamp ties, and `bb:save-config` returns the persisted config to keep UI state in sync with disk.
 - Replaced the `<select multiple>` destination list in **Sources & Git** with clickable multi-select destination checkboxes plus **Select all** and **Auto (all enabled)** controls so selecting multiple external drives or deselecting them works in a single click.

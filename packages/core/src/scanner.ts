@@ -19,6 +19,7 @@ export interface TreeScanResult {
   excludedDirCount: number;
   excludedFileCount: number;
   excludedSampleDirs: string[];
+  excludedSampleFiles: string[];
   fileCount: number;
   directoryCount: number;
   symlinkCount: number;
@@ -65,6 +66,7 @@ export async function scanSourceRoots(
   let excludedDirCount = 0;
   let excludedFileCount = 0;
   const excludedSampleDirs: string[] = [];
+  const excludedSampleFiles: string[] = [];
   const singleRoot = roots.length === 1;
   const usedPrefixes = new Set<string>();
 
@@ -166,6 +168,7 @@ export async function scanSourceRoots(
         if (stat.isSymbolicLink()) {
           if (options.useExcludes && !current.inDotGit && !isDotGit && matchesExcludedName(entry.name, options.excludeFileNames)) {
             excludedFileCount++;
+            if (excludedSampleFiles.length < 15) excludedSampleFiles.push(relPath);
             continue;
           }
           try {
@@ -213,6 +216,7 @@ export async function scanSourceRoots(
             gitRepoSet.add(current.relDir || '.');
           } else if (options.useExcludes && !current.inDotGit && matchesExcludedName(entry.name, options.excludeFileNames)) {
             excludedFileCount++;
+            if (excludedSampleFiles.length < 15) excludedSampleFiles.push(relPath);
             continue;
           }
 
@@ -238,7 +242,12 @@ export async function scanSourceRoots(
             mtimeMs: stat.mtimeMs,
             sha256: fileHash,
           });
+          continue;
         }
+        unreadable.push({
+          relPath,
+          reason: 'Unsupported filesystem entry type. Only regular files, folders and symbolic links can be backed up.',
+        });
       }
     }
   }
@@ -286,6 +295,7 @@ export async function scanSourceRoots(
     excludedDirCount,
     excludedFileCount,
     excludedSampleDirs,
+    excludedSampleFiles,
     fileCount,
     directoryCount,
     symlinkCount,

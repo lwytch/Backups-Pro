@@ -53,4 +53,5 @@ All agents MUST follow the shared skills in `.agents/skills/` (mirrored in `.cla
 - Strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`), ESM (`NodeNext`) in `core`/`cli`.
 - Windows & Linux cross-platform parity: always use `path.join` / `path.resolve`, handle Windows `\\?\` long paths where appropriate, avoid OS-specific shell assumptions without platform guards.
 - Atomic file writes (`write temp -> verify -> rename with EBUSY/EPERM retry`) for all config, state, and archive copies.
+- Plain file copies default to complete selection when no exclusion preference is stored. Preserve explicit exclusions and record applied omissions in run warnings and local snapshot coverage. Coverage paths remain in the local catalog and never enter privacy-safe destination manifests.
 - Prefer Node built-ins (`node:crypto`, `node:sqlite`, `node:zlib`, `node:fs/promises`) to avoid fragile native C++ build dependencies across Windows and Linux.

@@ -11,6 +11,7 @@ import { scanSourceRoots, type TreeScanResult } from './scanner.js';
 import { savePendingApproval } from './staging.js';
 import type {
   AppConfig,
+  BackupCoverage,
   LiveChangedFileDetail,
   PendingApprovalRecord,
   SnapshotRecord,
@@ -117,6 +118,7 @@ export async function copyPlainSnapshot(params: {
   roots: string[];
   targets: ResolvedDestinationTarget[];
   scan: TreeScanResult;
+  coverage?: BackupCoverage;
   runId: string;
   warnings: string[];
   diffContext?: PlainCopyDiffContext;
@@ -131,6 +133,7 @@ export async function copyPlainSnapshot(params: {
   const folderPrefix = diffContext ? 'diff' : 'files';
   const folderName = `${folderPrefix}-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}`;
   const snapshot: SnapshotRecord = {
+    coverage: params.coverage,
     id,
     runId,
     createdAt,

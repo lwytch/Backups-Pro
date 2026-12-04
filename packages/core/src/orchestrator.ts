@@ -59,6 +59,7 @@ import {
 } from './paths.js';
 import { checkPlainDestination, copyPlainSnapshot, reconcileLiveChangedFilesInDir } from './plain-copy.js';
 import { scanSourceRoots } from './scanner.js';
+import { resolveSourceSelection } from './source-selection.js';
 import { inspectExternalSchedules } from './scheduler.js';
 import {
   clearStagingItem,
@@ -69,6 +70,7 @@ import {
 } from './staging.js';
 import type {
   AppConfig,
+  BackupCoverage,
   BackupFormat,
   BackupMode,
   BackupRunRecord,
@@ -334,6 +336,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         logger.log('INFO', modePlan.note);
       }
       const effectiveDestIds = resolveEffectiveDestIds(group);
+      const selection = resolveSourceSelection(config.profile, group, effectiveFormat);
+      const { excludeDirectories: excludeDirs, excludeFileNames: excludeFiles } = selection;
       const boundPaths = (config.machine.sourceBindings[group.id] ?? [])
         .map((p) => expandUserPath(p))
         .filter((p) => p.length > 0);
@@ -358,10 +362,16 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       const latestSnap = catalog.getLatestSnapshotForGroup(group.id, config.machine.machineId);
       const sameModeOrHigher =
         requestedMode !== 'full' || (latestSnap?.backupMode ?? 'full') === 'full';
+      const sameSelection = Boolean(latestSnap?.coverage &&
+        JSON.stringify(latestSnap.originPaths) === JSON.stringify(boundPaths) &&
+        latestSnap.coverage.useDefaultExcludes === selection.useDefaultExcludes &&
+        JSON.stringify(latestSnap.coverage.excludeDirectories) === JSON.stringify(excludeDirs) &&
+        JSON.stringify(latestSnap.coverage.excludeFileNames) === JSON.stringify(excludeFiles));
       if (
         !dryRun &&
         !options.force &&
         sched?.skipIfAlreadyBackedUpToday &&
+        sameSelection &&
         latestSnap?.format === effectiveFormat &&
         sameModeOrHigher &&
         isSameLocalDate(latestSnap.createdAt)
@@ -439,9 +449,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
       // 2. Scan source tree & compute content SHA-256
       await emitProgress('scanning', 25, `Scanning files in ${group.name}...`, runWarnings, group.name);
-      const useDefaultExcludes = group.useDefaultExcludes !== false;
-      const excludeDirs = [...(useDefaultExcludes ? config.profile.defaultExcludeDirectories : []), ...group.excludeDirectories];
-      const excludeFiles = [...(useDefaultExcludes ? config.profile.defaultExcludeFileNames : []), ...group.excludeFileNames];
+      logger.log('INFO', `Source selection for "${group.name}": ${selection.useDefaultExcludes ? 'development exclusions enabled' : 'development exclusions disabled'}. Folder rules: ${excludeDirs.join(', ') || 'none'}. File rules: ${excludeFiles.join(', ') || 'none'}.`);
       const scan = await scanSourceRoots(boundPaths, {
         useExcludes: excludeDirs.length > 0 || excludeFiles.length > 0,
         excludeDirectories: excludeDirs,
@@ -451,11 +459,23 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           `Scanned ${files.toLocaleString()} files · ${formatBytes(bytes)} read · ${folder}`, runWarnings, group.name),
       });
       if (scan.excludedDirCount > 0 || scan.excludedFileCount > 0) {
-        logger.log(
-          'INFO',
-          `Exclusions applied for "${group.name}": skipped ${scan.excludedDirCount} excluded build/dependency folder(s) and ${scan.excludedFileCount} excluded file(s). Sample folders: ${scan.excludedSampleDirs.slice(0, 6).join(', ') || 'none'}`
-        );
+        const message = `Exclusions applied for "${group.name}": omitted ${scan.excludedDirCount} folder tree(s), including their contents, and ${scan.excludedFileCount} individual file/link entries. Selected ${scan.fileCount.toLocaleString()} files. Samples: ${[...scan.excludedSampleDirs, ...(scan.excludedSampleFiles ?? [])].slice(0, 12).join(', ')}.`;
+        runWarnings.push(message);
+        logger.log('WARN', message);
       }
+      const coverage: BackupCoverage = {
+        scannedAt: new Date().toISOString(),
+        ...selection,
+        sourceFileCount: scan.fileCount,
+        sourceDirectoryCount: scan.directoryCount,
+        sourceSymlinkCount: scan.symlinkCount,
+        sourceBytes: scan.totalBytes,
+        excludedDirectoryCount: scan.excludedDirCount,
+        excludedFileCount: scan.excludedFileCount,
+        excludedDirectorySamples: scan.excludedSampleDirs,
+        excludedFileSamples: scan.excludedSampleFiles ?? [],
+        unreadableCount: scan.unreadable.length,
+      };
 
       if (scan.unreadable.length > 0) {
         for (const u of scan.unreadable.slice(0, 20)) {
@@ -505,7 +525,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
       const unchangedSinceLast = Boolean(
         latestSnap &&
-          latestSnap.format === effectiveFormat &&
+          sameSelection && latestSnap.format === effectiveFormat &&
           latestSnap.contentSha256 === scan.contentSha256 &&
           latestSnap.copies.some((c) => c.status === 'synced')
       );
@@ -579,6 +599,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           roots: boundPaths,
           targets: resolvedDests.map((d) => d.resolved),
           scan: plainScanToCopy,
+          coverage,
           runId,
           warnings: runWarnings,
           diffContext:
@@ -595,6 +616,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           onProgress: (message) => emitProgress('distributing', 80, message, runWarnings, group.name),
         });
         createdApprovals.push(...pendingApprovals);
+        if (runWarnings.length && snapshot.status === 'success') snapshot.status = 'warning';
         const missing = groupDestinations.filter(dest => dest.required &&
           !snapshot.copies.some(copy => copy.destinationId === dest.id && copy.status === 'synced') &&
           !pendingApprovals.some(ap => ap.destinationId === dest.id));
@@ -1044,6 +1066,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               reason: archivePendingApprovalReason,
               liveChangedFiles: archivePendingApprovalFiles,
               snapshot: {
+                coverage,
                 id: snapId,
                 runId,
                 createdAt: safeManifest.createdAt,
@@ -1200,6 +1223,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 pendingDestinationIds: pendingDestIds,
                 completedDestinationIds: completedDestIds,
                 snapshot: {
+                  coverage,
                   id: snapId,
                   runId,
                   createdAt: safeManifest.createdAt,
@@ -1257,6 +1281,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
                 : 'success';
 
           const snap: SnapshotRecord = {
+            coverage,
             id: snapId,
             runId,
             createdAt: safeManifest.createdAt,
@@ -1334,6 +1359,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           const storedAt = new Date().toISOString();
           const recordId = crypto.randomUUID();
           const snap: SnapshotRecord = {
+            coverage,
             id: recordId, runId, createdAt: storedAt, machineId: config.machine.machineId, machineName: config.machine.machineName,
             os: config.machine.os, originPaths: boundPaths, originVolumeId: originVol.originVolumeId, originVolumeLabel: originVol.originVolumeLabel,
             sourceGroupId: group.id, sourceGroupName: group.name, format: 'restic', encryption: 'restic', keyId: keyIdHex.slice(0,8),

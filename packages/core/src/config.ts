@@ -92,7 +92,6 @@ export function createDefaultProfileConfig(): ProfileConfig {
         enabled: true,
         format: 'tar-zst-bbx',
         includeGitHealth: true,
-        useDefaultExcludes: true,
         excludeDirectories: [],
         excludeFileNames: [],
         destinationIds: [],

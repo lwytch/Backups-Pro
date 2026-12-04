@@ -196,7 +196,7 @@ export const BackupsPage: React.FC<{
                         </td>
                         <td className="px-3.5 py-3 text-right font-mono whitespace-nowrap">
                           <div>{formatBytesUi(s.archiveBytes)}</div>
-                          <div className="text-[10px] text-slate-500">{s.fileCount.toLocaleString()} files</div>
+                          <div className="text-[10px] text-slate-500">{s.fileCount.toLocaleString()} files {s.backupMode === 'differential' ? 'in delta' : 'in snapshot'}</div>
                         </td>
                       </tr>
                     );
@@ -312,7 +312,7 @@ export const BackupsPage: React.FC<{
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Files / Repos</span>
+                  <span className="text-slate-400">{selected.backupMode === 'differential' ? 'Files in delta / Repos' : 'Files in snapshot / Repos'}</span>
                   <span>
                     {selected.fileCount.toLocaleString()} files · {selected.gitRepoCount} repos
                   </span>
@@ -328,6 +328,25 @@ export const BackupsPage: React.FC<{
                   <div className="text-[10px] text-emerald-400 break-all">{selected.archiveSha256 || selected.contentSha256}</div>
                 </div>
               </div>
+
+              <section className="bb-elevated rounded-lg p-3 space-y-2 text-xs">
+                <h3 className="font-semibold">Backup coverage</h3>
+                {selected.coverage ? <>
+                  <p>{selected.coverage.sourceFileCount.toLocaleString()} source files selected · {selected.coverage.sourceDirectoryCount.toLocaleString()} folders · {selected.coverage.sourceSymlinkCount.toLocaleString()} links</p>
+                  {selected.backupMode === 'differential' && <p className="text-slate-400">The delta contains changed files. Unchanged files are held in the Base Full snapshot.</p>}
+                  <p className={selected.coverage.excludedDirectoryCount || selected.coverage.excludedFileCount || selected.coverage.unreadableCount ? 'text-amber-300' : 'text-slate-400'}>
+                    {selected.coverage.excludedDirectoryCount.toLocaleString()} folder trees excluded, including their contents · {selected.coverage.excludedFileCount.toLocaleString()} individual file/link entries excluded · {selected.coverage.unreadableCount.toLocaleString()} unreadable entries
+                  </p>
+                  <p className="text-slate-400">Links are recorded as links. Files behind links are included only through separately selected source folders.</p>
+                  {(selected.coverage.excludeDirectories.length > 0 || selected.coverage.excludeFileNames.length > 0) && <details>
+                    <summary className="cursor-pointer text-sky-300">Exclusion rules and omitted path samples</summary>
+                    <p className="mt-2 break-words">Folder names · {selected.coverage.excludeDirectories.join(', ') || 'none'}</p>
+                    <p className="break-words">Filenames · {selected.coverage.excludeFileNames.join(', ') || 'none'}</p>
+                    {[...selected.coverage.excludedDirectorySamples, ...selected.coverage.excludedFileSamples].map((name) => <div key={name} className="break-all font-mono text-slate-400">{name}</div>)}
+                    {selected.coverage.excludedDirectoryCount > 0 && <p className="mt-1 text-amber-300">Excluded folder counts represent whole trees. Files inside those trees are omitted from the selected file count.</p>}
+                  </details>}
+                </> : <p className="text-amber-300">This older snapshot has no recorded coverage report. Its file count covers only the files selected by that run. Check the run log for exclusions before treating it as a complete folder copy.</p>}
+              </section>
 
               <div className="space-y-2">
                 <div className="text-xs font-semibold">Destination Copies ({selected.copies.length})</div>

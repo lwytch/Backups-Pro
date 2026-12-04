@@ -294,6 +294,7 @@ export function buildTreeScanFromItems(
     excludedDirCount: sourceMeta?.excludedDirCount ?? 0,
     excludedFileCount: sourceMeta?.excludedFileCount ?? 0,
     excludedSampleDirs: sourceMeta?.excludedSampleDirs ?? [],
+    excludedSampleFiles: sourceMeta?.excludedSampleFiles ?? [],
     fileCount,
     directoryCount,
     symlinkCount,

@@ -47,7 +47,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Backing Up a Folder That Contains the Backup Bridge Repo',
-            body: 'It is safe to keep the backup-bridge source checkout inside your Git projects root. Backup Bridge is strictly read-only on source folders, keeps all staging/SQLite/log/credential files strictly outside the repository, excludes node_modules and dist by default, and enforces a hard guardrail blocking staging or destination directories from ever living inside a source folder.',
+            body: 'It is safe to keep the backup-bridge source checkout inside your Git projects root. Backup Bridge reads source folders and keeps staging, SQLite, logs and credentials outside the repository. Destination and staging folders must stay outside the source. Plain copies include the checkout files, dependency folders and build outputs when development exclusions are off.',
           },
           {
             heading: 'Special Dot-Folders Like .github Inside a Projects Folder',
@@ -60,12 +60,16 @@ export const HelpPage: React.FC<{
         title: 'Backup Formats, Presets & Why Backup Size Is Smaller Than Disk Size',
         category: 'Backups',
         icon: <ShieldCheck className="h-4 w-4 text-emerald-400" />,
-        keywords: 'size 6gb 20gb missing exclusions node_modules target dist build venv plain copy tar zst bbx 7z differential diff full incremental baseline',
-        summary: 'Understand AEAD encryption, Plain File Copy, Full vs Differential mode, and default rebuildable-folder exclusions.',
+        keywords: 'size 6gb 20gb missing exclusions coverage file count node_modules target dist build bin venv plain copy tar zst bbx 7z differential diff full incremental baseline',
+        summary: 'Understand selected files, coverage reports, backup formats, and Full vs Differential mode.',
         items: [
           {
-            heading: 'Why a 20+ GB Dev Folder Often Backs Up as ~6 GB',
-            body: 'By default, Backup Bridge excludes rebuildable dependency and build-cache directories (node_modules, target, dist, build, .venv, venv, __pycache__, .next, .turbo, .cache, bin, obj, etc.) to keep backups fast and compact. ALL source files, docs, hidden config files (.env), and complete .git history are ALWAYS included (and exclusions are never applied inside .git/). You can inspect excluded counts in Dry Run or uncheck "Exclude rebuildable dependency/build folders" on any Source Group in Sources & Git if you want a 100% raw copy.',
+            heading: 'Complete Copies and Explicit Exclusions',
+            body: 'Plain File Copy includes every regular file and hidden file by default, including node_modules, build, dist, bin, target and caches. In Sources & Git, Apply development exclusions is an explicit choice for plain copies. Encrypted groups can use the development exclusions to reduce their size. Name-based rules omit matching directories and all their descendants wherever they occur; those directories can contain important data. Additional group exclusion rules still apply when development exclusions are off. Exclusions never apply inside .git/. An automatic job uses the source group rules even when it overrides the backup format. Older groups without an exclusion preference use complete selection when the effective job method is Plain File Copy.',
+          },
+          {
+            heading: 'Comparing Source File Counts with a Backup',
+            body: 'A Full snapshot contains all selected files. In Backups, Backup coverage records the selected regular files, folders and links, the actual exclusion rules, omitted path samples and unreadable entry count. Folder exclusion counts represent whole trees whose descendant files are omitted from the selected count. Runs that exclude data finish with a warning. A Differential contains changed files and uses its Base Full for the rest, so compare its source coverage count as well as its delta count. Older snapshots show that a coverage report was not recorded. Verification proves that selected data was copied correctly; review coverage to decide whether the selection includes everything you need. Links are recorded as links and their targets are not traversed. Unsupported or unreadable filesystem entries are reported, and fail the run under the default strict unreadable-file setting.',
           },
           {
             heading: 'Supported Backup Formats',
