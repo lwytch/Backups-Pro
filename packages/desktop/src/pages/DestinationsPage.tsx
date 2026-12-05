@@ -9,12 +9,15 @@ import {
 import type {
   AppConfig,
   DestinationConfig,
+  DestinationRetentionApplyResult,
   DestinationType,
   DetectedDestination,
   ResolvedExternalDrive,
 } from '@backup-bridge/core';
+import { formatRetentionPolicy } from '@backup-bridge/core/retention';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
+import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi, formatTimeAgo } from '../types/bridge';
 
@@ -39,6 +42,37 @@ export const DestinationsPage: React.FC<{
   const [detected, setDetected] = useState<DetectedDestination[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [driveNickname, setDriveNickname] = useState('');
+  const [retentionBusyId, setRetentionBusyId] = useState<string | null>(null);
+  const [retentionPreviews, setRetentionPreviews] = useState<Record<string, DestinationRetentionApplyResult>>({});
+
+  const previewOrApplyRetention = async (destId: string, dryRun: boolean) => {
+    if (!window.backupBridge) return;
+    setRetentionBusyId(destId);
+    try {
+      const res = await window.backupBridge.applyRetention(destId, dryRun);
+      if (dryRun) {
+        setRetentionPreviews((prev) => ({ ...prev, [destId]: res }));
+      } else {
+        setRetentionPreviews((prev) => {
+          const next = { ...prev };
+          delete next[destId];
+          return next;
+        });
+        await onRefresh();
+        onToast(
+          res.prunedCount > 0 ? 'Retention Applied ✓' : 'Already Within Retention Policy',
+          res.prunedCount > 0
+            ? `Pruned ${res.prunedCount} old backup(s) on ${res.destinationName}, freeing ${formatBytesUi(res.bytesFreed)} (${res.keptCount} kept${res.protectedBaseCount > 0 ? `, ${res.protectedBaseCount} Base Full protected` : ''}).`
+            : `${res.destinationName} has ${res.keptCount} backup(s), all within retention policy.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      onToast('Retention Check Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setRetentionBusyId(null);
+    }
+  };
 
   const runDetect = async () => {
     if (!window.backupBridge) return;
@@ -253,12 +287,8 @@ export const DestinationsPage: React.FC<{
                     </div>
                     <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                       {isExternal
-                        ? `driveId:${dest.driveId?.slice(0, 8) ?? 'unset'} · Last seen ${formatTimeAgo(ext?.registry.lastSeenAt)}`
-                        : `Subpath: ${dest.subpath} · Retention: ${
-                            dest.retention.mode === 'gfs'
-                              ? `GFS ${dest.retention.daily}d/${dest.retention.weekly}w/${dest.retention.monthly}m`
-                              : `Keep ${dest.retention.keepCount}`
-                          }`}
+                        ? `driveId:${dest.driveId?.slice(0, 8) ?? 'unset'} · Last seen ${formatTimeAgo(ext?.registry.lastSeenAt)} · ${formatRetentionPolicy(dest.retention)}`
+                        : `Subpath: ${dest.subpath} · ${formatRetentionPolicy(dest.retention)}`}
                     </div>
                   </div>
                 </div>
@@ -353,29 +383,95 @@ export const DestinationsPage: React.FC<{
                     className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono"
                   />
                 </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
-                    <span>Retention Policy</span>
-                    <InfoTip text="Controls how many old encrypted archives are kept before pruning. Base Full archives referenced by kept Differential snapshots are ALWAYS protected from pruning." />
-                  </label>
-                  <select
-                    value={dest.retention.mode}
-                    onChange={(e) =>
-                      void updateDest(dest.id, {
-                        retention:
-                          e.target.value === 'gfs'
-                            ? { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 }
-                            : { mode: 'count', keepCount: 7 },
-                      })
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-mono"
-                  >
-                    <option value="count">Simple Count (Keep 7)</option>
-                    <option value="gfs">GFS (7 daily / 4 weekly / 6 monthly)</option>
-                  </select>
-                </div>
               </div>
+
+              {/* Editable Retention Policy + Preview & Prune Now */}
+              <RetentionPolicyControl
+                value={dest.retention}
+                onChange={(next) => {
+                  if (!next) return;
+                  setRetentionPreviews((prev) => {
+                    const copy = { ...prev };
+                    delete copy[dest.id];
+                    return copy;
+                  });
+                  void updateDest(dest.id, { retention: next });
+                }}
+              />
+
+              {dest.enabled && connected && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <button
+                      disabled={retentionBusyId !== null}
+                      onClick={() => void previewOrApplyRetention(dest.id, true)}
+                      className="rounded border border-slate-700 px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      {retentionBusyId === dest.id ? 'Checking drive...' : 'Preview Retention Cleanup'}
+                    </button>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      Preview shows exact backups to prune before deleting anything
+                    </span>
+                  </div>
+
+                  {retentionPreviews[dest.id] && (() => {
+                    const prev = retentionPreviews[dest.id]!;
+                    return (
+                      <div
+                        className={`rounded-lg border p-2.5 text-xs space-y-2 ${
+                          prev.prunedCount > 0
+                            ? 'border-amber-500/40 bg-amber-500/10'
+                            : 'border-emerald-500/35 bg-emerald-500/10'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className={prev.prunedCount > 0 ? 'text-bb-warning font-medium' : 'text-bb-success font-medium'}>
+                            {prev.prunedCount > 0
+                              ? `Will prune ${prev.prunedCount} old backup(s) (${formatBytesUi(prev.bytesFreed)} freed) · keeping ${prev.keptCount}${prev.protectedBaseCount > 0 ? ` (${prev.protectedBaseCount} Base Full protected)` : ''}`
+                              : `Already within policy ✓ (${prev.keptCount} backup(s) kept on this drive)`}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {prev.prunedCount > 0 && (
+                              <button
+                                disabled={retentionBusyId !== null}
+                                onClick={() => void previewOrApplyRetention(dest.id, false)}
+                                className="rounded bg-amber-400 hover:bg-amber-300 text-bb-on-accent font-semibold px-2.5 py-1 text-[11px] disabled:opacity-40"
+                              >
+                                Prune {prev.prunedCount} Now
+                              </button>
+                            )}
+                            <button
+                              onClick={() =>
+                                setRetentionPreviews((p) => {
+                                  const next = { ...p };
+                                  delete next[dest.id];
+                                  return next;
+                                })
+                              }
+                              className="rounded border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-300 hover:bg-slate-800"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                        {prev.groups.some((g) => g.prunedStems.length > 0) && (
+                          <div className="space-y-1 font-mono text-[10px] text-slate-300">
+                            {prev.groups
+                              .filter((g) => g.prunedStems.length > 0)
+                              .map((g) => (
+                                <div key={g.groupName}>
+                                  <span className="text-slate-400">{g.groupName} ({g.policySummary}):</span>{' '}
+                                  {g.prunedStems.slice(0, 4).join(', ')}
+                                  {g.prunedStems.length > 4 ? ` (+${g.prunedStems.length - 4} more)` : ''}
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           );
         })}

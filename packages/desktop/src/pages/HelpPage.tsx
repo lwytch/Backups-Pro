@@ -60,8 +60,8 @@ export const HelpPage: React.FC<{
         title: 'Backup Formats, Presets & Why Backup Size Is Smaller Than Disk Size',
         category: 'Backups',
         icon: <ShieldCheck className="h-4 w-4 text-bb-success" />,
-        keywords: 'size 6gb 20gb missing exclusions coverage file count node_modules target dist build bin venv plain copy tar zst bbx 7z differential diff full incremental baseline',
-        summary: 'Understand selected files, coverage reports, backup formats, and Full vs Differential mode.',
+        keywords: 'size 6gb 20gb missing exclusions coverage file count node_modules target dist build bin venv plain copy tar zst bbx 7z differential diff full incremental baseline retention prune keep count gfs days max gb sync drives removed history',
+        summary: 'Understand selected files, coverage reports, backup formats, retention policies, drive sync, and Full vs Differential mode.',
         items: [
           {
             heading: 'Complete Copies and Explicit Exclusions',
@@ -90,6 +90,14 @@ export const HelpPage: React.FC<{
           {
             heading: 'Recovering Plain Differential Folders',
             body: 'A plain differential folder contains changed files and readable deletion metadata. Keep its Base Full folder. The Backups action opens the saved folder, while the archive Restore Wizard handles encrypted archive chains. To recover a plain differential, copy the Base Full into a new recovery folder, overlay the changed files and apply the recorded deletions to that recovery folder. Verify the result before using it. Original source folders are valuable working data.',
+          },
+          {
+            heading: 'Retention Policies (Controlling How Many Backups Are Kept)',
+            body: 'You can configure retention per Destination (Destinations page), override per Source Group (Sources & Git), or override per Automatic Job (precedence: Job → Source Group → Destination). Supported modes:\n• Keep last N backups (editable count 1–365)\n• Smart GFS (editable Daily / Weekly / Monthly counts)\n• Keep for N days (age limit, always keeps at least 1 newest backup)\n• Keep forever (manual cleanup)\n• Optional Max GB cap per source group (0 = unlimited)\nRetention runs automatically after each verified backup for BOTH encrypted archives AND Plain File Copy folders, immediately marks pruned copies as PRUNED in the Backups ledger, and ALWAYS protects at least the newest backup plus any Base Full archive or folder needed by kept Differentials. If staging or destination free space is tight before a backup starts, Backup Bridge safely pre-prunes ONLY excess copies strictly beyond your retention limit (never dropping below your retention minimum). You can also click "Preview Retention Cleanup" -> "Prune Now" on any attached destination card or run `backup-bridge backups prune --dry-run`.',
+          },
+          {
+            heading: 'Syncing Backups History After Manually Deleting Old Backups',
+            body: 'If you manually delete older backup files or folders from an external drive to free space, open Backups and click "Sync with Drives" (or run `backup-bridge backups sync`). Backup Bridge checks ONLY currently attached/mounted drives using metadata-only existence checks (never hydrates OneDrive/iCloud placeholders, handles USB drive-letter swaps via driveId, and strictly skips detached USB drives so their history is preserved). Missing copies are marked REMOVED (and restored to SYNCED if they reappear). By default, snapshots with zero remaining copies are hidden via "Hide removed (N)", and you can permanently clear dead rows from local catalog.db anytime with "Purge Removed (N)" (never touches any files on disk).',
           },
           {
             heading: 'Verification Modes (Balanced vs Thorough / Paranoid)',

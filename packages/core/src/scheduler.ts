@@ -7,6 +7,7 @@ import { execFileAsync } from './process.js';
 import { ensureAppDirectories, getPlatformOS, resolveAppDirectories, sanitizeSlug, writeFileAtomic } from './paths.js';
 import type { ExternalScheduleInfo, ScheduleConfig } from './types.js';
 import { validateFileSelection } from './source-selection.js';
+import { validateRetentionPolicy } from './retention.js';
 
 
 export const LEGACY_WINDOWS_TASK_NAME = 'GitProjectsSnapshotBackup';
@@ -270,6 +271,8 @@ export async function inspectExternalSchedules(
 export function validateSchedule(job: ScheduleConfig): void {
   const selectionIssues = validateFileSelection(job.fileSelectionOverride, job.excludeDirectoriesOverride, job.excludeFileNamesOverride, true);
   if (selectionIssues.length) throw new Error(`Invalid automatic job file selection: ${selectionIssues.join(' ')}`);
+  const retentionIssues = validateRetentionPolicy(job.retentionOverride, `Schedule "${job.name}"`);
+  if (retentionIssues.length) throw new Error(`Invalid automatic job retention: ${retentionIssues.join(' ')}`);
   const validFormats = new Set(['inherit', 'tar-zst-bbx', '7z-bbx', '7z-aes256', 'restic', 'plain-copy', 'encrypted-mirror', 'git-bundle-bbx']);
   const validModes = new Set(['inherit', 'full', 'differential', 'weekly-full-daily-diff']);
   if (!/^[a-zA-Z0-9_-]{1,32}$/.test(job.id) || !job.name.trim() || /[\r\n\0]/.test(job.name) ||

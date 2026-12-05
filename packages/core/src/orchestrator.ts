@@ -47,6 +47,7 @@ import {
 } from './git-inspector.js';
 import { dispatchBackupAlerts } from './notifications.js';
 import {
+  atomicMoveWithRetry,
   ensureAppDirectories,
   expandUserPath,
   formatBytes,
@@ -58,6 +59,7 @@ import {
   writeFileAtomic,
 } from './paths.js';
 import { checkPlainDestination, copyPlainSnapshot, reconcileLiveChangedFilesInDir } from './plain-copy.js';
+import { formatRetentionPolicy, resolveEffectiveRetention } from './retention.js';
 import { scanSourceRoots } from './scanner.js';
 import { resolveSourceSelection, validateFileSelection } from './source-selection.js';
 import { inspectExternalSchedules, validateSchedule } from './scheduler.js';
@@ -602,6 +604,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         continue;
       }
 
+      const retentionByDestId = new Map(
+        resolvedDests.map(({ dest }) => [dest.id, resolveEffectiveRetention(dest, group, activeSchedule).policy])
+      );
+
       if (effectiveFormat === 'plain-copy') {
         const plainScanToCopy = actualBackupMode === 'differential' && diffResult ? diffResult.diffScan : scan;
         const { snapshot, pendingApprovals } = await copyPlainSnapshot({
@@ -613,6 +619,14 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           coverage,
           runId,
           warnings: runWarnings,
+          retentionByDestId,
+          onPruned: (destId, prunedStems, bytesFreed, policySummary) => {
+            catalog.markPrunedCopiesInCatalog(destId, prunedStems, 'pruned', `Pruned by ${policySummary}`);
+            logger.log(
+              'INFO',
+              `Retention (${policySummary}) pruned ${prunedStems.length} old plain-copy snapshot(s) (${formatBytes(bytesFreed)} freed).`
+            );
+          },
           diffContext:
             actualBackupMode === 'differential' && diffResult && baseSnapshot
               ? {
@@ -716,14 +730,35 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         config.profile.verificationMode === 'paranoid' ||
         daysSinceFullVerify >= (config.profile.fullVerifyIntervalDays || 7);
 
-      const freeStaging = await getAvailableDiskBytes(dirs.stagingDir);
+      let freeStaging = await getAvailableDiskBytes(dirs.stagingDir);
       const isSevenZip = primaryFormat === '7z-bbx' || primaryFormat === '7z-aes256';
       const neededFactor = isSevenZip || shouldDoFullExtractVerify ? 2.1 : 2;
       const neededBytes = Math.ceil(packScan.totalBytes * neededFactor);
       if (resolvedDests.some(d => d.formatForDest !== 'restic') && freeStaging !== null && freeStaging < neededBytes) {
+        // If staging lives on the same drive/volume as an attached destination that already holds
+        // excess backups strictly beyond retention, safely pre-prune ONLY excess backups first!
+        const stagingRoot = path.parse(path.resolve(dirs.stagingDir)).root.toLowerCase();
+        for (const { dest, resolved } of resolvedDests) {
+          if (!resolved.available || !resolved.targetDir) continue;
+          if (path.parse(path.resolve(resolved.targetDir)).root.toLowerCase() !== stagingRoot) continue;
+          const effPolicy = retentionByDestId.get(dest.id) ?? dest.retention;
+          if (effPolicy.mode === 'forever') continue;
+          const prePrune = await applyRetentionInDirectory(resolved.targetDir, effPolicy).catch(() => null);
+          if (prePrune && prePrune.prunedStems.length > 0) {
+            const summary = formatRetentionPolicy(effPolicy);
+            catalog.markPrunedCopiesInCatalog(dest.id, prePrune.prunedStems, 'pruned', `Pre-pruned by ${summary}`);
+            logger.log(
+              'INFO',
+              `Pre-pruned ${prePrune.prunedStems.length} excess snapshot(s) on ${dest.name} (${formatBytes(prePrune.bytesFreed)} freed) before staging.`
+            );
+          }
+        }
+        freeStaging = await getAvailableDiskBytes(dirs.stagingDir);
+      }
+      if (resolvedDests.some(d => d.formatForDest !== 'restic') && freeStaging !== null && freeStaging < neededBytes) {
         await removeDirForceWindowsSafe(workDir).catch(() => {});
         throw new Error(
-          `Insufficient free space on staging disk (${formatBytes(freeStaging)} free, ~${formatBytes(neededBytes)} needed for "${group.name}"). Choose a larger staging drive or select plain file copies for a local, USB or NAS destination.`
+          `Insufficient free space on staging disk (${formatBytes(freeStaging)} free, ~${formatBytes(neededBytes)} needed for "${group.name}"). Lower retention limits on drives sharing this volume, apply retention in Destinations, or choose a larger staging drive.`
         );
       }
 
@@ -1152,8 +1187,17 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
               }
               await copyVerifiedToDestination(manifestPath, resolved.targetDir, manifestName);
 
-              // Apply per-destination retention (Count or GFS) ONLY after new verified snapshot is delivered!
-              await applyRetentionInDirectory(resolved.targetDir, dest.retention);
+              // Apply effective retention (Job -> Group -> Destination) ONLY after new verified snapshot is delivered!
+              const effPolicy = retentionByDestId.get(dest.id) ?? dest.retention;
+              const retentionRes = await applyRetentionInDirectory(resolved.targetDir, effPolicy);
+              if (retentionRes.prunedStems.length > 0) {
+                const summary = formatRetentionPolicy(effPolicy);
+                catalog.markPrunedCopiesInCatalog(dest.id, retentionRes.prunedStems, 'pruned', `Pruned by ${summary}`);
+                logger.log(
+                  'INFO',
+                  `Retention (${summary}) pruned ${retentionRes.prunedStems.length} old snapshot(s) on ${dest.name} (${formatBytes(retentionRes.bytesFreed)} freed).`
+                );
+              }
 
               // Write Encrypted Config Vault (Channel A) + conflict-free _fleet heartbeat
               if (config.profile.configSync.syncToDestinations) {
@@ -1654,7 +1698,18 @@ export async function approvePendingApproval(
       const rec = await reconcileLiveChangedFilesInDir(approval.resumeDir, approval.liveChangedFiles, onProgress);
       const destPath = path.join(approval.targetDir, approval.folderName);
       await onProgress?.(`Publishing verified backup folder to ${approval.destinationName}...`);
-      await fsp.rename(toLongPath(approval.resumeDir), toLongPath(destPath));
+      await atomicMoveWithRetry(approval.resumeDir, destPath, 8);
+      if (approval.destinationId) {
+        const dest = config.profile.destinations.find((d) => d.id === approval.destinationId);
+        const grp = config.profile.sourceGroups.find((g) => g.id === approval.sourceGroupId);
+        if (dest) {
+          const eff = resolveEffectiveRetention(dest, grp).policy;
+          const retRes = await applyRetentionInDirectory(approval.targetDir, eff).catch(() => null);
+          if (retRes && retRes.prunedStems.length > 0) {
+            catalog.markPrunedCopiesInCatalog(dest.id, retRes.prunedStems, 'pruned', `Pruned by ${formatRetentionPolicy(eff)}`);
+          }
+        }
+      }
 
       const nowIso = new Date().toISOString();
       const snapshot: SnapshotRecord = {
@@ -1748,7 +1803,12 @@ export async function approvePendingApproval(
           if (!verifiedSha) verifiedSha = res.sha256;
         }
         await copyVerifiedToDestination(approval.manifestFile, resolved.targetDir, path.basename(approval.manifestFile));
-        await applyRetentionInDirectory(resolved.targetDir, dest.retention);
+        const grp = config.profile.sourceGroups.find((g) => g.id === approval.sourceGroupId);
+        const effPolicy = resolveEffectiveRetention(dest, grp).policy;
+        const retRes = await applyRetentionInDirectory(resolved.targetDir, effPolicy);
+        if (retRes.prunedStems.length > 0) {
+          catalog.markPrunedCopiesInCatalog(dest.id, retRes.prunedStems, 'pruned', `Pruned by ${formatRetentionPolicy(effPolicy)}`);
+        }
         if (cred && config.profile.configSync.syncToDestinations) {
           await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, cred.passphrase).catch(() => {});
         }

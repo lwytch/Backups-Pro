@@ -3,7 +3,9 @@ import type {
   AppDirectories,
   BackupExecutionResult,
   BackupRunRecord,
+  CatalogReconcileResult,
   Compliance321Summary,
+  DestinationRetentionApplyResult,
   DetectedDestination,
   ExternalDriveRegistryEntry,
   ExternalScheduleInfo,
@@ -111,6 +113,10 @@ export interface BackupBridgeApi {
   clearAllStaging: () => Promise<{ cleared: number; errors: string[] }>;
   approvePending: (approvalId: string) => Promise<{ ok: boolean; message: string; snapshot: SnapshotRecord; warnings: string[] }>;
   discardPending: (approvalId: string, clearStaging?: boolean) => Promise<{ ok: boolean; message: string }>;
+  reconcileBackups: (purge?: boolean) => Promise<CatalogReconcileResult>;
+  purgeRemovedBackups: () => Promise<{ deletedSnapshots: number }>;
+  deleteSnapshotRecord: (snapshotId: string) => Promise<{ deleted: boolean }>;
+  applyRetention: (destinationId: string, dryRun?: boolean) => Promise<DestinationRetentionApplyResult>;
   readLog: (logPath: string) => Promise<Array<{ ts: string; level: string; message: string }>>;
   listLogs: () => Promise<BootstrapPayload['recentLogs']>;
   readLogPage: (logPath: string, options?: LogPageOptions) => Promise<LogPage>;

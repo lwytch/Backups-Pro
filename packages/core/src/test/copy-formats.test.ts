@@ -109,7 +109,7 @@ test('plain copies publish verified, versioned files with exclusions and reject 
         enabled: true,
         required: true,
         subpath: 'Custom',
-        retention: { mode: 'count', keepCount: 1 },
+        retention: { mode: 'count', keepCount: 2 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
       },

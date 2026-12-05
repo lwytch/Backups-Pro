@@ -31,12 +31,23 @@ export type RetentionPolicy =
   | {
       mode: 'count';
       keepCount: number;
+      maxTotalGb?: number;
     }
   | {
       mode: 'gfs';
       daily: number;
       weekly: number;
       monthly: number;
+      maxTotalGb?: number;
+    }
+  | {
+      mode: 'days';
+      maxAgeDays: number;
+      maxTotalGb?: number;
+    }
+  | {
+      mode: 'forever';
+      maxTotalGb?: number;
     };
 
 export interface NotificationSettings {
@@ -64,6 +75,7 @@ export interface SourceGroupConfig {
   excludeDirectories: string[];
   excludeFileNames: string[];
   destinationIds: string[];
+  retentionOverride?: RetentionPolicy;
   includeGitBundleSupplement?: boolean;
   updatedAt?: string;
 }
@@ -102,6 +114,7 @@ export interface ScheduleConfig {
   formatOverride?: BackupFormat | 'inherit';
   backupModeOverride?: ScheduleBackupStrategy;
   destinationIdsOverride?: string[];
+  retentionOverride?: RetentionPolicy;
   fileSelectionOverride?: FileSelectionMode | 'inherit';
   excludeDirectoriesOverride?: string[];
   excludeFileNamesOverride?: string[];
@@ -287,7 +300,7 @@ export interface DestinationCopyRecord {
   driveId?: string;
   mountPath?: string;
   relativePath: string;
-  status: 'synced' | 'offline-pending' | 'queued-outbox' | 'failed' | 'pruned';
+  status: 'synced' | 'offline-pending' | 'queued-outbox' | 'failed' | 'pruned' | 'removed';
   verifiedSha256?: string;
   errorMessage?: string;
   updatedAt: string;

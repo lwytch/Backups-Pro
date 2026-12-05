@@ -1,28 +1,98 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, FolderOpen, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  FolderOpen,
+  HardDrive,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { BackupRunRecord, SnapshotRecord } from '@backup-bridge/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod, formatBytesUi, formatTimeAgo } from '../types/bridge';
 
+function hasLiveCopy(s: SnapshotRecord): boolean {
+  return s.copies.some((c) => c.status === 'synced' || c.status === 'offline-pending' || c.status === 'queued-outbox');
+}
+
 export const BackupsPage: React.FC<{
   snapshots: SnapshotRecord[];
   runs?: BackupRunRecord[];
   onVerifyArchive: (archivePath: string) => void;
   onStartRestore: (archivePath: string) => void;
-}> = ({ snapshots, runs = [], onVerifyArchive, onStartRestore }) => {
+  onRefresh?: () => Promise<void>;
+  onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
+}> = ({ snapshots, runs = [], onVerifyArchive, onStartRestore, onRefresh, onToast }) => {
   const [search, setSearch] = useState('');
   const [machineFilter, setMachineFilter] = useState('ALL');
   const [modeFilter, setModeFilter] = useState<'ALL' | 'full' | 'differential'>('ALL');
+  const [hideRemoved, setHideRemoved] = useState(true);
+  const [syncBusy, setSyncBusy] = useState(false);
   const [selected, setSelected] = useState<SnapshotRecord | null>(snapshots[0] ?? null);
 
-  useEffect(() => {
-    setSelected((prev) => {
-      if (!prev) return snapshots[0] ?? null;
-      return snapshots.find((s) => s.id === prev.id) ?? snapshots[0] ?? null;
-    });
-  }, [snapshots]);
+  const removedOnlyCount = useMemo(() => snapshots.filter((s) => !hasLiveCopy(s)).length, [snapshots]);
+
+  const handleSyncWithDrives = async () => {
+    if (!window.backupBridge) return;
+    setSyncBusy(true);
+    try {
+      const res = await window.backupBridge.reconcileBackups(false);
+      await onRefresh?.();
+      const offlineNote =
+        res.skippedOfflineDestinations.length > 0
+          ? ` Skipped offline/detached: ${res.skippedOfflineDestinations.join(', ')} (history preserved).`
+          : '';
+      onToast?.(
+        'Catalog Synced With Attached Drives ✓',
+        `Checked ${res.checkedDestinations.length} attached drive(s) (${res.checkedCopies} copies): marked ${res.markedRemoved} removed, restored ${res.restoredSynced} synced.${offlineNote}`,
+        res.markedRemoved > 0 ? 'info' : 'success'
+      );
+    } catch (err) {
+      onToast?.('Drive Sync Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handlePurgeRemoved = async () => {
+    if (!window.backupBridge) return;
+    setSyncBusy(true);
+    try {
+      const res = await window.backupBridge.purgeRemovedBackups();
+      await onRefresh?.();
+      onToast?.(
+        'Removed History Purged ✓',
+        `Cleared ${res.deletedSnapshots} removed/pruned snapshot record(s) from the local catalog (no files on any drive were touched).`,
+        'info'
+      );
+    } catch (err) {
+      onToast?.('Purge Failed', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleDeleteOneRecord = async (snapshotId: string) => {
+    if (!window.backupBridge) return;
+    setSyncBusy(true);
+    try {
+      const res = await window.backupBridge.deleteSnapshotRecord(snapshotId);
+      await onRefresh?.();
+      if (res.deleted) {
+        onToast?.('History Entry Removed', 'Cleared removed snapshot from the local catalog.', 'info');
+      }
+    } catch (err) {
+      onToast?.('Could Not Remove Entry', err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs]);
   const selectedRun = selected ? runsById.get(selected.runId) : undefined;
@@ -32,15 +102,25 @@ export const BackupsPage: React.FC<{
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return snapshots.filter((s) => {
+      if (hideRemoved && !hasLiveCopy(s)) return false;
       if (machineFilter !== 'ALL' && s.machineName !== machineFilter) return false;
       const mode = s.backupMode ?? 'full';
       if (modeFilter !== 'ALL' && mode !== modeFilter) return false;
       if (!q) return true;
-      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${mode} ${s.baseArchiveFile ?? ''} ${s.status} ${s.copies.map((c) => c.destinationName).join(' ')}`
+      return `${s.machineName} ${s.sourceGroupName} ${s.archiveFile} ${s.format} ${formatBackupMethod(s.format)} ${mode} ${s.baseArchiveFile ?? ''} ${s.status} ${s.copies.map((c) => `${c.destinationName} ${c.status}`).join(' ')}`
         .toLowerCase()
         .includes(q);
     });
-  }, [snapshots, search, machineFilter, modeFilter]);
+  }, [snapshots, search, machineFilter, modeFilter, hideRemoved]);
+
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev && filtered.some((s) => s.id === prev.id)) {
+        return filtered.find((s) => s.id === prev.id) ?? null;
+      }
+      return filtered[0] ?? null;
+    });
+  }, [filtered]);
 
   const resolveFirstMountedArchivePath = (snap: SnapshotRecord): string | null => {
     const synced = snap.copies.find((c) => c.status === 'synced' && c.mountPath);
@@ -62,14 +142,44 @@ export const BackupsPage: React.FC<{
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            disabled={syncBusy}
+            onClick={() => void handleSyncWithDrives()}
+            className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-bb-info inline-flex items-center gap-1.5"
+            title="Check currently attached drives and mark any manually deleted backups as REMOVED (detached USB drives are skipped so their history is preserved)"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
+            {syncBusy ? 'Syncing...' : 'Sync with Drives'}
+          </button>
+          {removedOnlyCount > 0 && (
+            <>
+              <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/70 px-2.5 py-1.5 text-xs font-mono text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={hideRemoved}
+                  onChange={(e) => setHideRemoved(e.target.checked)}
+                />
+                <span>Hide removed ({removedOnlyCount})</span>
+              </label>
+              <button
+                disabled={syncBusy}
+                onClick={() => void handlePurgeRemoved()}
+                className="rounded-md border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-bb-danger inline-flex items-center gap-1"
+                title="Remove history entries that have zero copies left on any drive (never deletes any files on disk)"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Purge Removed ({removedOnlyCount})
+              </button>
+            </>
+          )}
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter archive, group, destination..."
-              className="rounded-md border border-slate-700 bg-slate-900/80 pl-8 pr-3 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-64"
+              className="rounded-md border border-slate-700 bg-slate-900/80 pl-8 pr-3 py-1.5 text-xs font-mono outline-none focus:border-sky-500 w-56"
             />
           </div>
           <select
@@ -166,21 +276,36 @@ export const BackupsPage: React.FC<{
                         </td>
                         <td className="px-3.5 py-3">
                           <div className="flex flex-wrap gap-1.5">
-                            {s.copies.map((c) => (
-                              <span
-                                key={c.id}
-                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono ${
-                                  c.status === 'synced'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-bb-success'
-                                    : c.status === 'offline-pending'
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-bb-warning'
-                                      : 'border-rose-500/30 bg-rose-500/10 text-bb-danger'
-                                }`}
-                              >
-                                <ProviderLogo type={c.destinationType} className="h-3.5 w-3.5" connected={c.status === 'synced'} />
-                                {c.destinationName}
-                              </span>
-                            ))}
+                            {s.copies.map((c) => {
+                              const isGone = c.status === 'removed' || c.status === 'pruned';
+                              return (
+                                <span
+                                  key={c.id}
+                                  title={
+                                    c.status === 'pruned'
+                                      ? `Pruned by retention policy${c.errorMessage ? ` (${c.errorMessage})` : ''}`
+                                      : c.status === 'removed'
+                                        ? `Removed from drive${c.errorMessage ? ` (${c.errorMessage})` : ''}`
+                                        : c.status === 'offline-pending'
+                                          ? 'Destination offline or pending delivery'
+                                          : `Verified copy on ${c.destinationName}`
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono ${
+                                    c.status === 'synced'
+                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-bb-success'
+                                      : c.status === 'offline-pending'
+                                        ? 'border-amber-500/30 bg-amber-500/10 text-bb-warning'
+                                        : isGone
+                                          ? 'border-slate-700/80 bg-slate-800/40 text-slate-500 line-through'
+                                          : 'border-rose-500/30 bg-rose-500/10 text-bb-danger'
+                                  }`}
+                                >
+                                  <ProviderLogo type={c.destinationType} className="h-3.5 w-3.5" connected={c.status === 'synced'} />
+                                  {c.destinationName}
+                                  {isGone && <span className="no-underline text-[9px] uppercase">({c.status})</span>}
+                                </span>
+                              );
+                            })}
                           </div>
                         </td>
                         <td className="px-3.5 py-3 whitespace-nowrap">
@@ -362,7 +487,22 @@ export const BackupsPage: React.FC<{
                       </div>
                       <StatusBadge
                         label={c.status.toUpperCase()}
-                        tone={c.status === 'synced' ? 'emerald' : c.status === 'offline-pending' ? 'amber' : 'rose'}
+                        tone={
+                          c.status === 'synced'
+                            ? 'emerald'
+                            : c.status === 'offline-pending'
+                              ? 'amber'
+                              : c.status === 'pruned' || c.status === 'removed'
+                                ? 'slate'
+                                : 'rose'
+                        }
+                        tooltip={
+                          c.status === 'pruned'
+                            ? 'Deleted automatically by your retention policy.'
+                            : c.status === 'removed'
+                              ? 'No longer present on this attached drive (deleted externally).'
+                              : undefined
+                        }
                       />
                     </div>
                     {c.errorMessage && (
@@ -377,6 +517,22 @@ export const BackupsPage: React.FC<{
                   {selected.format === 'plain-copy'
                     ? 'Differential plain copy: stores only files added or modified since the Base Full folder, plus a .backup-bridge-diff.json record of deleted paths.'
                     : 'Auto-merged restore: clicking Restore... automatically extracts the Base Full archive first, overlays this differential snapshot, and applies deletions.'}
+                </div>
+              )}
+
+              {!hasLiveCopy(selected) && (
+                <div className="rounded-lg border border-slate-700 bg-slate-900/60 p-2.5 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <HardDrive className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    No copies remain on attached drives (pruned or manually removed).
+                  </span>
+                  <button
+                    disabled={syncBusy}
+                    onClick={() => void handleDeleteOneRecord(selected.id)}
+                    className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[11px] font-mono text-bb-danger disabled:opacity-40"
+                  >
+                    Remove From History
+                  </button>
                 </div>
               )}
 

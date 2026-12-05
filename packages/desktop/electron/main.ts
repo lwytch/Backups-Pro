@@ -18,6 +18,7 @@ import { promisify } from 'node:util';
 import type { WorkerResult } from './backup-worker.js';
 import {
   BackupCatalog,
+  applyRetentionNowForDestination,
   approvePendingApproval,
   buildLocalFleetStatus,
   clearAllStaging,
@@ -57,6 +58,7 @@ import {
   pullConfigFromPrivateGitRepo,
   pushConfigToPrivateGitRepo,
   readLiveRunState,
+  reconcileCatalogWithAttachedDrives,
   readLogPage,
   readLogTail,
   registerExternalDrive,
@@ -852,6 +854,64 @@ function registerIpcHandlers(): void {
     showDesktopToast('Pending Job Discarded', res.message, 'info');
     mainWindow?.webContents.send('bb:catalog-updated');
     return res;
+  });
+
+  ipcMain.handle('bb:reconcile-backups', async (_ev, payload?: { purge?: boolean }) => {
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const catalog = new BackupCatalog(dirs.catalogDbPath);
+    try {
+      const res = await reconcileCatalogWithAttachedDrives(config, catalog, {
+        purgeMissingFromCatalog: Boolean(payload?.purge),
+      });
+      mainWindow?.webContents.send('bb:catalog-updated');
+      return res;
+    } finally {
+      catalog.close();
+    }
+  });
+
+  ipcMain.handle('bb:purge-removed-backups', async () => {
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const catalog = new BackupCatalog(dirs.catalogDbPath);
+    try {
+      const res = catalog.purgeOrphanedSnapshots();
+      mainWindow?.webContents.send('bb:catalog-updated');
+      return res;
+    } finally {
+      catalog.close();
+    }
+  });
+
+  ipcMain.handle('bb:delete-snapshot-record', async (_ev, snapshotId: string) => {
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const catalog = new BackupCatalog(dirs.catalogDbPath);
+    try {
+      const deleted = catalog.deleteSnapshotRecord(snapshotId);
+      if (deleted) mainWindow?.webContents.send('bb:catalog-updated');
+      return { deleted };
+    } finally {
+      catalog.close();
+    }
+  });
+
+  ipcMain.handle('bb:apply-retention', async (_ev, payload: { destinationId: string; dryRun?: boolean }) => {
+    const config = await loadAppConfig();
+    const dirs = resolveAppDirectories(config.machine.stagingPath);
+    const catalog = new BackupCatalog(dirs.catalogDbPath);
+    try {
+      const res = await applyRetentionNowForDestination(config, catalog, payload.destinationId, {
+        dryRun: Boolean(payload.dryRun),
+      });
+      if (!payload.dryRun) {
+        mainWindow?.webContents.send('bb:catalog-updated');
+      }
+      return res;
+    } finally {
+      catalog.close();
+    }
   });
 
   ipcMain.handle('bb:cloud-pull-run', async (_ev, payload: { jobId: string; dryRun?: boolean }) => {

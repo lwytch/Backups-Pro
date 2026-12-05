@@ -98,7 +98,13 @@ In **Sources & Git**, choose a backup method, mode (**Full** or **Differential**
 
 **Differential mode** compares each scan against the machine's saved Base Full baseline index and packs only newly added or modified files (plus an encrypted `.backup-bridge-diff.json` record of deletions). If no Base Full exists yet or the Base Full exceeds the configured interval (default 7 days), Backup Bridge automatically creates a fresh Base Full first. Retention pruning refuses to delete any Base Full archive still referenced by a kept Differential snapshot, and **Restore...** automatically merges the Base Full + Differential archives and applies deletions cleanly.
 
-**Plain file copy (unencrypted)** writes a dated folder (`diff-*` in differential mode) to local, USB or NAS storage. The engine applies your exclusions, verifies the copied tree against the scan, and publishes the folder only after verification. Each changed snapshot gets its own folder. Earlier file copies remain until you remove them. Select **Open verified folder** in **Backups** to browse or recover individual files.
+**Plain file copy (unencrypted)** writes a dated folder (`files-*` or `diff-*` in differential mode) to local, USB or NAS storage. The engine applies your selection rules, verifies the copied tree against the scan, publishes the folder only after verification, and applies your configured retention policy (protecting Base Full folders needed by kept Differentials). Select **Open verified folder** in **Backups** to browse or recover individual files.
+
+### Retention policies & syncing backup history with attached drives
+
+Configure how many backups to keep in **Destinations** (per drive/cloud), override per **Source Group**, or override per **Automatic job** (precedence: **Job → Source Group → Destination**). Choose **Keep last N backups**, **Smart GFS** (editable Daily / Weekly / Monthly), **Keep for N days**, or **Keep forever**, plus an optional **Max GB** cap. Retention applies automatically to both encrypted archives and plain-copy folders after each verified backup, safely pre-prunes excess copies beyond policy if disk space is tight, and always protects at least 1 newest backup plus every Base Full referenced by kept Differentials. Use **Preview Retention Cleanup** on any attached destination to inspect and prune immediately.
+
+If you manually delete old backups on a drive, click **Sync with Drives** in **Backups** (or run `backup-bridge backups sync`). It inspects only currently attached drives (strictly preserving detached USB drive history and never hydrating cloud placeholders), marks missing copies as `REMOVED`, hides removed-only history via **Hide removed**, and lets you clear dead catalog rows with **Purge Removed** (without touching any files on disk).
 
 **Sources & Git** and **Automatic jobs** share a **File selection** control. **All files** includes regular and hidden files, dependencies and build outputs with exclusion lists inactive. **Development exclusions** omits matching standard trees such as `node_modules`, `build`, `bin`, and `target`, plus additional custom names. **Custom exclusions only** applies your own folder and filename rules. Jobs can inherit each source group's selection or override it independently of format and Full/Differential strategy. Plain copies without a saved preference default to all files. **Full** means all selected files.
 
@@ -141,7 +147,7 @@ On Windows the app keeps your settings in `%APPDATA%\BackupBridge\profile.json` 
 | `backup-bridge approvals list \| approve <id> \| discard <id>` | Review, re-verify & publish, or discard jobs paused for live-changed file approval |
 | `backup-bridge staging list [--sizes] \| clear [--all \| --path <p>]` | Inspect and safely clear leftover local staging or destination `.bb-resume-*` folders |
 | `backup-bridge status` | Show last run health, 3-2-1 compliance, and overdue alerts |
-| `backup-bridge backups list [--machine <name>]` | List snapshots with full Origin → Destination provenance |
+| `backup-bridge backups list [--machine <name>] \| sync [--purge] \| prune [--dest <id>] [--dry-run]` | List snapshots, reconcile catalog against attached drives, or preview/apply retention pruning |
 | `backup-bridge restore --archive <path> --dest <newDir> [--only <subpath>]` | Safely decrypt, verify hashes + `git fsck`, and restore into a new folder |
 | `backup-bridge verify --archive <path>` | Cryptographically verify an encrypted `.bbx` / `.7z` snapshot |
 | `backup-bridge passphrase set \| status \| recovery-kit` | Manage OS-stored passphrase & export printable offline recovery sheet |

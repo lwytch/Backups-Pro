@@ -6,73 +6,15 @@ import { resolveDestinationTarget } from './destinations.js';
 import {
   ensureAppDirectories,
   isPathInside,
+  measurePathStats,
+  removeDirForceWindowsSafe,
   resolveAppDirectories,
   toLongPath,
   writeFileAtomic,
 } from './paths.js';
 import type { AppConfig, PendingApprovalRecord, StagingItemInfo } from './types.js';
 
-/**
- * Recursively removes a staging directory, clearing Windows read-only attributes
- * (common inside `.git/objects/` copies) if standard `rm` encounters `EPERM`/`EACCES`.
- */
-export async function removeDirForceWindowsSafe(targetPath: string): Promise<void> {
-  const longTarget = toLongPath(targetPath);
-  try {
-    await fsp.rm(longTarget, { recursive: true, force: true });
-    return;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'EPERM' && code !== 'EACCES') throw err;
-  }
-
-  const clearReadOnly = async (p: string): Promise<void> => {
-    const lp = toLongPath(p);
-    const st = await fsp.lstat(lp).catch(() => null);
-    if (!st) return;
-    if (!st.isSymbolicLink()) {
-      await fsp.chmod(lp, st.isDirectory() ? 0o777 : 0o666).catch(() => {});
-    }
-    if (st.isDirectory()) {
-      const entries = await fsp.readdir(lp, { withFileTypes: true }).catch(() => []);
-      for (const entry of entries) {
-        await clearReadOnly(path.join(p, entry.name));
-      }
-    }
-  };
-
-  await clearReadOnly(targetPath);
-  await fsp.rm(longTarget, { recursive: true, force: true });
-}
-
-export async function measurePathStats(targetPath: string): Promise<{ sizeBytes: number; fileCount: number }> {
-  let sizeBytes = 0;
-  let fileCount = 0;
-  const stack: string[] = [targetPath];
-
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    const lp = toLongPath(cur);
-    const st = await fsp.lstat(lp).catch(() => null);
-    if (!st) continue;
-    if (st.isSymbolicLink()) {
-      fileCount++;
-      continue;
-    }
-    if (st.isFile()) {
-      sizeBytes += st.size;
-      fileCount++;
-      continue;
-    }
-    if (st.isDirectory()) {
-      const entries = await fsp.readdir(lp, { withFileTypes: true }).catch(() => []);
-      for (const entry of entries) {
-        stack.push(path.join(cur, entry.name));
-      }
-    }
-  }
-  return { sizeBytes, fileCount };
-}
+export { measurePathStats, removeDirForceWindowsSafe };
 
 export async function listPendingApprovals(stagingPath?: string): Promise<PendingApprovalRecord[]> {
   const dirs = resolveAppDirectories(stagingPath);

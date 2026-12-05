@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import type { AppConfig, BackupExecutionResult, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
 import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
+import { formatRetentionPolicy } from '@backup-bridge/core/retention';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
+import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
 import { StatusBadge } from '../components/StatusBadge';
 import { FileSelectionControl, type FileSelectionDraft } from '../components/FileSelectionControl';
 import { BackupPreview } from '../components/BackupPreview';
@@ -466,6 +468,23 @@ export const SourcesPage: React.FC<{
               />
               {previewErrors[group.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[group.id]}</p>}
               {previews[group.id] && <BackupPreview result={previews[group.id]!} />}
+
+              <RetentionPolicyControl
+                allowInherit
+                label="Retention for this group"
+                inheritLabel="Use each destination's retention policy (Inherit)"
+                inheritedSummary={(() => {
+                  const dests = config.profile.destinations.filter(
+                    (d) => d.enabled && (group.destinationIds.length === 0 || group.destinationIds.includes(d.id))
+                  );
+                  if (dests.length === 0) return undefined;
+                  const unique = [...new Set(dests.map((d) => formatRetentionPolicy(d.retention)))];
+                  return unique.join(' / ');
+                })()}
+                tooltip="Leave on Inherit to use each destination's retention setting, or override here (for example, set Keep last 2 on a large 25 GB Plain Copy group)."
+                value={group.retentionOverride}
+                onChange={(next) => void changeGroup(group.id, { retentionOverride: next })}
+              />
 
               {/* Multi-Select Destinations */}
               <div className="space-y-2">

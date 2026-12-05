@@ -123,12 +123,15 @@ export const DashboardPage: React.FC<{
 
   const requiresKey = config.profile.sourceGroups.some(g => g.enabled && g.format !== 'plain-copy');
   const missingKey = requiresKey && !passStatus.configured;
-  const latest = snapshots[0];
-  const fullSnapshotsCount = snapshots.filter((s) => (s.backupMode ?? 'full') === 'full').length;
-  const diffSnapshotsCount = snapshots.filter((s) => s.backupMode === 'differential').length;
-  const latestFull = snapshots.find((s) => (s.backupMode ?? 'full') === 'full');
+  const activeSnapshots = snapshots.filter((s) =>
+    s.copies.some((c) => c.status === 'synced' || c.status === 'offline-pending' || c.status === 'queued-outbox')
+  );
+  const latest = activeSnapshots[0];
+  const fullSnapshotsCount = activeSnapshots.filter((s) => (s.backupMode ?? 'full') === 'full').length;
+  const diffSnapshotsCount = activeSnapshots.filter((s) => s.backupMode === 'differential').length;
+  const latestFull = activeSnapshots.find((s) => (s.backupMode ?? 'full') === 'full');
   const diffsSinceLatestFull = latestFull
-    ? snapshots.filter((s) => s.backupMode === 'differential' && s.baseSnapshotId === latestFull.id).length
+    ? activeSnapshots.filter((s) => s.backupMode === 'differential' && s.baseSnapshotId === latestFull.id).length
     : 0;
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
   const attentionTasks = externalSchedules.filter((s) => s.isManagedByBackupBridge && !s.healthy && !s.isLegacyTask);

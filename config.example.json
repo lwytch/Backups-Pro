@@ -94,7 +94,8 @@
         "subpath": "Backup-Bridge",
         "retention": {
           "mode": "count",
-          "keepCount": 7
+          "keepCount": 7,
+          "maxTotalGb": 0
         },
         "splitVolumeMb": 0,
         "encryptionOverride": "inherit"

@@ -57,6 +57,11 @@ const api = {
   approvePending: (approvalId: string) => ipcRenderer.invoke('bb:approve-pending', approvalId),
   discardPending: (approvalId: string, clearStaging = true) =>
     ipcRenderer.invoke('bb:discard-pending', { approvalId, clearStaging }),
+  reconcileBackups: (purge = false) => ipcRenderer.invoke('bb:reconcile-backups', { purge }),
+  purgeRemovedBackups: () => ipcRenderer.invoke('bb:purge-removed-backups'),
+  deleteSnapshotRecord: (snapshotId: string) => ipcRenderer.invoke('bb:delete-snapshot-record', snapshotId),
+  applyRetention: (destinationId: string, dryRun = false) =>
+    ipcRenderer.invoke('bb:apply-retention', { destinationId, dryRun }),
   readLog: (logPath: string) => ipcRenderer.invoke('bb:read-log', logPath),
   listLogs: () => ipcRenderer.invoke('bb:list-logs'),
   readLogPage: (logPath: string, options?: { before?: number; after?: number; limit?: number }) => ipcRenderer.invoke('bb:read-log-page', logPath, options),

@@ -9,6 +9,10 @@
       "types": "./dist/source-selection.d.ts",
       "import": "./dist/source-selection.js"
     },
+    "./retention": {
+      "types": "./dist/retention.d.ts",
+      "import": "./dist/retention.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

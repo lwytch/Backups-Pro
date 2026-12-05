@@ -26,7 +26,9 @@ import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
 import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
+import { formatRetentionPolicy, resolveEffectiveRetention } from '@backup-bridge/core/retention';
 import { FileSelectionControl, type FileSelectionDraft } from '../components/FileSelectionControl';
+import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
 import { BackupPreview } from '../components/BackupPreview';
 
 const field = 'rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs outline-none focus:border-sky-500';
@@ -593,6 +595,17 @@ export function SchedulesPage({
                 {previewErrors[job.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[job.id]}</p>}
                 {previews[job.id] && <BackupPreview result={previews[job.id]!} />}
               </div>
+
+              <RetentionPolicyControl
+                allowInherit
+                label="Retention limit for this job"
+                inheritLabel="Use group / destination retention policy (Inherit)"
+                tooltip="Controls how many backups are kept when this automatic job runs. Precedence: Job override → Source Group override → Destination policy."
+                value={job.retentionOverride}
+                disabled={busy}
+                onChange={(next) => edit(job.id, { retentionOverride: next })}
+              />
+
               <div className="space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
@@ -618,6 +631,16 @@ export function SchedulesPage({
                     const groupDests = hasDestOverride
                       ? resolveGroupDestinationsLabel(job.destinationIdsOverride ?? [])
                       : resolveGroupDestinationsLabel(g.destinationIds);
+                    const effDestList = config.profile.destinations.filter(
+                      (d) =>
+                        d.enabled &&
+                        (hasDestOverride
+                          ? job.destinationIdsOverride!.includes(d.id)
+                          : g.destinationIds.length === 0 || g.destinationIds.includes(d.id))
+                    );
+                    const effRetSummaries = [
+                      ...new Set(effDestList.map((d) => formatRetentionPolicy(resolveEffectiveRetention(d, g, job).policy))),
+                    ];
                     return (
                       <label
                         key={g.id}
@@ -646,6 +669,9 @@ export function SchedulesPage({
                           {(config.machine.sourceBindings[g.id] ?? []).map(root => <div key={root} className="break-all text-[10px] text-slate-400">{root}</div>)}
                           <div className="text-[10px] text-slate-400 truncate">
                             Targets: <span className="text-slate-300">{groupDests}</span>
+                            {effRetSummaries.length > 0 && (
+                              <> · Retention: <span className="text-bb-info">{effRetSummaries.join(' / ')}</span></>
+                            )}
                           </div>
                         </div>
                       </label>

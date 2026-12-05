@@ -4,9 +4,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyScannedTree, normalizeSymlinkTarget } from './copy-tree.js';
 import { sha256File } from './crypto.js';
-import type { ResolvedDestinationTarget } from './destinations.js';
+import { applyRetentionInDirectory, type ResolvedDestinationTarget } from './destinations.js';
 import { DIFF_META_FILENAME, type DiffArchiveMetadata } from './diff.js';
-import { getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath, writeFileAtomic } from './paths.js';
+import { atomicMoveWithRetry, formatBytes, getAvailableDiskBytes, isPathInside, sanitizeSlug, toLongPath, writeFileAtomic } from './paths.js';
+import { formatRetentionPolicy } from './retention.js';
 import { scanSourceRoots, type TreeScanResult } from './scanner.js';
 import { savePendingApproval } from './staging.js';
 import type {
@@ -14,6 +15,7 @@ import type {
   BackupCoverage,
   LiveChangedFileDetail,
   PendingApprovalRecord,
+  RetentionPolicy,
   SnapshotRecord,
   SourceGroupConfig,
 } from './types.js';
@@ -122,9 +124,11 @@ export async function copyPlainSnapshot(params: {
   runId: string;
   warnings: string[];
   diffContext?: PlainCopyDiffContext;
+  retentionByDestId?: Map<string, RetentionPolicy>;
+  onPruned?: (destinationId: string, prunedStems: string[], bytesFreed: number, policySummary: string) => void;
   onProgress: (message: string) => Promise<void>;
 }): Promise<{ snapshot: SnapshotRecord; pendingApprovals: PendingApprovalRecord[] }> {
-  const { config, group, roots, targets, scan, runId, warnings, diffContext, onProgress } = params;
+  const { config, group, roots, targets, scan, runId, warnings, diffContext, retentionByDestId, onPruned, onProgress } = params;
   const pendingApprovals: PendingApprovalRecord[] = [];
   const policy = config.profile.liveChangePolicy ?? 'ask-approval';
   const maxLive = Math.max(0, config.profile.maxLiveChangedFiles ?? 25);
@@ -184,12 +188,27 @@ export async function copyPlainSnapshot(params: {
     try {
       if (!target.available || !target.targetDir)
         throw new Error(target.reasonIfUnavailable || 'Destination offline');
-      const free = await getAvailableDiskBytes(target.targetDir);
       await fs.mkdir(target.targetDir, { recursive: true });
       const resumeDir = path.join(target.targetDir, `.bb-resume-${sanitizeSlug(group.id, 'group', 24)}`);
       const resuming = fsSync.existsSync(resumeDir);
+      const effectivePolicy = retentionByDestId?.get(dest.id) ?? dest.retention;
+      let free = await getAvailableDiskBytes(target.targetDir);
+      if (!resuming && free !== null && free < scan.totalBytes && effectivePolicy.mode !== 'forever') {
+        // Safely pre-prune ONLY snapshots strictly exceeding the configured retention policy
+        // (never drops below policy minimum or below 1 complete verified backup!).
+        const prePrune = await applyRetentionInDirectory(target.targetDir, effectivePolicy).catch(() => null);
+        if (prePrune && prePrune.prunedStems.length > 0) {
+          onPruned?.(dest.id, prePrune.prunedStems, prePrune.bytesFreed, formatRetentionPolicy(effectivePolicy));
+          await onProgress(
+            `Freed ${formatBytes(prePrune.bytesFreed)} on ${dest.name} by pruning ${prePrune.prunedStems.length} excess backup(s) beyond retention policy.`
+          );
+          free = await getAvailableDiskBytes(target.targetDir);
+        }
+      }
       if (!resuming && free !== null && free < scan.totalBytes) {
-        throw new Error('Insufficient free space on destination');
+        throw new Error(
+          `Insufficient free space on ${dest.name} (${formatBytes(free)} free, ${formatBytes(scan.totalBytes)} needed). Lower your retention limit or free space on the drive.`
+        );
       }
       await fs.mkdir(resumeDir, { recursive: true });
       await fs.rm(path.join(resumeDir, DIFF_META_FILENAME), { force: true }).catch(() => {});
@@ -367,11 +386,16 @@ export async function copyPlainSnapshot(params: {
         };
         await writeFileAtomic(path.join(resumeDir, DIFF_META_FILENAME), `${JSON.stringify(diffMeta, null, 2)}\n`);
       }
-      await fs.rename(resumeDir, destPath);
+      await atomicMoveWithRetry(resumeDir, destPath, 8);
       copy.mountPath = target.targetDir;
       copy.relativePath = folderName;
       copy.verifiedSha256 = verified.contentSha256;
       copy.status = 'synced';
+      // Apply retention policy ONLY after the new verified plain copy is published!
+      const postPrune = await applyRetentionInDirectory(target.targetDir, effectivePolicy).catch(() => null);
+      if (postPrune && postPrune.prunedStems.length > 0) {
+        onPruned?.(dest.id, postPrune.prunedStems, postPrune.bytesFreed, formatRetentionPolicy(effectivePolicy));
+      }
       if (copyRes.skippedSymlinks.length > 0) {
         const sample = copyRes.skippedSymlinks.slice(0, 3).map((s) => s.relPath).join(', ');
         warnings.push(

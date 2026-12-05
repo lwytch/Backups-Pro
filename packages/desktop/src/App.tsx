@@ -341,6 +341,8 @@ export const App: React.FC = () => {
                     setRestoreArchivePath(arch);
                     setTab('settings');
                   }}
+                  onRefresh={refresh}
+                  onToast={pushToast}
                 />
               )}
               {tab === 'sources' && (

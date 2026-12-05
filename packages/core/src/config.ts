@@ -12,6 +12,7 @@ import {
 } from './paths.js';
 import type { AppConfig, MachineConfig, ProfileConfig } from './types.js';
 import { validateFileSelection } from './source-selection.js';
+import { validateRetentionPolicy } from './retention.js';
 
 export const DEFAULT_EXCLUDE_DIRS: string[] = [
   'node_modules',
@@ -312,14 +313,17 @@ export function validateAppConfig(config: AppConfig): string[] {
   }
   for (const sched of config.profile.schedules) {
     issues.push(...validateFileSelection(sched.fileSelectionOverride, sched.excludeDirectoriesOverride, sched.excludeFileNamesOverride, true));
+    issues.push(...validateRetentionPolicy(sched.retentionOverride, `Schedule "${sched.name}"`));
     if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(sched.time)) {
       issues.push(`Schedule "${sched.name}" has invalid HH:MM time "${sched.time}".`);
     }
   }
   for (const group of config.profile.sourceGroups) {
     issues.push(...validateFileSelection(group.fileSelection, group.excludeDirectories, group.excludeFileNames));
+    issues.push(...validateRetentionPolicy(group.retentionOverride, `Source group "${group.name}"`));
   }
   for (const dest of config.profile.destinations) {
+    issues.push(...validateRetentionPolicy(dest.retention, `Destination "${dest.name}"`));
     if (
       dest.formatOverride === 'restic' &&
       ['google-drive', 'onedrive-personal', 'onedrive-business', 'icloud', 'nordlocker', 'dropbox'].includes(dest.type)

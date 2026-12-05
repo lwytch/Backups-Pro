@@ -4,6 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {
   BackupCatalog,
+  applyRetentionNowForDestination,
   approvePendingApproval,
   clearAllStaging,
   clearStagingItem,
@@ -36,6 +37,7 @@ import {
   pullConfigFromPrivateGitRepo,
   pushConfigToPrivateGitRepo,
   readLiveRunState,
+  reconcileCatalogWithAttachedDrives,
   registerExternalDrive,
   removeLegacySchedules,
   resolveAppDirectories,
@@ -88,7 +90,7 @@ Usage:
   backup-bridge approvals list | approve <id> | discard <id> [--keep-staging]
   backup-bridge staging list [--sizes] | clear [--all | --path <path>]
   backup-bridge status [--json]
-  backup-bridge backups list [--machine <name>] [--limit <n>] [--json]
+  backup-bridge backups list [--machine <name>] [--limit <n>] [--json] | sync [--purge] | prune [--dest <id>] [--dry-run]
   backup-bridge restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
   backup-bridge verify --archive <path>
   backup-bridge passphrase set [--from-file <path>] | status | recovery-kit [--out <file>]
@@ -262,6 +264,51 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'backups': {
       const catalog = new BackupCatalog();
       try {
+        if (sub === 'sync' || sub === 'reconcile') {
+          const config = await loadAppConfig();
+          const purge = hasFlag(allArgs, '--purge');
+          const res = await reconcileCatalogWithAttachedDrives(config, catalog, { purgeMissingFromCatalog: purge });
+          if (jsonMode) {
+            console.log(JSON.stringify(res, null, 2));
+            return 0;
+          }
+          console.log(
+            `Checked ${res.checkedDestinations.length} attached destination(s) (${res.checkedCopies} copies): marked ${res.markedRemoved} removed, restored ${res.restoredSynced} synced.`
+          );
+          if (res.skippedOfflineDestinations.length > 0) {
+            console.log(`Skipped offline/detached (history preserved): ${res.skippedOfflineDestinations.join(', ')}`);
+          }
+          if (purge) {
+            console.log(`Purged ${res.purgedSnapshots} orphaned snapshot record(s) from local catalog.`);
+          }
+          return 0;
+        }
+        if (sub === 'prune' || sub === 'retention') {
+          const config = await loadAppConfig();
+          const destFilter = getFlag(allArgs, '--dest');
+          const dryRun = hasFlag(allArgs, '--dry-run');
+          const targetDests = destFilter
+            ? config.profile.destinations.filter((d) => d.id === destFilter || d.name.toLowerCase() === destFilter.toLowerCase())
+            : config.profile.destinations.filter((d) => d.enabled);
+          const results = [];
+          for (const d of targetDests) {
+            try {
+              const r = await applyRetentionNowForDestination(config, catalog, d.id, { dryRun });
+              results.push(r);
+              if (!jsonMode) {
+                console.log(
+                  `${d.name}: ${dryRun ? 'would prune' : 'pruned'} ${r.prunedCount} backup(s) (${formatBytes(r.bytesFreed)}), kept ${r.keptCount}${r.protectedBaseCount > 0 ? ` (${r.protectedBaseCount} Base Full protected)` : ''}.`
+                );
+              }
+            } catch (err) {
+              if (!jsonMode) {
+                console.log(`${d.name}: skipped (${err instanceof Error ? err.message : String(err)})`);
+              }
+            }
+          }
+          if (jsonMode) console.log(JSON.stringify(results, null, 2));
+          return 0;
+        }
         const machine = getFlag(allArgs, '--machine');
         const limit = parseInt(getFlag(allArgs, '--limit') ?? '25', 10) || 25;
         const snaps = catalog.listSnapshots({ machineName: machine, limit });

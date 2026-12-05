@@ -410,6 +410,7 @@ export class BackupCatalog {
       'source_group_id = ?',
       "(backup_mode IS NULL OR backup_mode = 'full')",
       "status IN ('success', 'warning')",
+      "EXISTS (SELECT 1 FROM destination_copies dc WHERE dc.snapshot_id = snapshots.id AND dc.status IN ('synced', 'offline-pending'))",
     ];
     const params: string[] = [sourceGroupId];
     if (machineId) {
@@ -428,14 +429,102 @@ export class BackupCatalog {
   }
 
   getLatestSnapshotForGroup(sourceGroupId: string, machineId?: string): SnapshotRecord | null {
-    const query = machineId
-      ? 'SELECT id FROM snapshots WHERE source_group_id = ? AND machine_id = ? ORDER BY created_at DESC LIMIT 1'
-      : 'SELECT id FROM snapshots WHERE source_group_id = ? ORDER BY created_at DESC LIMIT 1';
-    const row = (machineId
-      ? this.db.prepare(query).get(sourceGroupId, machineId)
-      : this.db.prepare(query).get(sourceGroupId)) as { id: string } | undefined;
+    const clauses = [
+      'source_group_id = ?',
+      "EXISTS (SELECT 1 FROM destination_copies dc WHERE dc.snapshot_id = snapshots.id AND dc.status IN ('synced', 'offline-pending'))",
+    ];
+    const params: string[] = [sourceGroupId];
+    if (machineId) {
+      clauses.push('machine_id = ?');
+      params.push(machineId);
+    }
+    const row = this.db
+      .prepare(`SELECT id FROM snapshots WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 1`)
+      .get(...params) as { id: string } | undefined;
     if (!row) return null;
     return this.listSnapshots({ sourceGroupId, limit: 20 }).find((s) => s.id === row.id) ?? null;
+  }
+
+  markCopyStatus(
+    copyId: string,
+    status: DestinationCopyRecord['status'],
+    errorMessage?: string
+  ): void {
+    this.db
+      .prepare('UPDATE destination_copies SET status = ?, error_message = ?, updated_at = ? WHERE id = ?')
+      .run(status, errorMessage ?? null, new Date().toISOString(), copyId);
+  }
+
+  /**
+   * Marks matching destination copies as 'pruned' or 'removed' in catalog.db after retention pruning
+   * or drive reconciliation. Matches either exact archive_file/relative_path leaf or snapshot stem.
+   */
+  markPrunedCopiesInCatalog(
+    destinationId: string,
+    prunedStemsOrNames: string[],
+    status: 'pruned' | 'removed' = 'pruned',
+    reason = 'Pruned by retention policy'
+  ): number {
+    if (prunedStemsOrNames.length === 0) return 0;
+    const rows = this.db
+      .prepare(
+        `SELECT dc.id AS copy_id, dc.relative_path, s.archive_file
+         FROM destination_copies dc
+         JOIN snapshots s ON s.id = dc.snapshot_id
+         WHERE dc.destination_id = ? AND dc.status = 'synced'`
+      )
+      .all(destinationId) as Array<{ copy_id: string; relative_path: string; archive_file: string }>;
+
+    const targetSet = new Set(prunedStemsOrNames.map((s) => s.toLowerCase()));
+    const nowIso = new Date().toISOString();
+    const updateStmt = this.db.prepare(
+      'UPDATE destination_copies SET status = ?, error_message = ?, updated_at = ? WHERE id = ?'
+    );
+    let updated = 0;
+    for (const row of rows) {
+      const leaf = path.posix.basename(row.relative_path.replace(/\\/g, '/')).toLowerCase();
+      const arch = row.archive_file.toLowerCase();
+      const stem = arch
+        .replace(/\.manifest\.json$/, '')
+        .replace(/\.part\d{3}$/, '')
+        .replace(/\.(tar\.zst\.bbx|tar\.gz\.bbx|7z\.bbx|bundle\.bbx|7z|tar\.aes)$/, '');
+      if (targetSet.has(leaf) || targetSet.has(arch) || targetSet.has(stem)) {
+        updateStmt.run(status, reason, nowIso, row.copy_id);
+        updated++;
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Removes snapshot history rows from catalog.db ONLY when ZERO live ('synced')
+   * or detached ('offline-pending' / 'queued-outbox') destination copies remain.
+   * Never deletes any files on disk.
+   */
+  purgeOrphanedSnapshots(): { deletedSnapshots: number } {
+    const res = this.db
+      .prepare(
+        `DELETE FROM snapshots
+         WHERE NOT EXISTS (
+           SELECT 1 FROM destination_copies dc
+           WHERE dc.snapshot_id = snapshots.id
+             AND dc.status IN ('synced', 'offline-pending', 'queued-outbox')
+         )`
+      )
+      .run();
+    return { deletedSnapshots: Number(res.changes ?? 0) };
+  }
+
+  deleteSnapshotRecord(snapshotId: string): boolean {
+    const live = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM destination_copies
+         WHERE snapshot_id = ? AND status IN ('synced', 'offline-pending', 'queued-outbox')`
+      )
+      .get(snapshotId) as { cnt: number };
+    if (Number(live?.cnt ?? 0) > 0) return false;
+    const res = this.db.prepare('DELETE FROM snapshots WHERE id = ?').run(snapshotId);
+    return Number(res.changes ?? 0) > 0;
   }
 
   getLastFullVerificationDate(sourceGroupId: string): string | null {
@@ -486,9 +575,9 @@ export class BackupCatalog {
   }
 
   evaluate321Compliance(sourceGroupId?: string): Compliance321Summary {
-    const snaps = this.listSnapshots({ sourceGroupId, limit: 15 });
-    const latest = snaps[0];
-    if (!latest) {
+    const snaps = this.listSnapshots({ sourceGroupId, limit: 25 });
+    const latest = snaps.find((s) => s.copies.some((c) => c.status === 'synced')) ?? snaps[0];
+    if (!latest || !latest.copies.some((c) => c.status === 'synced')) {
       return {
         compliant: false,
         totalCopies: 1,

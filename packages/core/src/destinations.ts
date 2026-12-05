@@ -2,10 +2,21 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { BackupCatalog } from './catalog.js';
 import { execFileAsync } from './process.js';
 import { sha256File } from './crypto.js';
+import { DIFF_META_FILENAME, type DiffArchiveMetadata } from './diff.js';
 import { listMountedVolumes, resolveRegisteredExternalDrives, type MountedVolumeInfo } from './drives.js';
-import { atomicMoveWithRetry, expandUserPath, sanitizeSlug, sleep, toLongPath } from './paths.js';
+import {
+  atomicMoveWithRetry,
+  expandUserPath,
+  measurePathStats,
+  removeDirForceWindowsSafe,
+  sanitizeSlug,
+  sleep,
+  toLongPath,
+} from './paths.js';
+import { formatRetentionPolicy, resolveEffectiveRetention } from './retention.js';
 import type {
   AppConfig,
   DestinationConfig,
@@ -436,14 +447,39 @@ export async function copyVerifiedToDestination(
 }
 
 export interface SnapshotFileEntry {
-  stem: string; // base timestamped snapshot key without extension / .partNNN
+  stem: string; // base timestamped snapshot key without extension / .partNNN, or plain-copy folder name
   timestamp: Date;
-  files: string[]; // primary archive, split parts, and .manifest.json
+  files: string[]; // primary archive, split parts, and .manifest.json (or [folderName] for plain-copy)
+  kind?: 'archive' | 'plain-copy';
+  sizeBytes?: number;
+}
+
+export interface PrunedSnapshotSummary {
+  stem: string;
+  kind: 'archive' | 'plain-copy';
+  files: string[];
+  bytesFreed: number;
+}
+
+export interface RetentionExecutionResult {
+  prunedFiles: string[];
+  prunedStems: string[];
+  prunedEntries: PrunedSnapshotSummary[];
+  keptCount: number;
+  protectedBaseCount: number;
+  bytesFreed: number;
 }
 
 const SNAPSHOT_STAMP_RE = /_(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})?/;
+const PLAIN_COPY_STAMP_RE = /^(?:files|diff)-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z-/;
 
 export function parseSnapshotTimestamp(fileName: string): Date | null {
+  const plainMatch = PLAIN_COPY_STAMP_RE.exec(fileName);
+  if (plainMatch) {
+    const iso = `${plainMatch[1]}T${plainMatch[2]}:${plainMatch[3]}:${plainMatch[4]}.${plainMatch[5] ?? '000'}Z`;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
   const m = SNAPSHOT_STAMP_RE.exec(fileName);
   if (!m) return null;
   const iso = `${m[1]}T${m[2]}:${m[3]}:${m[4] ?? '00'}Z`;
@@ -461,49 +497,73 @@ function getIsoWeekKey(d: Date): string {
 }
 
 /**
- * Computes which snapshot stems to DELETE according to either simple Count retention
- * or Grandfather-Father-Son (GFS: daily / weekly / monthly) retention.
+ * Computes which snapshot stems to DELETE according to Count, GFS (daily / weekly / monthly),
+ * Max Age (days), Forever, plus optional maxTotalGb budget.
  * ALWAYS keeps at least the newest snapshot.
  */
-export function selectSnapshotsToPrune(entries: SnapshotFileEntry[], policy: RetentionPolicy): SnapshotFileEntry[] {
+export function selectSnapshotsToPrune(
+  entries: SnapshotFileEntry[],
+  policy: RetentionPolicy,
+  now: Date = new Date()
+): SnapshotFileEntry[] {
   const sorted = [...entries].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
   if (sorted.length <= 1) return [];
 
-  if (policy.mode === 'count') {
+  let kept: SnapshotFileEntry[];
+
+  if (policy.mode === 'forever') {
+    kept = [...sorted];
+  } else if (policy.mode === 'count') {
     const keep = Math.max(1, policy.keepCount);
-    return sorted.slice(keep);
+    kept = sorted.slice(0, keep);
+  } else if (policy.mode === 'days') {
+    const cutoffMs = now.getTime() - Math.max(1, policy.maxAgeDays) * 86_400_000;
+    kept = sorted.filter((item, idx) => idx === 0 || item.timestamp.getTime() >= cutoffMs);
+  } else {
+    // GFS Retention: keep newest `daily` distinct days, `weekly` distinct ISO weeks, `monthly` distinct YYYY-MM months
+    const keepSet = new Set<string>();
+    const daysSeen = new Set<string>();
+    const weeksSeen = new Set<string>();
+    const monthsSeen = new Set<string>();
+
+    // Always keep newest
+    keepSet.add(sorted[0]!.stem);
+
+    for (const item of sorted) {
+      const d = item.timestamp;
+      const dayKey = d.toISOString().slice(0, 10);
+      const weekKey = getIsoWeekKey(d);
+      const monthKey = d.toISOString().slice(0, 7);
+
+      if (daysSeen.size < Math.max(1, policy.daily) && !daysSeen.has(dayKey)) {
+        daysSeen.add(dayKey);
+        keepSet.add(item.stem);
+      }
+      if (weeksSeen.size < Math.max(0, policy.weekly) && !weeksSeen.has(weekKey)) {
+        weeksSeen.add(weekKey);
+        keepSet.add(item.stem);
+      }
+      if (monthsSeen.size < Math.max(0, policy.monthly) && !monthsSeen.has(monthKey)) {
+        monthsSeen.add(monthKey);
+        keepSet.add(item.stem);
+      }
+    }
+
+    kept = sorted.filter((e) => keepSet.has(e.stem));
   }
 
-  // GFS Retention: keep newest `daily` distinct days, `weekly` distinct ISO weeks, `monthly` distinct YYYY-MM months
-  const keepSet = new Set<string>();
-  const daysSeen = new Set<string>();
-  const weeksSeen = new Set<string>();
-  const monthsSeen = new Set<string>();
-
-  // Always keep newest
-  keepSet.add(sorted[0]!.stem);
-
-  for (const item of sorted) {
-    const d = item.timestamp;
-    const dayKey = d.toISOString().slice(0, 10);
-    const weekKey = getIsoWeekKey(d);
-    const monthKey = d.toISOString().slice(0, 7);
-
-    if (daysSeen.size < Math.max(1, policy.daily) && !daysSeen.has(dayKey)) {
-      daysSeen.add(dayKey);
-      keepSet.add(item.stem);
-    }
-    if (weeksSeen.size < Math.max(0, policy.weekly) && !weeksSeen.has(weekKey)) {
-      weeksSeen.add(weekKey);
-      keepSet.add(item.stem);
-    }
-    if (monthsSeen.size < Math.max(0, policy.monthly) && !monthsSeen.has(monthKey)) {
-      monthsSeen.add(monthKey);
-      keepSet.add(item.stem);
+  // Optional soft storage cap (maxTotalGb): trim oldest kept entries while ALWAYS keeping sorted[0]
+  if (policy.maxTotalGb && policy.maxTotalGb > 0 && kept.length > 1) {
+    const maxBytes = policy.maxTotalGb * 1024 * 1024 * 1024;
+    let totalKeptBytes = kept.reduce((sum, e) => sum + (e.sizeBytes ?? 0), 0);
+    while (kept.length > 1 && totalKeptBytes > maxBytes) {
+      const oldest = kept.pop()!;
+      totalKeptBytes -= oldest.sizeBytes ?? 0;
     }
   }
 
-  return sorted.filter((e) => !keepSet.has(e.stem));
+  const keptStems = new Set(kept.map((e) => e.stem));
+  return sorted.filter((e) => !keptStems.has(e.stem));
 }
 
 function getSnapshotStem(fileName: string): string | null {
@@ -515,37 +575,87 @@ function getSnapshotStem(fileName: string): string | null {
 }
 
 /**
- * Applies retention pruning ONLY to Backup Bridge snapshot files (`bb_*`) inside a destination's
- * machine/group directory AFTER a new verified snapshot has been safely delivered.
+ * Applies retention pruning to Backup Bridge snapshot files (`bb_*`) AND verified plain-copy folders
+ * (`files-*`, `diff-*`) inside a destination's machine/group directory.
+ * Never touches `.bb-resume-*` staging folders or non-Backup-Bridge user data, and ALWAYS protects
+ * any Base Full archive or folder referenced by a kept Differential snapshot.
  */
 export async function applyRetentionInDirectory(
   targetDir: string,
-  policy: RetentionPolicy
-): Promise<{ prunedFiles: string[] }> {
-  if (!fs.existsSync(targetDir)) return { prunedFiles: [] };
-  const names = await fsp.readdir(targetDir);
+  policy: RetentionPolicy,
+  options?: { dryRun?: boolean; now?: Date; measureSizes?: boolean }
+): Promise<RetentionExecutionResult> {
+  if (!fs.existsSync(targetDir)) {
+    return { prunedFiles: [], prunedStems: [], prunedEntries: [], keptCount: 0, protectedBaseCount: 0, bytesFreed: 0 };
+  }
+  const dirents = await fsp.readdir(targetDir, { withFileTypes: true });
   const grouped = new Map<string, SnapshotFileEntry>();
 
-  for (const name of names) {
-    const stem = getSnapshotStem(name);
-    if (!stem) continue;
-    const ts = parseSnapshotTimestamp(stem);
-    if (!ts) continue;
-    const existing = grouped.get(stem);
-    if (existing) {
-      existing.files.push(name);
-    } else {
-      grouped.set(stem, { stem, timestamp: ts, files: [name] });
+  for (const dirent of dirents) {
+    const name = dirent.name;
+    if (name.startsWith('.bb-resume-')) continue;
+
+    if (dirent.isDirectory() && PLAIN_COPY_STAMP_RE.test(name)) {
+      const ts = parseSnapshotTimestamp(name);
+      if (!ts) continue;
+      grouped.set(name, { stem: name, timestamp: ts, files: [name], kind: 'plain-copy' });
+      continue;
+    }
+
+    if (!dirent.isDirectory()) {
+      const stem = getSnapshotStem(name);
+      if (!stem) continue;
+      const ts = parseSnapshotTimestamp(stem);
+      if (!ts) continue;
+      const existing = grouped.get(stem);
+      if (existing) {
+        existing.files.push(name);
+      } else {
+        grouped.set(stem, { stem, timestamp: ts, files: [name], kind: 'archive' });
+      }
     }
   }
 
-  const candidatePrune = selectSnapshotsToPrune([...grouped.values()], policy);
+  const needSizes = Boolean((policy.maxTotalGb && policy.maxTotalGb > 0) || options?.dryRun || options?.measureSizes);
+  if (needSizes) {
+    for (const entry of grouped.values()) {
+      if (entry.kind === 'plain-copy') {
+        const stats = await measurePathStats(path.join(targetDir, entry.stem)).catch(() => ({ sizeBytes: 0, fileCount: 0 }));
+        entry.sizeBytes = stats.sizeBytes;
+      } else {
+        let sum = 0;
+        for (const f of entry.files) {
+          const st = await fsp.stat(toLongPath(path.join(targetDir, f))).catch(() => null);
+          if (st?.isFile()) sum += st.size;
+        }
+        entry.sizeBytes = sum;
+      }
+    }
+  }
+
+  const allEntries = [...grouped.values()];
+  const candidatePrune = selectSnapshotsToPrune(allEntries, policy, options?.now ?? new Date());
   const pruneStemSet = new Set(candidatePrune.map((e) => e.stem));
 
-  // Protect any Base Full snapshot referenced by a kept Differential snapshot's .manifest.json
+  // Protect any Base Full snapshot referenced by a kept Differential snapshot (archive .manifest.json OR plain-copy .backup-bridge-diff.json)
   const protectedBaseStems = new Set<string>();
-  for (const entry of grouped.values()) {
+  for (const entry of allEntries) {
     if (pruneStemSet.has(entry.stem)) continue;
+    if (entry.kind === 'plain-copy') {
+      const diffMetaPath = path.join(targetDir, entry.stem, DIFF_META_FILENAME);
+      if (fs.existsSync(diffMetaPath)) {
+        try {
+          const parsed = JSON.parse(await fsp.readFile(diffMetaPath, 'utf8')) as Partial<DiffArchiveMetadata>;
+          if (parsed.backupMode === 'differential' && parsed.baseArchiveFile) {
+            protectedBaseStems.add(parsed.baseArchiveFile);
+          }
+        } catch {
+          // ignore unreadable metadata
+        }
+      }
+      continue;
+    }
+
     const manifestName = entry.files.find((f) => f.endsWith('.manifest.json'));
     if (!manifestName) continue;
     try {
@@ -562,13 +672,253 @@ export async function applyRetentionInDirectory(
     }
   }
 
+  const protectedMatches = candidatePrune.filter((e) => protectedBaseStems.has(e.stem));
   const toPrune = candidatePrune.filter((e) => !protectedBaseStems.has(e.stem));
   const prunedFiles: string[] = [];
+  const prunedStems: string[] = [];
+  const prunedEntries: PrunedSnapshotSummary[] = [];
+  let bytesFreed = 0;
+
   for (const entry of toPrune) {
-    for (const fileName of entry.files) {
-      await fsp.rm(path.join(targetDir, fileName), { force: true }).catch(() => {});
-      prunedFiles.push(fileName);
+    let entryBytes = entry.sizeBytes ?? 0;
+    if (!options?.dryRun) {
+      if (entry.kind === 'plain-copy') {
+        const fullDir = path.join(targetDir, entry.stem);
+        if (!needSizes) {
+          const stats = await measurePathStats(fullDir).catch(() => ({ sizeBytes: 0, fileCount: 0 }));
+          entryBytes = stats.sizeBytes;
+        }
+        await removeDirForceWindowsSafe(fullDir).catch(() => {});
+        prunedFiles.push(entry.stem);
+      } else {
+        for (const fileName of entry.files) {
+          const fullFile = path.join(targetDir, fileName);
+          if (!needSizes) {
+            const st = await fsp.stat(toLongPath(fullFile)).catch(() => null);
+            if (st?.isFile()) entryBytes += st.size;
+          }
+          await fsp.rm(toLongPath(fullFile), { force: true }).catch(() => {});
+          prunedFiles.push(fileName);
+        }
+      }
+    } else {
+      prunedFiles.push(...entry.files);
+    }
+    prunedStems.push(entry.stem);
+    prunedEntries.push({
+      stem: entry.stem,
+      kind: entry.kind ?? 'archive',
+      files: [...entry.files],
+      bytesFreed: entryBytes,
+    });
+    bytesFreed += entryBytes;
+  }
+
+  return {
+    prunedFiles,
+    prunedStems,
+    prunedEntries,
+    keptCount: allEntries.length - toPrune.length,
+    protectedBaseCount: protectedMatches.length,
+    bytesFreed,
+  };
+}
+
+export interface CatalogReconcileResult {
+  checkedDestinations: string[];
+  skippedOfflineDestinations: string[];
+  checkedCopies: number;
+  markedRemoved: number;
+  restoredSynced: number;
+  purgedSnapshots: number;
+}
+
+/**
+ * Safely reconciles local catalog.db against backups currently present on ATTACHED / MOUNTED destinations.
+ * - Strictly skips detached USB drives, locked vaults, and disabled/unmounted destinations so offline history is NEVER wiped.
+ * - Uses metadata-only `fs.existsSync` checks (zero file reads — safe with OneDrive Files On-Demand and iCloud placeholders).
+ * - Resolves USB drives via current mounted driveId so Windows drive-letter swaps never cause false removals.
+ */
+export async function reconcileCatalogWithAttachedDrives(
+  config: AppConfig,
+  catalog: BackupCatalog,
+  options?: { purgeMissingFromCatalog?: boolean }
+): Promise<CatalogReconcileResult> {
+  const mountedVolumes = await listMountedVolumes();
+  const availableByDestId = new Map<string, ResolvedDestinationTarget>();
+  const checkedDestinations: string[] = [];
+  const skippedOfflineDestinations: string[] = [];
+
+  for (const dest of config.profile.destinations) {
+    const resolved = await resolveDestinationTarget(dest, config, 'probe', mountedVolumes);
+    if (!resolved.available || !resolved.backupBridgeRoot || !resolved.rootPath) {
+      skippedOfflineDestinations.push(dest.name);
+      continue;
+    }
+    availableByDestId.set(dest.id, resolved);
+    checkedDestinations.push(dest.name);
+  }
+
+  const snapshots = catalog.listSnapshots({ limit: 5000 });
+  let checkedCopies = 0;
+  let markedRemoved = 0;
+  let restoredSynced = 0;
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  for (const snap of snapshots) {
+    const machineSlug = sanitizeSlug(snap.machineName, 'machine');
+    const groupSlug = sanitizeSlug(snap.sourceGroupName, 'group');
+
+    for (const copy of snap.copies) {
+      if (copy.status !== 'synced' && copy.status !== 'removed') continue;
+      const resolved = availableByDestId.get(copy.destinationId);
+      if (!resolved?.backupBridgeRoot) continue;
+
+      checkedCopies++;
+      const relNorm = copy.relativePath.replace(/[\\/]+/g, path.sep);
+      const candidates: string[] = [];
+
+      if (snap.format === 'plain-copy') {
+        candidates.push(path.join(resolved.backupBridgeRoot, machineSlug, groupSlug, relNorm));
+        if (copy.mountPath && resolved.destination.type !== 'external-drive') {
+          candidates.push(path.join(copy.mountPath, relNorm));
+        }
+      } else if (snap.format === 'restic') {
+        candidates.push(path.join(resolved.backupBridgeRoot, machineSlug, groupSlug, relNorm));
+        if (copy.mountPath && resolved.destination.type !== 'external-drive') {
+          candidates.push(path.join(copy.mountPath, relNorm));
+        }
+      } else {
+        candidates.push(path.join(resolved.backupBridgeRoot, relNorm));
+        if (copy.mountPath && resolved.destination.type !== 'external-drive') {
+          const base = copy.mountPath.replace(/[\\/]+$/, '');
+          const subpathClean = resolved.destination.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backup-Bridge';
+          candidates.push(
+            base.endsWith(subpathClean) ? path.join(base, relNorm) : path.join(base, subpathClean, relNorm)
+          );
+        }
+      }
+
+      const existsOnDrive = candidates.some((p) => fs.existsSync(toLongPath(p)));
+
+      if (copy.status === 'synced' && !existsOnDrive) {
+        catalog.markCopyStatus(copy.id, 'removed', `No longer present on ${resolved.destination.name} (synced ${dateStamp})`);
+        markedRemoved++;
+      } else if (copy.status === 'removed' && existsOnDrive) {
+        catalog.markCopyStatus(copy.id, 'synced', undefined);
+        restoredSynced++;
+      }
     }
   }
-  return { prunedFiles };
+
+  let purgedSnapshots = 0;
+  if (options?.purgeMissingFromCatalog) {
+    purgedSnapshots = catalog.purgeOrphanedSnapshots().deletedSnapshots;
+  }
+
+  return {
+    checkedDestinations,
+    skippedOfflineDestinations,
+    checkedCopies,
+    markedRemoved,
+    restoredSynced,
+    purgedSnapshots,
+  };
+}
+
+export interface DestinationRetentionApplyResult {
+  destinationId: string;
+  destinationName: string;
+  dryRun: boolean;
+  prunedCount: number;
+  keptCount: number;
+  protectedBaseCount: number;
+  bytesFreed: number;
+  catalogUpdated: number;
+  groups: Array<{
+    groupName: string;
+    policySummary: string;
+    prunedStems: string[];
+    keptCount: number;
+    protectedBaseCount: number;
+    bytesFreed: number;
+  }>;
+}
+
+/**
+ * Previews or applies retention policies immediately on a currently attached destination
+ * across this machine's backup group directories (both encrypted archives and plain-copy folders).
+ */
+export async function applyRetentionNowForDestination(
+  config: AppConfig,
+  catalog: BackupCatalog,
+  destinationId: string,
+  options?: { dryRun?: boolean }
+): Promise<DestinationRetentionApplyResult> {
+  const dest = config.profile.destinations.find((d) => d.id === destinationId);
+  if (!dest) throw new Error(`Destination "${destinationId}" not found.`);
+
+  const mountedVolumes = await listMountedVolumes();
+  const resolved = await resolveDestinationTarget(dest, config, 'probe', mountedVolumes);
+  if (!resolved.available || !resolved.backupBridgeRoot) {
+    throw new Error(resolved.reasonIfUnavailable ?? `Destination "${dest.name}" is currently offline or detached.`);
+  }
+
+  const machineSlug = sanitizeSlug(config.machine.machineName, 'machine');
+  const machineDir = path.join(resolved.backupBridgeRoot, machineSlug);
+  const dryRun = Boolean(options?.dryRun);
+
+  let prunedCount = 0;
+  let keptCount = 0;
+  let protectedBaseCount = 0;
+  let bytesFreed = 0;
+  let catalogUpdated = 0;
+  const groups: DestinationRetentionApplyResult['groups'] = [];
+
+  if (fs.existsSync(machineDir)) {
+    const subdirs = await fsp.readdir(machineDir, { withFileTypes: true });
+    for (const sub of subdirs) {
+      if (!sub.isDirectory()) continue;
+      const matchedGroup = config.profile.sourceGroups.find(
+        (g) => sanitizeSlug(g.name, 'group').toLowerCase() === sub.name.toLowerCase()
+      );
+      const effective = resolveEffectiveRetention(dest, matchedGroup);
+      const groupDir = path.join(machineDir, sub.name);
+      const res = await applyRetentionInDirectory(groupDir, effective.policy, { dryRun, measureSizes: true });
+
+      if (!dryRun && res.prunedStems.length > 0) {
+        catalogUpdated += catalog.markPrunedCopiesInCatalog(
+          dest.id,
+          res.prunedStems,
+          'pruned',
+          `Pruned by ${formatRetentionPolicy(effective.policy)}`
+        );
+      }
+
+      prunedCount += res.prunedStems.length;
+      keptCount += res.keptCount;
+      protectedBaseCount += res.protectedBaseCount;
+      bytesFreed += res.bytesFreed;
+      groups.push({
+        groupName: matchedGroup?.name ?? sub.name,
+        policySummary: formatRetentionPolicy(effective.policy),
+        prunedStems: res.prunedStems,
+        keptCount: res.keptCount,
+        protectedBaseCount: res.protectedBaseCount,
+        bytesFreed: res.bytesFreed,
+      });
+    }
+  }
+
+  return {
+    destinationId: dest.id,
+    destinationName: dest.name,
+    dryRun,
+    prunedCount,
+    keptCount,
+    protectedBaseCount,
+    bytesFreed,
+    catalogUpdated,
+    groups,
+  };
 }
