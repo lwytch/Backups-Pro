@@ -94,7 +94,7 @@ export const CloudPullPage: React.FC<{
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
-            <CloudDownload className="h-5 w-5 text-sky-400" />
+            <CloudDownload className="h-5 w-5 text-bb-info" />
             Cloud-to-Local Pull
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -137,7 +137,7 @@ export const CloudPullPage: React.FC<{
       {/* Security Kill-Switch */}
       <div className="bb-card border-amber-500/35 p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+          <div className="flex items-center gap-2 text-xs font-semibold text-bb-warning">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>Per-Machine rclone Security Gate ({config.machine.machineName})</span>
             <InfoTip text="Because rclone holds cloud API tokens in its own rclone.conf file, Backup Bridge keeps it locked OFF by default and never unlocks it during multi-machine config pulls. Turn it ON only while actively running a pull, then turn it OFF again." />
@@ -145,7 +145,7 @@ export const CloudPullPage: React.FC<{
           {!rcloneAvailable && (
             <button
               onClick={() => onNavigate('software')}
-              className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+              className="text-[11px] font-mono text-bb-info hover:text-bb-info"
             >
               Manage rclone in Software &amp; Security →
             </button>
@@ -183,11 +183,11 @@ export const CloudPullPage: React.FC<{
           <InfoTip text="Configure a cloud remote in `rclone config` first (recommended: use read-only scopes like Google Drive drive.readonly and encrypt rclone.conf with a password)." />
         </div>
         {localTargets.length === 0 && (
-          <div className="rounded border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-200 flex items-center justify-between gap-2">
+          <div className="rounded border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-bb-warning flex items-center justify-between gap-2">
             <span>Add an External USB Drive or Local/NAS destination first so Cloud Pull has a drive to write onto.</span>
             <button
               onClick={() => onNavigate('destinations')}
-              className="text-[11px] font-mono text-sky-300 hover:underline shrink-0"
+              className="text-[11px] font-mono text-bb-info hover:underline shrink-0"
             >
               Go to Destinations →
             </button>
@@ -245,7 +245,7 @@ export const CloudPullPage: React.FC<{
           <div className="flex items-end">
             <button
               onClick={() => void addCloudPullJob()}
-              className="w-full rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1"
+              className="w-full rounded bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Pull Job
@@ -294,14 +294,14 @@ export const CloudPullPage: React.FC<{
                       <button
                         disabled={!rcloneAllowed || isBusy}
                         onClick={() => void runPullJob(job.id, false)}
-                        className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-mono text-sky-300 hover:bg-sky-500/20 disabled:opacity-40 flex items-center gap-1"
+                        className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-mono text-bb-info hover:bg-sky-500/20 disabled:opacity-40 flex items-center gap-1"
                         title={!rcloneAllowed ? 'Enable rclone security gate above first' : 'Pull cloud files onto target drive now'}
                       >
                         <Play className="h-3 w-3" /> {isBusy ? 'Pulling...' : 'Pull Now'}
                       </button>
                       <button
                         onClick={() => void deleteCloudPullJob(job.id)}
-                        className="p-1 text-slate-500 hover:text-rose-400"
+                        className="p-1 text-slate-500 hover:text-bb-danger"
                         title="Remove pull job"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -346,7 +346,7 @@ export const CloudPullPage: React.FC<{
                   {entry.command} {entry.args.join(' ')}
                 </div>
                 {(entry.error || entry.summary) && (
-                  <div className={entry.error ? 'text-rose-300' : 'text-emerald-300'}>
+                  <div className={entry.error ? 'text-bb-danger' : 'text-bb-success'}>
                     {entry.error || entry.summary}
                   </div>
                 )}

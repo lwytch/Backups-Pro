@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-bb-canvas: var(--bg-canvas);
+  --color-bb-surface: var(--bg-surface);
+  --color-bb-info: var(--fg-info);
+  --color-bb-success: var(--fg-success);
+  --color-bb-warning: var(--fg-warning);
+  --color-bb-danger: var(--fg-danger);
+  --color-bb-accent: var(--fg-accent);
+  --color-bb-on-accent: #020617;
+}
+
 @layer base {
   :root {
     --bg-canvas: #0a0c10;
@@ -8,6 +19,11 @@
     --border-subtle: #1e2636;
     --text-primary: #eef2f8;
     --text-muted: #8b97ad;
+    --fg-info: #7dd3fc;
+    --fg-success: #6ee7b7;
+    --fg-warning: #fcd34d;
+    --fg-danger: #fda4af;
+    --fg-accent: #c4b5fd;
     color-scheme: dark;
   }
 
@@ -18,6 +34,22 @@
     --border-subtle: #d8e0ec;
     --text-primary: #0f172a;
     --text-muted: #52607a;
+    --fg-info: #0369a1;
+    --fg-success: #047857;
+    --fg-warning: #92400e;
+    --fg-danger: #be123c;
+    --fg-accent: #6d28d9;
+    --color-slate-50: #0b1220;
+    --color-slate-100: #0f172a;
+    --color-slate-200: #1e293b;
+    --color-slate-300: #334155;
+    --color-slate-400: #475569;
+    --color-slate-500: #52607a;
+    --color-slate-600: #64748b;
+    --color-slate-700: #cbd5e1;
+    --color-slate-800: #dbe3ed;
+    --color-slate-900: #edf2f8;
+    --color-slate-950: #f5f7fb;
     color-scheme: light;
   }
 

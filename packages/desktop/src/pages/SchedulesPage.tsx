@@ -216,7 +216,7 @@ export function SchedulesPage({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
-            <CalendarClock className="h-5 w-5 text-sky-400" />
+            <CalendarClock className="h-5 w-5 text-bb-info" />
             Automatic Jobs &amp; Notifications
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -233,8 +233,8 @@ export function SchedulesPage({
           <button
             className={`rounded-md px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 transition-colors ${
               dirty
-                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg shadow-amber-500/20'
-                : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-500/15'
+                ? 'bg-amber-400 hover:bg-amber-300 text-bb-on-accent shadow-lg shadow-amber-500/20'
+                : 'bg-sky-500 hover:bg-sky-400 text-bb-on-accent shadow-lg shadow-sky-500/15'
             }`}
             onClick={() => void apply()}
             disabled={busy}
@@ -247,21 +247,21 @@ export function SchedulesPage({
 
       {/* Unsaved / Status / Error Alerts */}
       {dirty && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-bb-warning flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <AlertTriangle className="h-4 w-4 text-bb-warning shrink-0" />
             You have unsaved schedule changes. Click <strong>Save &amp; apply changes to OS</strong> so {windows ? 'Windows Task Scheduler' : 'systemd / cron'} receives your updated schedule.
           </span>
         </div>
       )}
       {message && (
-        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300 flex items-center gap-2">
+        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-bb-success flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{message}</span>
         </div>
       )}
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-bb-danger">
           {error}
         </div>
       )}
@@ -278,13 +278,13 @@ export function SchedulesPage({
           </div>
           {onOpenLogs && (
             <button className={btn} onClick={onOpenLogs}>
-              <Terminal className="h-3.5 w-3.5 text-sky-400" />
+              <Terminal className="h-3.5 w-3.5 text-bb-info" />
               {liveState.active ? 'Watch Live Log' : 'Open Logs'}
             </button>
           )}
         </div>
         {liveState.active ? (
-          <p className="text-xs font-mono text-sky-200 break-words">
+          <p className="text-xs font-mono text-bb-info break-words">
             {jobs.find((j) => j.id === liveState.scheduleId)?.name ?? liveState.trigger} · {liveState.message}
           </p>
         ) : runs[0] ? (
@@ -396,7 +396,7 @@ export function SchedulesPage({
                   <button
                     type="button"
                     onClick={() => setJobs((prev) => prev.filter((s) => s.id !== job.id))}
-                    className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"
+                    className="p-1.5 rounded text-slate-500 hover:text-bb-danger hover:bg-rose-500/10"
                     title="Remove this automatic job"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -407,12 +407,12 @@ export function SchedulesPage({
               {/* Explicit Attention Explanation Box (no mystery orange badges!) */}
               {task && !task.healthy && task.issues.length > 0 && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 space-y-1">
-                  <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                  <div className="text-xs font-semibold text-bb-warning flex items-center gap-1.5">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     Why this scheduled task needs attention:
                   </div>
                   {task.issues.map((issue, idx) => (
-                    <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed">
+                    <div key={idx} className="text-[11px] text-bb-warning/90 leading-relaxed">
                       • {issue}
                     </div>
                   ))}
@@ -561,11 +561,11 @@ export function SchedulesPage({
                               : 'RUN';
                       const pillStyle =
                         label === 'FULL'
-                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-bb-success'
                           : label === 'DIFF'
-                            ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
+                            ? 'border-sky-500/45 bg-sky-500/15 text-bb-info'
                             : label === 'RUN'
-                              ? 'border-violet-500/45 bg-violet-500/15 text-violet-300'
+                              ? 'border-violet-500/45 bg-violet-500/15 text-bb-accent'
                               : 'border-slate-800 bg-slate-950/40 text-slate-600';
                       return (
                         <div key={short} className={`rounded border py-1 px-1 ${pillStyle}`}>
@@ -590,7 +590,7 @@ export function SchedulesPage({
                   disabled={liveState.active || busy}
                 />
                 <p className="text-xs text-slate-400">Preview uses this job's current method, strategy for today, groups, file selection and destinations. Save &amp; apply jobs to activate changes.</p>
-                {previewErrors[job.id] && <p role="alert" className="text-xs text-rose-300">{previewErrors[job.id]}</p>}
+                {previewErrors[job.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[job.id]}</p>}
                 {previews[job.id] && <BackupPreview result={previews[job.id]!} />}
               </div>
               <div className="space-y-2 text-xs">
@@ -602,7 +602,7 @@ export function SchedulesPage({
                     <button
                       type="button"
                       onClick={() => edit(job.id, { sourceGroupIds: [] })}
-                      className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+                      className="text-[11px] font-mono text-bb-info hover:text-bb-info"
                     >
                       Use all enabled groups
                     </button>
@@ -672,7 +672,7 @@ export function SchedulesPage({
                           <button
                             type="button"
                             onClick={() => edit(job.id, { destinationIdsOverride: [] })}
-                            className="text-sky-400 hover:text-sky-300"
+                            className="text-bb-info hover:text-bb-info"
                           >
                             Reset to group destinations
                           </button>
@@ -747,13 +747,13 @@ export function SchedulesPage({
                   {task ? (
                     <div className="space-y-0.5 min-w-0">
                       <div className="text-slate-300 flex flex-wrap items-center gap-2">
-                        <span>OS Task: <strong className="text-sky-300">{task.taskName}</strong></span>
+                        <span>OS Task: <strong className="text-bb-info">{task.taskName}</strong></span>
                         {task.triggerSummary && <span className="text-slate-400">· {task.triggerSummary}</span>}
                       </div>
                       <div className="text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>Next: <span className="text-slate-200">{localTime(task.nextRunAt)}</span></span>
                         <span>Last: <span className="text-slate-200">{localTime(task.lastRunAt)}</span></span>
-                        <span>Result: <span className={task.healthy ? 'text-emerald-300' : 'text-amber-300'}>{task.lastResultLabel ?? task.lastResult ?? '—'}</span></span>
+                        <span>Result: <span className={task.healthy ? 'text-bb-success' : 'text-bb-warning'}>{task.lastResultLabel ?? task.lastResult ?? '—'}</span></span>
                       </div>
                     </div>
                   ) : (
@@ -781,7 +781,7 @@ export function SchedulesPage({
                       })
                     }
                   >
-                    <Play className="h-3 w-3 text-sky-400 fill-current" />
+                    <Play className="h-3 w-3 text-bb-info fill-current" />
                     Test registered OS job
                   </button>
                 </div>
@@ -818,7 +818,7 @@ export function SchedulesPage({
                 </div>
                 {t.triggerSummary && <div className="text-[11px] font-mono text-slate-400">{t.triggerSummary}</div>}
                 {t.issues.length > 0 && (
-                  <div className="text-[11px] text-amber-300 leading-relaxed">{t.issues.join(' ')}</div>
+                  <div className="text-[11px] text-bb-warning leading-relaxed">{t.issues.join(' ')}</div>
                 )}
               </div>
             ))}

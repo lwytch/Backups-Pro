@@ -58,6 +58,8 @@ const api = {
   discardPending: (approvalId: string, clearStaging = true) =>
     ipcRenderer.invoke('bb:discard-pending', { approvalId, clearStaging }),
   readLog: (logPath: string) => ipcRenderer.invoke('bb:read-log', logPath),
+  listLogs: () => ipcRenderer.invoke('bb:list-logs'),
+  readLogPage: (logPath: string, options?: { before?: number; after?: number; limit?: number }) => ipcRenderer.invoke('bb:read-log-page', logPath, options),
   openPath: (targetPath: string) => ipcRenderer.invoke('bb:open-path', targetPath),
   onLiveState: (cb: (state: unknown) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: unknown) => cb(state);

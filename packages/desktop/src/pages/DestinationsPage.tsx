@@ -150,14 +150,14 @@ export const DestinationsPage: React.FC<{
           <button
             onClick={() => void runDetect()}
             disabled={detecting}
-            className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center gap-1.5"
+            className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs flex items-center gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${detecting ? 'animate-spin' : ''}`} />
             Auto-Detect Cloud &amp; Drives
           </button>
           <button
             onClick={() => void registerExternalUsbDrive()}
-            className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1.5"
+            className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-mono text-bb-success flex items-center gap-1.5"
           >
             <HardDrive className="h-3.5 w-3.5" />
             Register USB Drive
@@ -168,7 +168,7 @@ export const DestinationsPage: React.FC<{
       {/* Auto-Detected Providers Panel */}
       {detected.length > 0 && (
         <div className="bb-card border-sky-500/40 p-4 space-y-3">
-          <div className="text-xs font-semibold text-sky-300">Auto-Detected on {config.machine.machineName}</div>
+          <div className="text-xs font-semibold text-bb-info">Auto-Detected on {config.machine.machineName}</div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {detected.map((d, idx) => (
               <div key={idx} className="bb-elevated rounded-lg p-3 flex flex-col justify-between gap-2.5">
@@ -186,7 +186,7 @@ export const DestinationsPage: React.FC<{
                       ? void registerExternalUsbDrive(d.rootPath, d.suggestedName)
                       : void addDestination(d.type, d.suggestedName, d.rootPath, d.type === 'icloud' ? 500 : 0)
                   }
-                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 py-1 text-[11px] font-mono text-sky-300"
+                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 py-1 text-[11px] font-mono text-bb-info"
                 >
                   + Add {d.type === 'external-drive' ? '& Anchor USB Drive' : 'Destination'}
                 </button>
@@ -207,7 +207,7 @@ export const DestinationsPage: React.FC<{
           >
             <ProviderLogo type={tpl.type} className="h-7 w-7" />
             <div className="text-[11px] font-medium leading-tight">{tpl.name}</div>
-            <span className="text-[10px] font-mono text-sky-400">+ Add</span>
+            <span className="text-[10px] font-mono text-bb-info">+ Add</span>
           </button>
         ))}
       </div>
@@ -268,7 +268,7 @@ export const DestinationsPage: React.FC<{
                     onClick={() => void updateDest(dest.id, { enabled: !dest.enabled })}
                     className={`rounded border px-2 py-0.5 text-[11px] font-mono ${
                       dest.enabled
-                        ? 'border-emerald-500/40 text-emerald-300'
+                        ? 'border-emerald-500/40 text-bb-success'
                         : 'border-slate-700 text-slate-500'
                     }`}
                   >
@@ -276,7 +276,7 @@ export const DestinationsPage: React.FC<{
                   </button>
                   <button
                     onClick={() => void deleteDest(dest.id)}
-                    className="p-1 text-slate-500 hover:text-rose-400"
+                    className="p-1 text-slate-500 hover:text-bb-danger"
                     title="Remove destination"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -385,14 +385,14 @@ export const DestinationsPage: React.FC<{
       {onNavigate && (
         <div className="bb-elevated rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 text-slate-300">
-            <CloudDownload className="h-4 w-4 text-sky-400 shrink-0" />
+            <CloudDownload className="h-4 w-4 text-bb-info shrink-0" />
             <span>
               Looking to pull files <strong>from</strong> Google Drive / OneDrive / Dropbox straight onto an external hard drive? Cloud-to-Local Pull now has its own dedicated page.
             </span>
           </div>
           <button
             onClick={() => onNavigate('cloud-pull')}
-            className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1 text-xs font-mono text-sky-300 shrink-0"
+            className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1 text-xs font-mono text-bb-info shrink-0"
           >
             Open Cloud Pull →
           </button>

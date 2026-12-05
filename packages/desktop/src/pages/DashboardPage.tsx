@@ -158,10 +158,10 @@ export const DashboardPage: React.FC<{
             <div
               className={`mt-0.5 rounded-lg p-2.5 border ${
                 missingKey
-                  ? 'bg-rose-500/12 border-rose-500/30 text-rose-400'
+                  ? 'bg-rose-500/12 border-rose-500/30 text-bb-danger'
                   : overallHealthy
-                    ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-400'
-                    : 'bg-amber-500/12 border-amber-500/30 text-amber-400'
+                    ? 'bg-emerald-500/12 border-emerald-500/30 text-bb-success'
+                    : 'bg-amber-500/12 border-amber-500/30 text-bb-warning'
               }`}
             >
               {overallHealthy ? <ShieldCheck className="h-6 w-6" /> : <AlertTriangle className="h-6 w-6" />}
@@ -216,22 +216,22 @@ export const DashboardPage: React.FC<{
               disabled={liveState.active}
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-50 flex items-center gap-1.5"
             >
-              <TestTube2 className="h-3.5 w-3.5 text-sky-400" />
+              <TestTube2 className="h-3.5 w-3.5 text-bb-info" />
               Dry Run
             </button>
             <button
               onClick={() => onRunBackup({ backupModeOverride: 'differential' })}
               disabled={liveState.active || missingKey}
               title="Back up only files added or modified since the last Full snapshot (automatically runs Full if no baseline exists)"
-              className="rounded-md border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 font-semibold px-3 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5"
+              className="rounded-md border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-bb-accent font-semibold px-3 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5"
             >
-              <Layers className="h-3.5 w-3.5 text-violet-300" />
+              <Layers className="h-3.5 w-3.5 text-bb-accent" />
               Diff Backup
             </button>
             <button
               onClick={() => onRunBackup(false)}
               disabled={liveState.active || missingKey}
-              className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
+              className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               {liveState.active ? 'Running...' : 'Back Up Now'}
@@ -241,12 +241,12 @@ export const DashboardPage: React.FC<{
 
         {latestHasWarnings && latestRun && (
           <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 space-y-1">
-            <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+            <div className="text-xs font-semibold text-bb-warning flex items-center gap-1.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               Why the latest run ({latestRun.startedAt.slice(0, 19).replace('T', ' ')}) has a warning:
             </div>
             {latestRun.warnings.map((w, idx) => (
-              <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed break-words">
+              <div key={idx} className="text-[11px] text-bb-warning/90 leading-relaxed break-words">
                 • {w}
               </div>
             ))}
@@ -260,12 +260,12 @@ export const DashboardPage: React.FC<{
           {missingKey && (
             <div className="bb-card border-rose-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs">
-                <div className="font-semibold text-rose-400">Passphrase not configured</div>
+                <div className="font-semibold text-bb-danger">Passphrase not configured</div>
                 <div className="text-slate-400 mt-0.5">Set your offline master passphrase before creating encrypted backups.</div>
               </div>
               <button
                 onClick={() => onNavigate('settings')}
-                className="rounded border border-rose-500/40 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/15"
+                className="rounded border border-rose-500/40 px-2.5 py-1 text-xs font-mono text-bb-danger hover:bg-rose-500/15"
               >
                 Configure
               </button>
@@ -274,7 +274,7 @@ export const DashboardPage: React.FC<{
           {attentionTasks.length > 0 && (
             <div className="bb-card border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs min-w-0">
-                <div className="font-semibold text-amber-400">
+                <div className="font-semibold text-bb-warning">
                   {attentionTasks.length} Automatic Job(s) Need Attention
                 </div>
                 <div className="text-slate-400 mt-0.5 break-words">
@@ -283,7 +283,7 @@ export const DashboardPage: React.FC<{
               </div>
               <button
                 onClick={() => onNavigate('schedules')}
-                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-amber-300 hover:bg-amber-500/15 shrink-0"
+                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-bb-warning hover:bg-amber-500/15 shrink-0"
               >
                 Fix in Jobs
               </button>
@@ -292,14 +292,14 @@ export const DashboardPage: React.FC<{
           {lowStaging && (
             <div className="bb-card border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs">
-                <div className="font-semibold text-amber-400">
+                <div className="font-semibold text-bb-warning">
                   Staging drive low ({formatBytesUi(freeStagingBytes)} free)
                 </div>
                 <div className="text-slate-400 mt-0.5 font-mono truncate max-w-md">{data.dirs.stagingDir}</div>
               </div>
               <button
                 onClick={() => onNavigate('settings')}
-                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-amber-300 hover:bg-amber-500/15"
+                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-bb-warning hover:bg-amber-500/15"
               >
                 Change Staging
               </button>
@@ -308,12 +308,12 @@ export const DashboardPage: React.FC<{
           {hasLegacyTask && (
             <div className="bb-card border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs">
-                <div className="font-semibold text-amber-400">Legacy `GitProjectsSnapshotBackup` task detected</div>
+                <div className="font-semibold text-bb-warning">Legacy `GitProjectsSnapshotBackup` task detected</div>
                 <div className="text-slate-400 mt-0.5">Remove the old schedule so it does not run alongside Backup Bridge.</div>
               </div>
               <button
                 onClick={() => onNavigate('schedules')}
-                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-amber-300 hover:bg-amber-500/15"
+                className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-bb-warning hover:bg-amber-500/15"
               >
                 Inspect Schedules
               </button>
@@ -324,14 +324,14 @@ export const DashboardPage: React.FC<{
 
       {/* Live Run Progress Card (Visible even when triggered headlessly by Task Scheduler / systemd!) */}
       {liveState.stage === 'error' && (
-        <div role="alert" className="bb-card border-rose-500/40 p-4 text-sm text-rose-300">{liveState.message}</div>
+        <div role="alert" className="bb-card border-rose-500/40 p-4 text-sm text-bb-danger">{liveState.message}</div>
       )}
       {liveState.active && (
         <div className="bb-card border-sky-500/50 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-mono">
-              <Activity className="h-4 w-4 text-sky-400 animate-pulse" />
-              <span className="font-semibold text-sky-300 uppercase">{liveState.stage}</span>
+              <Activity className="h-4 w-4 text-bb-info animate-pulse" />
+              <span className="font-semibold text-bb-info uppercase">{liveState.stage}</span>
               {liveState.sourceGroupName && <span className="text-slate-400">· {liveState.sourceGroupName}</span>}
               <StatusBadge label={liveState.trigger ?? 'active'} tone="sky" dot={false} />
             </div>
@@ -340,7 +340,7 @@ export const DashboardPage: React.FC<{
               {onOpenLogs && (
                 <button
                   onClick={onOpenLogs}
-                  className="rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-sky-200 flex items-center gap-1"
+                  className="rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-bb-info flex items-center gap-1"
                 >
                   <Terminal className="h-3 w-3" />
                   Watch Live Log
@@ -351,7 +351,7 @@ export const DashboardPage: React.FC<{
           <div className="break-words text-sm font-mono">{liveState.message}</div>
           <div className="text-xs text-slate-400">{liveState.scheduleId ? (config.profile.schedules.find(s => s.id === liveState.scheduleId)?.name ?? liveState.scheduleId) : 'Manual or background run'}
             {liveState.startedAt && ` · Running for ${Math.max(0,Math.floor((Date.now()-Date.parse(liveState.startedAt))/60000))} min`}</div>
-          {liveState.warnings.length > 0 && <p className="text-xs text-amber-300">{liveState.warnings.at(-1)}</p>}
+          {liveState.warnings.length > 0 && <p className="text-xs text-bb-warning">{liveState.warnings.at(-1)}</p>}
         </div>
       )}
 
@@ -381,7 +381,7 @@ export const DashboardPage: React.FC<{
               Snapshots (Full &amp; Diff)
               <InfoTip text="Shows total Full baseline snapshots vs Differential snapshots. Differentials depend on their Base Full (protected automatically from retention pruning and auto-merged on restore)." />
             </span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4 text-bb-success" />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
             {fullSnapshotsCount} Full · {diffSnapshotsCount} Diff
@@ -406,7 +406,7 @@ export const DashboardPage: React.FC<{
                 tooltip={attentionTasks.map((t) => `${t.taskName}: ${t.issues.join(' ')}`).join(' | ')}
               />
             ) : (
-              <Clock className="h-4 w-4 text-sky-400" />
+              <Clock className="h-4 w-4 text-bb-info" />
             )}
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
@@ -425,7 +425,7 @@ export const DashboardPage: React.FC<{
               Staging &amp; Policy
               <InfoTip text="Temporary space available for packing and thorough restore verification, plus your active verification depth and live-changed file policy." align="right" />
             </span>
-            <HardDrive className="h-4 w-4 text-violet-400" />
+            <HardDrive className="h-4 w-4 text-bb-accent" />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">{formatBytesUi(freeStagingBytes)}</div>
           <div className="mt-1 text-[11px] text-slate-400 font-mono">
@@ -439,7 +439,7 @@ export const DashboardPage: React.FC<{
         <div className="bb-card border-amber-500/50 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-amber-300 flex items-center gap-2">
+              <div className="text-sm font-semibold text-bb-warning flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 {pendingApprovals.length} Completed Backup(s) Awaiting Live-Change Approval
               </div>
@@ -449,7 +449,7 @@ export const DashboardPage: React.FC<{
             </div>
             <button
               onClick={() => onNavigate('settings')}
-              className="text-[11px] font-mono text-sky-400 hover:text-sky-300"
+              className="text-[11px] font-mono text-bb-info hover:text-bb-info"
             >
               Change Policy →
             </button>
@@ -471,13 +471,13 @@ export const DashboardPage: React.FC<{
                       <div className="text-[11px] text-slate-400 mt-0.5">
                         Target: <span className="font-mono text-slate-300">{ap.destinationName}</span> · {ap.totalFiles.toLocaleString()} total files · {formatTimeAgo(ap.createdAt)}
                       </div>
-                      <div className="text-[11px] text-amber-200/90 mt-1">{ap.reason}</div>
+                      <div className="text-[11px] text-bb-warning/90 mt-1">{ap.reason}</div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         disabled={busy || liveState.active}
                         onClick={() => void handleApprovePending(ap.id)}
-                        className="rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
+                        className="rounded-md bg-emerald-500 hover:bg-emerald-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
                       >
                         {busy
                           ? 'Re-verifying...'
@@ -488,7 +488,7 @@ export const DashboardPage: React.FC<{
                       <button
                         disabled={busy || liveState.active}
                         onClick={() => void handleDiscardPending(ap.id, true)}
-                        className="rounded-md border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 text-xs disabled:opacity-40 flex items-center gap-1"
+                        className="rounded-md border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-bb-danger px-2.5 py-1.5 text-xs disabled:opacity-40 flex items-center gap-1"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Discard &amp; Clear
@@ -504,7 +504,7 @@ export const DashboardPage: React.FC<{
                     {ap.liveChangedFiles.length > 6 && (
                       <button
                         onClick={() => setExpandedApprovalId(expanded ? null : ap.id)}
-                        className="text-sky-400 hover:text-sky-300 pt-1 text-[10px]"
+                        className="text-bb-info hover:text-bb-info pt-1 text-[10px]"
                       >
                         {expanded ? 'Show fewer files' : `Show all ${ap.liveChangedFiles.length} live-changed files...`}
                       </button>
@@ -522,7 +522,7 @@ export const DashboardPage: React.FC<{
         <div className="bb-card border-sky-500/40 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-sky-300">
+              <div className="text-sm font-semibold text-bb-info">
                 {pendingDeliveries.length} Resumable Verified Backup(s) Ready to Finish Delivery
               </div>
               <p className="text-xs text-slate-400">
@@ -534,7 +534,7 @@ export const DashboardPage: React.FC<{
                 await window.backupBridge?.resumePendingDelivery();
                 onRefresh();
               }}
-              className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs"
+              className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs"
             >
               Resume All Pending
             </button>
@@ -552,7 +552,7 @@ export const DashboardPage: React.FC<{
                       await window.backupBridge?.resumePendingDelivery(cp.id);
                       onRefresh();
                     }}
-                    className="rounded border border-sky-500/40 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-500/15"
+                    className="rounded border border-sky-500/40 px-2 py-0.5 text-[11px] text-bb-info hover:bg-sky-500/15"
                   >
                     Resume
                   </button>
@@ -561,7 +561,7 @@ export const DashboardPage: React.FC<{
                       await window.backupBridge?.discardPendingDelivery(cp.id);
                       onRefresh();
                     }}
-                    className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400 hover:text-rose-300"
+                    className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400 hover:text-bb-danger"
                   >
                     Discard
                   </button>
@@ -611,7 +611,7 @@ export const DashboardPage: React.FC<{
             <button
               disabled={stagingBusy || liveState.active}
               onClick={() => void handleClearAllStaging()}
-              className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
+              className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-bb-danger disabled:opacity-40 flex items-center gap-1"
             >
               <Trash2 className="h-3 w-3" />
               Clear All ({measuredStaging.length})
@@ -644,7 +644,7 @@ export const DashboardPage: React.FC<{
                   <div className="text-[11px] text-slate-400 flex flex-wrap gap-2">
                     <span>Updated {formatTimeAgo(item.modifiedAt)}</span>
                     {item.sizeBytes !== undefined && (
-                      <span className="font-mono text-sky-300">
+                      <span className="font-mono text-bb-info">
                         · {formatBytesUi(item.sizeBytes)} ({(item.fileCount ?? 0).toLocaleString()} items)
                       </span>
                     )}
@@ -663,7 +663,7 @@ export const DashboardPage: React.FC<{
                   <button
                     disabled={stagingBusy || liveState.active}
                     onClick={() => void handleClearOneStaging(item)}
-                    className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-mono text-rose-300 disabled:opacity-40 flex items-center gap-1"
+                    className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-mono text-bb-danger disabled:opacity-40 flex items-center gap-1"
                   >
                     <Trash2 className="h-3 w-3" />
                     Clear
@@ -759,14 +759,14 @@ export const DashboardPage: React.FC<{
             </div>
             <button
               onClick={() => onNavigate('destinations')}
-              className="text-xs font-mono text-sky-400 hover:text-sky-300"
+              className="text-xs font-mono text-bb-info hover:text-bb-info"
             >
               Manage →
             </button>
           </div>
           {config.profile.destinations.length === 0 ? (
             <div className="bb-elevated rounded-lg p-5 text-center text-xs text-slate-400">
-              No destinations configured yet. Click <span className="font-mono text-sky-400">Manage →</span> to auto-detect Google Drive, OneDrive, iCloud, NordLocker, and External USB Drives.
+              No destinations configured yet. Click <span className="font-mono text-bb-info">Manage →</span> to auto-detect Google Drive, OneDrive, iCloud, NordLocker, and External USB Drives.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -816,7 +816,7 @@ export const DashboardPage: React.FC<{
           <h2 className="text-sm font-semibold">Recent Backup Runs (GUI & Headless OS Scheduler)</h2>
           <button
             onClick={() => onNavigate('backups')}
-            className="text-xs font-mono text-sky-400 hover:text-sky-300"
+            className="text-xs font-mono text-bb-info hover:text-bb-info"
           >
             All Backups →
           </button>
@@ -862,7 +862,7 @@ export const DashboardPage: React.FC<{
                           {r.warnings.map((w, idx) => (
                             <div
                               key={idx}
-                              className="text-[11px] text-amber-300/95 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1 break-words"
+                              className="text-[11px] text-bb-warning/95 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1 break-words"
                             >
                               ⚠ {w}
                             </div>
@@ -870,7 +870,7 @@ export const DashboardPage: React.FC<{
                         </div>
                       )}
                       {r.error && !r.summary.includes(r.error) && (
-                        <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded px-2 py-1 break-words">
+                        <div className="text-[11px] text-bb-danger bg-rose-500/10 border border-rose-500/25 rounded px-2 py-1 break-words">
                           {r.error}
                         </div>
                       )}

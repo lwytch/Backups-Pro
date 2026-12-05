@@ -144,7 +144,7 @@ export const BackupsPage: React.FC<{
                             <OsLogo os={s.os} className="h-4 w-4 shrink-0" />
                             <span className="font-mono font-semibold">{s.machineName}</span>
                             <ArrowRight className="h-3 w-3 text-slate-500" />
-                            <span className="font-medium text-sky-300">{s.sourceGroupName}</span>
+                            <span className="font-medium text-bb-info">{s.sourceGroupName}</span>
                           </div>
                           <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                             {s.originVolumeLabel ?? `vol:${s.originVolumeId}`} · {formatTimeAgo(s.createdAt)} · {s.gitRepoCount} repos
@@ -171,10 +171,10 @@ export const BackupsPage: React.FC<{
                                 key={c.id}
                                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono ${
                                   c.status === 'synced'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-bb-success'
                                     : c.status === 'offline-pending'
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                                      : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                      ? 'border-amber-500/30 bg-amber-500/10 text-bb-warning'
+                                      : 'border-rose-500/30 bg-rose-500/10 text-bb-danger'
                                 }`}
                               >
                                 <ProviderLogo type={c.destinationType} className="h-3.5 w-3.5" connected={c.status === 'synced'} />
@@ -215,7 +215,7 @@ export const BackupsPage: React.FC<{
             <>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-xs font-mono text-sky-400">{selected.sourceGroupName}</div>
+                  <div className="text-xs font-mono text-bb-info">{selected.sourceGroupName}</div>
                   <div className="text-sm font-mono font-semibold break-all mt-0.5">{selected.archiveFile}</div>
                 </div>
                 <StatusBadge
@@ -232,18 +232,18 @@ export const BackupsPage: React.FC<{
 
               {(selected.status === 'warning' || selected.status === 'partial' || (selectedRun && selectedRun.warnings.length > 0)) && (
                 <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 space-y-1">
-                  <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                  <div className="text-xs font-semibold text-bb-warning flex items-center gap-1.5">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     Warnings recorded for this backup
                   </div>
                   {selectedRun && selectedRun.warnings.length > 0 ? (
                     selectedRun.warnings.map((w, idx) => (
-                      <div key={idx} className="text-[11px] text-amber-100/90 leading-relaxed break-words">
+                      <div key={idx} className="text-[11px] text-bb-warning/90 leading-relaxed break-words">
                         • {w}
                       </div>
                     ))
                   ) : (
-                    <div className="text-[11px] text-amber-100/80">
+                    <div className="text-[11px] text-bb-warning/80">
                       Completed with warnings (check Destination Copies below or the run log for details).
                     </div>
                   )}
@@ -253,11 +253,11 @@ export const BackupsPage: React.FC<{
               <div className="bb-elevated rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-400">Backup Method</span>
-                  <span className="text-sky-300 font-semibold text-right">{formatBackupMethod(selected.format)}</span>
+                  <span className="text-bb-info font-semibold text-right">{formatBackupMethod(selected.format)}</span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-400">Backup Mode</span>
-                  <span className={selected.backupMode === 'differential' ? 'text-sky-300 font-semibold text-right' : 'text-slate-200 text-right'}>
+                  <span className={selected.backupMode === 'differential' ? 'text-bb-info font-semibold text-right' : 'text-slate-200 text-right'}>
                     {selected.backupMode === 'differential' ? 'Differential (Changed Files Only)' : 'Full Snapshot'}
                   </span>
                 </div>
@@ -273,7 +273,7 @@ export const BackupsPage: React.FC<{
                     )}
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-400">Delta Summary</span>
-                      <span className="text-sky-300 text-right">
+                      <span className="text-bb-info text-right">
                         {(selected.changedFileCount ?? selected.fileCount).toLocaleString()} changed/added · {(selected.deletedFileCount ?? 0).toLocaleString()} deleted
                       </span>
                     </div>
@@ -325,7 +325,7 @@ export const BackupsPage: React.FC<{
                 </div>
                 <div className="pt-1 border-t border-slate-800">
                   <div className="text-slate-500">{selected.format === 'restic' ? 'Scanned source tree SHA-256' : selected.format === 'plain-copy' ? 'Verified tree SHA-256' : 'Archive SHA-256'}</div>
-                  <div className="text-[10px] text-emerald-400 break-all">{selected.archiveSha256 || selected.contentSha256}</div>
+                  <div className="text-[10px] text-bb-success break-all">{selected.archiveSha256 || selected.contentSha256}</div>
                 </div>
               </div>
 
@@ -334,18 +334,18 @@ export const BackupsPage: React.FC<{
                 {selected.coverage ? <>
                   <p>{selected.coverage.sourceFileCount.toLocaleString()} source files selected · {selected.coverage.sourceDirectoryCount.toLocaleString()} folders · {selected.coverage.sourceSymlinkCount.toLocaleString()} links</p>
                   {selected.backupMode === 'differential' && <p className="text-slate-400">The delta contains changed files. Unchanged files are held in the Base Full snapshot.</p>}
-                  <p className={selected.coverage.excludedDirectoryCount || selected.coverage.excludedFileCount || selected.coverage.unreadableCount ? 'text-amber-300' : 'text-slate-400'}>
+                  <p className={selected.coverage.excludedDirectoryCount || selected.coverage.excludedFileCount || selected.coverage.unreadableCount ? 'text-bb-warning' : 'text-slate-400'}>
                     {selected.coverage.excludedDirectoryCount.toLocaleString()} folder trees excluded, including their contents · {selected.coverage.excludedFileCount.toLocaleString()} individual file/link entries excluded · {selected.coverage.unreadableCount.toLocaleString()} unreadable entries
                   </p>
                   <p className="text-slate-400">Links are recorded as links. Files behind links are included only through separately selected source folders.</p>
                   {(selected.coverage.excludeDirectories.length > 0 || selected.coverage.excludeFileNames.length > 0) && <details>
-                    <summary className="cursor-pointer text-sky-300">Exclusion rules and omitted path samples</summary>
+                    <summary className="cursor-pointer text-bb-info">Exclusion rules and omitted path samples</summary>
                     <p className="mt-2 break-words">Folder names · {selected.coverage.excludeDirectories.join(', ') || 'none'}</p>
                     <p className="break-words">Filenames · {selected.coverage.excludeFileNames.join(', ') || 'none'}</p>
                     {[...selected.coverage.excludedDirectorySamples, ...selected.coverage.excludedFileSamples].map((name) => <div key={name} className="break-all font-mono text-slate-400">{name}</div>)}
-                    {selected.coverage.excludedDirectoryCount > 0 && <p className="mt-1 text-amber-300">Excluded folder counts represent whole trees. Files inside those trees are omitted from the selected file count.</p>}
+                    {selected.coverage.excludedDirectoryCount > 0 && <p className="mt-1 text-bb-warning">Excluded folder counts represent whole trees. Files inside those trees are omitted from the selected file count.</p>}
                   </details>}
-                </> : <p className="text-amber-300">This older snapshot has no recorded coverage report. Its file count covers only the files selected by that run. Check the run log for exclusions before treating it as a complete folder copy.</p>}
+                </> : <p className="text-bb-warning">This older snapshot has no recorded coverage report. Its file count covers only the files selected by that run. Check the run log for exclusions before treating it as a complete folder copy.</p>}
               </section>
 
               <div className="space-y-2">
@@ -366,14 +366,14 @@ export const BackupsPage: React.FC<{
                       />
                     </div>
                     {c.errorMessage && (
-                      <div className="text-[11px] text-amber-300 font-mono break-words">{c.errorMessage}</div>
+                      <div className="text-[11px] text-bb-warning font-mono break-words">{c.errorMessage}</div>
                     )}
                   </div>
                 ))}
               </div>
 
               {selected.backupMode === 'differential' && (
-                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200/90 leading-relaxed">
+                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-bb-info/90 leading-relaxed">
                   {selected.format === 'plain-copy'
                     ? 'Differential plain copy: stores only files added or modified since the Base Full folder, plus a .backup-bridge-diff.json record of deleted paths.'
                     : 'Auto-merged restore: clicking Restore... automatically extracts the Base Full archive first, overlays this differential snapshot, and applies deletions.'}
@@ -383,13 +383,13 @@ export const BackupsPage: React.FC<{
               <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                 {(() => {
                   const archivePath = resolveFirstMountedArchivePath(selected);
-                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-sky-300" onClick={() => archivePath && window.backupBridge?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
+                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-bb-info" onClick={() => archivePath && window.backupBridge?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
                   return (
                     <>
                       <button
                         disabled={!archivePath}
                         onClick={() => archivePath && onVerifyArchive(archivePath)}
-                        className="flex-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center justify-center gap-1.5"
+                        className="flex-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-bb-success flex items-center justify-center gap-1.5"
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
                         Verify AEAD
@@ -397,7 +397,7 @@ export const BackupsPage: React.FC<{
                       <button
                         disabled={!archivePath}
                         onClick={() => archivePath && onStartRestore(archivePath)}
-                        className="flex-1 rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
+                        className="flex-1 rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-bb-on-accent font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Restore...
@@ -416,7 +416,7 @@ export const BackupsPage: React.FC<{
                 })()}
               </div>
               {selected.splitParts.length > 1 && (
-                <div className="flex items-center gap-1.5 text-[11px] font-mono text-sky-400">
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-bb-info">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Split across {selected.splitParts.length} volume parts
                 </div>

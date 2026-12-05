@@ -114,13 +114,13 @@ export const ProviderLogo: React.FC<{ type: DestinationType; className?: string;
 export const OsLogo: React.FC<{ os: PlatformOS; className?: string }> = ({ os, className = 'w-4 h-4' }) => {
   if (os === 'windows') {
     return (
-      <svg viewBox="0 0 16 16" fill="currentColor" className={`${className} text-sky-400`} aria-label="Windows">
+      <svg viewBox="0 0 16 16" fill="currentColor" className={`${className} text-bb-info`} aria-label="Windows">
         <path d="M1 2.5L7.3 1.6v5.9H1V2.5zm7.2-1L15 0.6v6.9H8.2V1.5zM1 8.4h6.3v5.9L1 13.4V8.4zm7.2 0H15v6.9l-6.8-.9V8.4z" />
       </svg>
     );
   }
   return (
-    <svg viewBox="0 0 16 16" fill="none" className={`${className} text-amber-400`} aria-label="Linux">
+    <svg viewBox="0 0 16 16" fill="none" className={`${className} text-bb-warning`} aria-label="Linux">
       <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.4" />
       <path d="M5 10.5L7.5 8 5 5.5M8.5 10.5h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>

@@ -617,7 +617,7 @@ export class RunLogger {
   }
 }
 
-export async function listRecentLogs(limit = 20): Promise<Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>> {
+export async function listRecentLogs(limit: number | null = 20): Promise<Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }>> {
   const dirs = resolveAppDirectories();
   if (!fs.existsSync(dirs.logsDir)) return [];
   const out: Array<{ fileName: string; filePath: string; modifiedAt: string; sizeBytes: number }> = [];
@@ -627,7 +627,8 @@ export async function listRecentLogs(limit = 20): Promise<Array<{ fileName: stri
     const stat = await fsp.stat(full);
     out.push({ fileName: name, filePath: full, modifiedAt: stat.mtime.toISOString(), sizeBytes: stat.size });
   }
-  return out.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : -1)).slice(0, limit);
+  const sorted = out.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : -1));
+  return limit === null ? sorted : sorted.slice(0, limit);
 }
 
 export async function readLogTail(logPath: string, maxLines = 200): Promise<Array<{ ts: string; level: string; message: string }>> {

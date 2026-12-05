@@ -36,13 +36,13 @@ export const HelpPage: React.FC<{
         id: 'architecture',
         title: 'Where Settings, Logs & Backups Live (Windows & Linux)',
         category: 'Basics',
-        icon: <HardDrive className="h-4 w-4 text-sky-400" />,
+        icon: <HardDrive className="h-4 w-4 text-bb-info" />,
         keywords: 'appdata xdg config profile machine catalog sqlite logs self backup repo folder',
         summary: 'All runtime state lives outside this Git repository so backing up your code folder is always safe.',
         items: [
           {
             heading: 'Split Configuration Files (Zero Secrets in Git)',
-            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention) and machine.json (machine-local folder paths, drive mounts, staging folder, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service / chmod 600 keyfile.',
+            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention) and machine.json (machine-local folder paths, drive mounts, staging folder, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service or a local keyfile with private permissions. The keyfile fallback contains a recoverable passphrase, so protect the OS account and its files.',
             code: `Current machine (${config.machine.machineName} · ${config.machine.os}):\nConfig Dir:  ${dirs.configDir}\nState Dir:   ${dirs.stateDir}\nStaging Dir: ${dirs.stagingDir}\nLogs Dir:    ${dirs.logsDir}`,
           },
           {
@@ -59,7 +59,7 @@ export const HelpPage: React.FC<{
         id: 'formats-exclusions',
         title: 'Backup Formats, Presets & Why Backup Size Is Smaller Than Disk Size',
         category: 'Backups',
-        icon: <ShieldCheck className="h-4 w-4 text-emerald-400" />,
+        icon: <ShieldCheck className="h-4 w-4 text-bb-success" />,
         keywords: 'size 6gb 20gb missing exclusions coverage file count node_modules target dist build bin venv plain copy tar zst bbx 7z differential diff full incremental baseline',
         summary: 'Understand selected files, coverage reports, backup formats, and Full vs Differential mode.',
         items: [
@@ -85,11 +85,15 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Full vs Differential & Weekly Full + Daily Differential',
-            body: 'Backup Bridge supports self-contained Full snapshots, fast Differential snapshots, and a combined Weekly Full + Daily Differential strategy:\n• Full Snapshot: Complete self-contained archive or folder — serves as a Base Full baseline.\n• Differential (Changed Files Only): Compares the live scan against the local Base Full index (state/baselines/) and packs ONLY files added or modified since the last Full snapshot, plus an encrypted `.backup-bridge-diff.json` record of deleted paths (deleted filenames are never leaked in plaintext `.manifest.json`).\n• Weekly Full + Daily Differential (in Automatic jobs): Configure ONE daily job, choose your weekly Full day (e.g. Sunday), and Backup Bridge automatically runs a complete Base Full on that day and fast Differentials on the other 6 days (with a 7-day visual preview). If your PC was powered off on the Full day, the next run automatically promotes to Full once the previous Base Full exceeds 7 days.\n• Safety & Auto-Merged Restore: Retention pruning refuses to delete any Base Full archive referenced by a kept Differential snapshot, and clicking Restore... on a Differential archive automatically extracts the Base Full first, overlays the Differential archive, applies deletions, and runs `git fsck` on the merged tree. Dashboard shows your Full vs Diff totals and Base Full age, and Backups lets you filter by Full or Differential.',
+            body: 'Backup Bridge supports self-contained Full snapshots, fast Differential snapshots, and a combined Weekly Full + Daily Differential strategy:\n• Full Snapshot: Complete self-contained archive or folder — serves as a Base Full baseline.\n• Differential (Changed Files Only): Compares the live scan against the local Base Full index (state/baselines/) and packs added or modified files plus a `.backup-bridge-diff.json` deletion record. Archive payloads encrypt this record. Plain differential folders store it as readable metadata.\n• Weekly Full + Daily Differential (in Automatic jobs): Configure ONE daily job, choose your weekly Full day (e.g. Sunday), and Backup Bridge automatically runs a complete Base Full on that day and fast Differentials on the other 6 days (with a 7-day visual preview). If your PC was powered off on the Full day, the next run automatically promotes to Full once the previous Base Full exceeds 7 days.\n• Safety & Auto-Merged Restore: Retention pruning refuses to delete any Base Full archive referenced by a kept Differential snapshot, and clicking Restore... on a Differential archive automatically extracts the Base Full first, overlays the Differential archive, applies deletions, and runs `git fsck` on the merged tree. Dashboard shows your Full vs Diff totals and Base Full age, and Backups lets you filter by Full or Differential.',
+          },
+          {
+            heading: 'Recovering Plain Differential Folders',
+            body: 'A plain differential folder contains changed files and readable deletion metadata. Keep its Base Full folder. The Backups action opens the saved folder, while the archive Restore Wizard handles encrypted archive chains. To recover a plain differential, copy the Base Full into a new recovery folder, overlay the changed files and apply the recorded deletions to that recovery folder. Verify the result before using it. Original source folders are valuable working data.',
           },
           {
             heading: 'Verification Modes (Balanced vs Thorough / Paranoid)',
-            body: 'Balanced mode verifies the full AEAD cryptographic stream on every run and performs a full extract + hash + git fsck check every 7 days. Thorough/Paranoid mode extracts the archive into staging, verifies every restored file SHA-256, and runs git fsck on every single repository on every run. Note: Thorough extraction requires ~2x source size of free space on your Staging drive.',
+            body: 'Native AEAD archives authenticate their encrypted stream. Balanced mode periodically performs a full restore check using the configured interval, initially 7 days. Thorough/Paranoid and Differential archive runs require deeper checks. Plain copies hash the copied tree before publication. Restic entries record snapshot metadata checks separately. The engine checks staging space before packing and again before extraction. Space needs depend on the format, compression, verification depth and any existing staging data.',
           },
         ],
       },
@@ -97,7 +101,7 @@ export const HelpPage: React.FC<{
         id: 'verification-resume',
         title: 'Verification, Open IDEs / GitHub Desktop & Resuming Halfway Jobs',
         category: 'Reliability',
-        icon: <RotateCcw className="h-4 w-4 text-violet-400" />,
+        icon: <RotateCcw className="h-4 w-4 text-bb-accent" />,
         keywords: 'failed verification git fsck ide github desktop lock timeout resume halfway interrupted health unpushed dirty working tree',
         summary: 'Why verification fails when files change mid-run, what Git Health checks, how telemetry pinpoints exact repos, and how interrupted jobs recover.',
         items: [
@@ -127,7 +131,7 @@ export const HelpPage: React.FC<{
         id: 'multi-machine-sync',
         title: 'Multi-Machine Config Sync & Fleet Status (Windows + Linux)',
         category: 'Multi-Machine',
-        icon: <Server className="h-4 w-4 text-sky-400" />,
+        icon: <Server className="h-4 w-4 text-bb-info" />,
         keywords: 'sync fleet 2 windows linux multiple machines github private config repo merge schedule status',
         summary: 'Sync settings cleanly across any number of Windows and Linux machines and monitor every machine’s backups & automatic jobs from one panel.',
         items: [
@@ -145,21 +149,21 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Channel A (Drive/Cloud Vault) vs Channel B (Private Config Git Repo)',
-            body: 'Channel A automatically writes encrypted `_config/*.bbcfg` revisions (last 5) alongside backups on every cloud/USB destination for offline recovery without GitHub. Channel B adds instant cross-machine sync and live multi-machine fleet/schedule visibility even across machines that do not share the same cloud drive.',
+            body: 'Channel A writes encrypted `_config/*.bbcfg` revisions alongside delivered encrypted archives when destination vault sync is enabled. The initial retention is 5 revisions. Channel B shares configuration and fleet status through a separate private Git repo. Remote status is last-known information from the latest successful sync. Inspect each machine heartbeat time before relying on its job status. Plain folder copies alone do not create an encrypted destination config vault.',
           },
         ],
       },
       {
         id: 'cloud-security',
-        title: 'Cloud Connections, Encryption, Dropbox & Zero-OAuth Guarantee',
+        title: 'Cloud Connections, Encryption & Credentials',
         category: 'Cloud & Privacy',
-        icon: <Cloud className="h-4 w-4 text-emerald-400" />,
+        icon: <Cloud className="h-4 w-4 text-bb-success" />,
         keywords: 'cloud encryption tls oauth secrets dropbox google drive onedrive icloud nordlocker linux windows',
         summary: 'How Backup Bridge protects your backups in transit and at rest on both Windows and Linux without storing OAuth tokens.',
         items: [
           {
-            heading: 'Zero Secrets or OAuth Tokens Leave Your Machine',
-            body: 'For standard Local -> Cloud backups (Google Drive, OneDrive Personal/Business, Dropbox, iCloud Drive, NordLocker), Backup Bridge stores ZERO OAuth tokens, ZERO cloud passwords, and makes ZERO direct cloud API calls. It writes client-side encrypted `.bbx` archives into your already-signed-in local sync folder, and your official desktop sync client uploads those already-encrypted files over HTTPS/TLS. Cloud providers only see random ciphertext and a filename-free `.manifest.json`.',
+            heading: 'Who Handles Cloud Credentials?',
+            body: 'For a destination using a desktop sync folder, Backup Bridge writes an encrypted archive and the configured sync client transfers it. That client manages cloud authentication. Opt-in Cloud Pull uses rclone and its separate local configuration. Clients use credentials or OAuth tokens to authenticate with their intended provider. Backup Bridge does not include the master passphrase or rclone.conf in its config vault. Source files can themselves contain secrets, so choose encrypted archives when confidentiality is required. Plain file copies are readable on the destination. Destination manifests expose archive, machine/group, timestamp, size and verification metadata while omitting source filenames and local paths.',
           },
           {
             heading: 'Windows vs Linux Cloud Connections',
@@ -167,7 +171,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Are Connections to Cloud Services Properly Encrypted?',
-            body: 'YES — with TWO independent layers of encryption:\n1. End-to-End Client-Side Encryption (at rest & before upload): Backup Bridge encrypts archives locally using scrypt + AES-256-GCM (`.tar.zst.bbx` / `.7z.bbx`) BEFORE files ever enter a cloud folder. Even if a cloud account is compromised, attackers only see authenticated ciphertext.\n2. Transport Encryption (in transit): Desktop sync clients, `git` over SSH/HTTPS, and `rclone` (when explicitly enabled) all communicate exclusively over TLS/HTTPS or SSH.',
+            body: 'Native .bbx archives use authenticated AES-256-GCM encryption before delivery, and the encrypted config vault uses the same envelope design. Transport protection depends on the configured client, mount or rclone backend. Use HTTPS/TLS or SSH where available and verify third-party mount settings. A plain local/NAS file copy provides no content encryption through Backup Bridge. A cloud pull downloads readable provider files onto the selected destination unless the remote uses its own encryption scheme.',
           },
         ],
       },
@@ -175,7 +179,7 @@ export const HelpPage: React.FC<{
         id: 'rclone-restic-security',
         title: 'rclone & restic Security Model, Visibility, Updates & Cloud-to-Local Pull',
         category: 'Security',
-        icon: <ShieldAlert className="h-4 w-4 text-amber-400" />,
+        icon: <ShieldAlert className="h-4 w-4 text-bb-warning" />,
         keywords: 'rclone restic breach extract exfiltrate disable audit log updates cloud pull c drive sync winget update install',
         summary: 'How to lock down rclone/restic, audit every command on the dedicated Cloud Pull page, and update optional tools in one click.',
         items: [
@@ -201,7 +205,7 @@ export const HelpPage: React.FC<{
         id: 'schedules-notifications',
         title: 'Automatic Jobs, System Tray & Windows / Linux Toast Notifications',
         category: 'Automation',
-        icon: <CalendarClock className="h-4 w-4 text-sky-400" />,
+        icon: <CalendarClock className="h-4 w-4 text-bb-info" />,
         keywords: 'schedule task scheduler systemd cron tray startup login toast notification popup checkbox command prompt cmd silent hidden trace live log override attention ready weekly full daily diff',
         summary: 'Set up silent background schedules (including Weekly Full + Daily Diff), verify OS task sync, understand Attention badges, and configure OS popups.',
         items: [
@@ -216,10 +220,40 @@ export const HelpPage: React.FC<{
         ],
       },
       {
+        id: 'interface-logs-palette',
+        title: 'Theme, Software Status, Full Log History & Command Palette',
+        category: 'Using the App',
+        icon: <BookOpen className="h-4 w-4 text-bb-info" />,
+        keywords: 'night light dark theme software node runtime versions green disabled terminal history logs earlier command palette ctrl k keyboard',
+        summary: 'Read consistent software status, browse a complete saved log, and reach current panels and actions.',
+        items: [
+          {
+            heading: 'Light and Dark Appearance',
+            body: 'Use the Sun/Moon button in the header or Switch Theme in the command palette. The choice applies to navigation, panels, forms, tooltips and logs, and is saved locally for the next desktop launch.',
+          },
+          {
+            heading: 'Machine and Software Status',
+            body: 'The lower-left pane displays versions consistently. Desktop Node is embedded in Electron. Backup Node is the standalone runtime used by backup workers and scheduled CLI jobs. Ready is green, Disabled is amber, and Unavailable is red. An installed rclone/restic version can be shown while its data operations are disabled. Open Software & security to inspect tool paths, permissions, release checks and supported update actions. Version checks run locally, while upstream update checks contact the allowlisted release services.',
+          },
+          {
+            heading: 'Reading the Entire Saved Log',
+            body: 'Open Terminal Output & Structured Logs and select a file or Follow latest run. The drawer starts with a recent page. Load earlier entries retrieves older pages until Beginning of file appears. New output is appended without replacing history already loaded. Follow latest output returns to the live end. Open full log opens the saved file through your operating system. The file selector lists all retained local log files, and Details expands structured data on entries that have it. Logs can contain private filenames and paths, so review them before sharing.',
+          },
+          {
+            heading: 'Command Palette',
+            body: 'Press Ctrl+K to open the palette, type to filter, use Up/Down to choose a command, Enter to run it, or Escape to close. Its panel shortcuts use the same navigation list as the sidebar. Actions include default, Full and Differential backups, force snapshot, selection preview, pending delivery resume, refresh, log history and theme switching. Backup commands are disabled while another backup or preview is active. A resume action requires pending deliveries.',
+          },
+          {
+            heading: 'Preparing a Future Public Release',
+            body: 'Repository visibility is managed on GitHub. Publishing requires a separate deliberate decision. Review tracked files, reachable Git history, dependency advisories and the exported artifact for personal information and credentials. The local hygiene gate checks common secret patterns and agent documentation parity. A clean pattern scan does not certify application security. Runtime settings, credentials, catalogs and logs belong in AppData/XDG outside the application source repo.',
+          },
+        ],
+      },
+      {
         id: 'recovery-cli',
         title: 'Emergency Offline Recovery & Headless CLI Commands',
         category: 'Recovery',
-        icon: <KeyRound className="h-4 w-4 text-emerald-400" />,
+        icon: <KeyRound className="h-4 w-4 text-bb-success" />,
         keywords: 'restore decrypt bbx bbcfg offline recovery kit cli commands doctor',
         summary: 'Restore a full snapshot or single repo safely — even on a clean machine without Backup Bridge installed.',
         items: [
@@ -251,7 +285,7 @@ export const HelpPage: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
-            <BookOpen className="h-5 w-5 text-sky-400" />
+            <BookOpen className="h-5 w-5 text-bb-info" />
             Help &amp; Architecture Guide
           </h1>
           <p className="text-xs text-slate-400">
@@ -278,7 +312,7 @@ export const HelpPage: React.FC<{
             onClick={() => setSelectedCategory(cat)}
             className={`rounded-full px-3 py-1 text-xs font-mono border transition-colors ${
               selectedCategory === cat
-                ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                ? 'border-sky-500/50 bg-sky-500/15 text-bb-info'
                 : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -311,10 +345,10 @@ export const HelpPage: React.FC<{
               <div className="space-y-3 pt-1">
                 {section.items.map((item, idx) => (
                   <div key={idx} className="bb-elevated rounded-lg p-3.5 space-y-1.5">
-                    <h3 className="text-xs font-semibold text-sky-300">{item.heading}</h3>
+                    <h3 className="text-xs font-semibold text-bb-info">{item.heading}</h3>
                     <p className="text-xs text-slate-300 whitespace-pre-line leading-relaxed">{item.body}</p>
                     {item.code && (
-                      <pre className="mt-2 rounded bg-slate-950/80 border border-slate-800 p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto">
+                      <pre className="mt-2 rounded bg-slate-950/80 border border-slate-800 p-2.5 text-[11px] font-mono text-bb-success overflow-x-auto">
                         {item.code}
                       </pre>
                     )}

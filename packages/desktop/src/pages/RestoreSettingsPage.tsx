@@ -217,13 +217,13 @@ export const RestoreSettingsPage: React.FC<{
         <div className="flex rounded-lg border border-slate-800 p-0.5 bg-slate-900/70 text-xs font-mono">
           <button
             onClick={() => setSubTab('settings')}
-            className={`px-3 py-1 rounded-md ${subTab === 'settings' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'}`}
+            className={`px-3 py-1 rounded-md ${subTab === 'settings' ? 'bg-sky-500 text-bb-on-accent font-semibold' : 'text-slate-400'}`}
           >
             Security & Vault
           </button>
           <button
             onClick={() => setSubTab('restore')}
-            className={`px-3 py-1 rounded-md ${subTab === 'restore' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'}`}
+            className={`px-3 py-1 rounded-md ${subTab === 'restore' ? 'bg-sky-500 text-bb-on-accent font-semibold' : 'text-slate-400'}`}
           >
             Restore Wizard
           </button>
@@ -233,7 +233,7 @@ export const RestoreSettingsPage: React.FC<{
       {subTab === 'restore' ? (
         <div className="bb-card p-5 space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <RotateCcw className="h-4 w-4 text-sky-400" />
+            <RotateCcw className="h-4 w-4 text-bb-info" />
             Safe Verified Restore (.tar.zst.bbx, .7z.bbx, .7z, Legacy .tar.aes)
           </div>
           <p className="text-xs text-slate-400">
@@ -302,7 +302,7 @@ export const RestoreSettingsPage: React.FC<{
             <button
               onClick={() => void runRestore()}
               disabled={!archivePath || !restoreDest || restoring}
-              className="rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 text-xs disabled:opacity-40"
+              className="rounded bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-4 py-1.5 text-xs disabled:opacity-40"
             >
               {restoring ? 'Decrypting & Verifying...' : 'Decrypt, Verify & Restore'}
             </button>
@@ -330,7 +330,7 @@ export const RestoreSettingsPage: React.FC<{
           <div className="bb-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-emerald-400" />
+                <KeyRound className="h-4 w-4 text-bb-success" />
                 <h2 className="text-sm font-semibold">Master Encryption Key</h2>
               </div>
               <StatusBadge
@@ -358,7 +358,7 @@ export const RestoreSettingsPage: React.FC<{
               />
               {strength && (
                 <div className="text-[11px] font-mono flex items-center justify-between">
-                  <span className={strength.valid ? 'text-emerald-400' : 'text-rose-400'}>
+                  <span className={strength.valid ? 'text-bb-success' : 'text-bb-danger'}>
                     Strength: {strength.label}
                   </span>
                   <span className="text-slate-500">{strength.feedback[0] ?? 'Strong key ✓'}</span>
@@ -369,7 +369,7 @@ export const RestoreSettingsPage: React.FC<{
               <button
                 onClick={() => void savePass()}
                 disabled={!pass1 || pass1 !== pass2}
-                className="rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
+                className="rounded bg-emerald-500 hover:bg-emerald-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs disabled:opacity-40"
               >
                 Save Passphrase
               </button>
@@ -378,7 +378,7 @@ export const RestoreSettingsPage: React.FC<{
                 disabled={!passStatus.configured}
                 className="rounded border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 disabled:opacity-40 flex items-center gap-1"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+                <ShieldCheck className="h-3.5 w-3.5 text-bb-info" />
                 Offline Recovery Kit
               </button>
             </div>
@@ -392,7 +392,7 @@ export const RestoreSettingsPage: React.FC<{
           {/* Staging Drive, Machine Identity & Verification Depth */}
           <div className="bb-card p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-violet-400" />
+              <HardDrive className="h-4 w-4 text-bb-accent" />
               <h2 className="text-sm font-semibold">Machine Identity, Staging & Alerts</h2>
             </div>
 
@@ -536,7 +536,7 @@ export const RestoreSettingsPage: React.FC<{
           <div className="bb-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Lock className="h-4 w-4 text-sky-400" />
+                <Lock className="h-4 w-4 text-bb-info" />
                 <h2 className="text-sm font-semibold">Channel A — Drive/Cloud Config Vault (.bbcfg)</h2>
               </div>
               <StatusBadge label={config.profile.configSync.syncToDestinations ? 'AUTO-SYNC ON' : 'OFF'} tone="sky" />
@@ -548,7 +548,7 @@ export const RestoreSettingsPage: React.FC<{
               onClick={() => void browseVaultFolder()}
               className="rounded border border-slate-700 px-3 py-1.5 text-xs font-mono hover:bg-slate-800 flex items-center gap-1.5"
             >
-              <FolderSearch className="h-3.5 w-3.5 text-sky-400" />
+              <FolderSearch className="h-3.5 w-3.5 text-bb-info" />
               Browse Cloud / External Drive for `.bbcfg` Revisions
             </button>
             {vaultRevisions.length > 0 && (
@@ -561,7 +561,7 @@ export const RestoreSettingsPage: React.FC<{
                     </div>
                     <button
                       onClick={() => void restoreFromVault(r.filePath)}
-                      className="rounded border border-sky-500/40 px-2 py-0.5 text-sky-300 hover:bg-sky-500/15 shrink-0"
+                      className="rounded border border-sky-500/40 px-2 py-0.5 text-bb-info hover:bg-sky-500/15 shrink-0"
                     >
                       Restore
                     </button>
@@ -575,7 +575,7 @@ export const RestoreSettingsPage: React.FC<{
           <div className="bb-card p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <GitPullRequest className="h-4 w-4 text-emerald-400" />
+                <GitPullRequest className="h-4 w-4 text-bb-success" />
                 <h2 className="text-sm font-semibold">Channel B — Private Config Git Repo</h2>
               </div>
               <div className="flex items-center gap-2">
@@ -638,7 +638,7 @@ export const RestoreSettingsPage: React.FC<{
                 <button
                   onClick={() => void saveGitRemoteUrl()}
                   disabled={gitSyncBusy}
-                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-mono text-sky-300 shrink-0"
+                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-mono text-bb-info shrink-0"
                 >
                   Save URL
                 </button>
@@ -648,14 +648,14 @@ export const RestoreSettingsPage: React.FC<{
               <button
                 disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled || !gitRemoteInput.trim()}
                 onClick={() => void runGitConfigSync('push')}
-                className="rounded border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1.5"
+                className="rounded border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-bb-success flex items-center gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5" /> {gitSyncBusy ? 'Syncing...' : 'Encrypt & Push'}
               </button>
               <button
                 disabled={gitSyncBusy || !config.profile.configSync.gitRepo.enabled || !gitRemoteInput.trim()}
                 onClick={() => void runGitConfigSync('pull', true)}
-                className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1.5"
+                className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-bb-info flex items-center gap-1.5"
               >
                 <Download className="h-3.5 w-3.5" /> Pull &amp; Decrypt
               </button>
@@ -669,10 +669,10 @@ export const RestoreSettingsPage: React.FC<{
               <div
                 className={`rounded border px-2.5 py-2 text-[11px] font-mono break-words ${
                   gitSyncFeedback.tone === 'success'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-bb-success'
                     : gitSyncFeedback.tone === 'error'
-                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                      : 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                      ? 'border-rose-500/40 bg-rose-500/10 text-bb-danger'
+                      : 'border-sky-500/35 bg-sky-500/10 text-bb-info'
                 }`}
               >
                 <span className="text-slate-400 mr-1.5">[{gitSyncFeedback.at}]</span>

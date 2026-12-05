@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- Applied light/dark colors to the full desktop, including navigation, fields, status text, tooltips and logs, and saved the appearance choice locally. Removed the header version badge and standardized sidebar software versions, availability and optional-tool permissions.
+- Added complete retained-log selection and byte-cursor history paging, preserving loaded entries during live appends. Updated palette navigation/actions, keyboard selection, disabled states and Help accuracy.
+
 - Replaced the hidden inherited exclusion checkbox with shared File selection controls for manual groups and automatic jobs. Jobs can inherit, copy all files, use development exclusions, or use custom rules. Effective source/destination summaries and engine-backed previews include unsaved job settings. Added manual/scheduled selection and actual-copy parity checks.
 - Job editors now retain the persisted settings after Save & apply, so saved updates clear the unsaved marker. Previewing an unchanged job preserves its saved state.
 

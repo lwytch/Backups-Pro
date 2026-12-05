@@ -230,7 +230,7 @@ export const SourcesPage: React.FC<{
       {/* Page Title */}
       <div>
         <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
-          <FolderGit2 className="h-5 w-5 text-sky-400" />
+          <FolderGit2 className="h-5 w-5 text-bb-info" />
           Sources &amp; Read-Only Git Health
         </h1>
         <p className="text-xs text-slate-400 mt-0.5">
@@ -282,7 +282,7 @@ export const SourcesPage: React.FC<{
           <button
             onClick={() => void addSourceGroup()}
             disabled={!newGroupName.trim()}
-            className="rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
+            className="rounded-md bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-bb-on-accent font-semibold px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Source Group
@@ -306,7 +306,7 @@ export const SourcesPage: React.FC<{
                       onChange={(e) => void changeGroup(group.id, { enabled: e.target.checked })}
                       title="Enable or pause this source group"
                     />
-                    <FolderGit2 className="h-4 w-4 text-sky-400 shrink-0" />
+                    <FolderGit2 className="h-4 w-4 text-bb-info shrink-0" />
                     <span className={`text-sm font-semibold truncate ${group.enabled ? '' : 'line-through text-slate-500'}`}>
                       {group.name}
                     </span>
@@ -330,7 +330,7 @@ export const SourcesPage: React.FC<{
                 {config.profile.sourceGroups.length > 1 && (
                   <button
                     onClick={() => void deleteGroup(group.id)}
-                    className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 shrink-0"
+                    className="p-1.5 rounded text-slate-500 hover:text-bb-danger hover:bg-rose-500/10 shrink-0"
                     title="Delete source group"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -445,12 +445,12 @@ export const SourcesPage: React.FC<{
                 )}
 
                 {group.format === 'plain-copy' && (
-                  <p className="text-[11px] text-amber-300/95 leading-relaxed">
+                  <p className="text-[11px] text-bb-warning/95 leading-relaxed">
                     Writes a dated, readable folder directly onto Local, USB, or NAS storage (blocked on cloud sync drives). Files are 100% SHA-256 verified before publishing and interrupted runs resume cleanly.
                   </p>
                 )}
                 {group.format === 'restic' && !config.profile.toolSecurity.allowRestic && (
-                  <p className="text-[11px] text-amber-300 leading-relaxed">
+                  <p className="text-[11px] text-bb-warning leading-relaxed">
                     Restic is locked OFF in Software &amp; Security. Enable &quot;Allow restic&quot; there before running this group.
                   </p>
                 )}
@@ -464,7 +464,7 @@ export const SourcesPage: React.FC<{
                 previewing={previewGroup === group.id}
                 disabled={liveActive || !group.enabled || boundPaths.length === 0 || Boolean(previewGroup)}
               />
-              {previewErrors[group.id] && <p role="alert" className="text-xs text-rose-300">{previewErrors[group.id]}</p>}
+              {previewErrors[group.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[group.id]}</p>}
               {previews[group.id] && <BackupPreview result={previews[group.id]!} />}
 
               {/* Multi-Select Destinations */}
@@ -571,7 +571,7 @@ export const SourcesPage: React.FC<{
                       <span className="truncate">{p}</span>
                       <button
                         onClick={() => void removeFolderFromGroup(group.id, p)}
-                        className="text-slate-500 hover:text-rose-400 shrink-0"
+                        className="text-slate-500 hover:text-bb-danger shrink-0"
                         title="Unbind path"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -585,7 +585,7 @@ export const SourcesPage: React.FC<{
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   onClick={() => void addFolderToGroup(group.id)}
-                  className="flex-1 rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 px-2.5 text-xs font-mono text-slate-300 hover:text-sky-300 flex items-center justify-center gap-1.5"
+                  className="flex-1 rounded-md border border-dashed border-slate-700 hover:border-sky-500/60 py-1.5 px-2.5 text-xs font-mono text-slate-300 hover:text-bb-info flex items-center justify-center gap-1.5"
                 >
                   <FolderPlus className="h-3.5 w-3.5" />
                   Add Folder
@@ -595,7 +595,7 @@ export const SourcesPage: React.FC<{
                     <button
                       disabled={liveActive || !group.enabled || boundPaths.length === 0}
                       onClick={() => onRunGroup(group.id, 'full')}
-                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-sky-300 flex items-center gap-1"
+                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-bb-info flex items-center gap-1"
                       title="Run a complete Full backup of this group right now"
                     >
                       <Play className="h-3 w-3 fill-current" />
@@ -605,7 +605,7 @@ export const SourcesPage: React.FC<{
                       <button
                         disabled={liveActive || !group.enabled || boundPaths.length === 0}
                         onClick={() => onRunGroup(group.id, 'differential')}
-                        className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-emerald-300 flex items-center gap-1"
+                        className="rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-2.5 py-1.5 text-xs font-mono text-bb-success flex items-center gap-1"
                         title="Back up only files added or modified since this group's last Full snapshot"
                       >
                         <Play className="h-3 w-3 fill-current" />
@@ -652,7 +652,7 @@ export const SourcesPage: React.FC<{
                   className="bb-elevated rounded-md px-2.5 py-1.5 text-xs font-mono hover:border-sky-500/50 flex items-center gap-1.5"
                   title={`Add ${sf.fullPath} to ${config.profile.sourceGroups[0]?.name ?? 'first group'}`}
                 >
-                  <FolderPlus className="h-3.5 w-3.5 text-sky-400" />
+                  <FolderPlus className="h-3.5 w-3.5 text-bb-info" />
                   {sf.name}
                 </button>
               ))}
@@ -687,7 +687,7 @@ export const SourcesPage: React.FC<{
               onClick={() => void scanRepos(true)}
               disabled={scanning}
               title="Deep integrity scan: runs the fast scan PLUS `git fsck` on every repository to verify .git object integrity on disk"
-              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5"
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-bb-success hover:bg-emerald-500/20 flex items-center gap-1.5"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               Scan + git fsck
@@ -698,25 +698,25 @@ export const SourcesPage: React.FC<{
         {/* Clear Plain-English Explanation of Git Health */}
         <div className="bb-elevated rounded-lg p-3 text-[11px] text-slate-300 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="flex items-start gap-2">
-            <Info className="h-3.5 w-3.5 text-sky-400 shrink-0 mt-0.5" />
+            <Info className="h-3.5 w-3.5 text-bb-info shrink-0 mt-0.5" />
             <div>
               <strong className="text-slate-100">Working Tree:</strong> Uncommitted edits or new untracked files (backed up normally, but active IDE saves can trigger live-change checks).
             </div>
           </div>
           <div className="flex items-start gap-2">
-            <Info className="h-3.5 w-3.5 text-violet-400 shrink-0 mt-0.5" />
+            <Info className="h-3.5 w-3.5 text-bb-accent shrink-0 mt-0.5" />
             <div>
               <strong className="text-slate-100">Unpushed:</strong> Local commits not yet pushed to GitHub/remote — these exist <em>only</em> on this PC until backed up or pushed.
             </div>
           </div>
           <div className="flex items-start gap-2">
-            <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <Lock className="h-3.5 w-3.5 text-bb-warning shrink-0 mt-0.5" />
             <div>
               <strong className="text-slate-100">Git Lock / Safety:</strong> Detects active <code>.git/index.lock</code> or in-progress merges/rebases so backups never snapshot a half-finished Git operation.
             </div>
           </div>
           <div className="flex items-start gap-2">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+            <ShieldCheck className="h-3.5 w-3.5 text-bb-success shrink-0 mt-0.5" />
             <div>
               <strong className="text-slate-100">fsck Integrity:</strong> Runs <code>git fsck</code> to verify every Git commit and object file inside <code>.git</code> is uncorrupted on disk.
             </div>
@@ -770,7 +770,7 @@ export const SourcesPage: React.FC<{
                         <div className="font-mono font-semibold">{r.repoName}</div>
                         <div className="text-[10px] font-mono text-slate-500 truncate max-w-xs">{r.repoPath}</div>
                       </td>
-                      <td className="py-2 pr-3 font-mono text-sky-300 whitespace-nowrap">
+                      <td className="py-2 pr-3 font-mono text-bb-info whitespace-nowrap">
                         <span className="inline-flex items-center gap-1">
                           <GitBranch className="h-3 w-3" />
                           {r.branch}
@@ -792,19 +792,19 @@ export const SourcesPage: React.FC<{
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {hasLock ? (
-                          <span className="inline-flex items-center gap-1 text-amber-400">
+                          <span className="inline-flex items-center gap-1 text-bb-warning">
                             <Lock className="h-3 w-3" />
                             {[...r.activeLocks, ...r.inProgressOps].join(', ')}
                           </span>
                         ) : (
-                          <span className="text-emerald-400">safe</span>
+                          <span className="text-bb-success">safe</span>
                         )}
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {r.fsckStatus === 'ok' ? (
                           <StatusBadge label="OK" tone="emerald" dot={false} />
                         ) : r.fsckStatus === 'damaged' ? (
-                          <span className="inline-flex items-center gap-1 text-rose-400">
+                          <span className="inline-flex items-center gap-1 text-bb-danger">
                             <AlertTriangle className="h-3 w-3" /> damaged
                           </span>
                         ) : (

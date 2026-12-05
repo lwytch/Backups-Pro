@@ -28,7 +28,7 @@ export function BackupPreview({ result }: { result: BackupExecutionResult }) {
           <p
             className={
               group.excludedDirCount || group.excludedFileCount || group.unreadableCount
-                ? 'text-amber-300'
+                ? 'text-bb-warning'
                 : 'text-slate-400'
             }
           >
@@ -46,7 +46,7 @@ export function BackupPreview({ result }: { result: BackupExecutionResult }) {
             </>
           )}
           {group.excludedSampleDirs.length > 0 && (
-            <p className="break-words text-amber-300">
+            <p className="break-words text-bb-warning">
               Omitted trees · {group.excludedSampleDirs.join(', ')}
             </p>
           )}
@@ -57,7 +57,7 @@ export function BackupPreview({ result }: { result: BackupExecutionResult }) {
             </p>
           )}
           {group.destinations.map((destination) => (
-            <p key={destination.id} className={destination.available ? 'text-slate-300' : 'text-amber-300'}>
+            <p key={destination.id} className={destination.available ? 'text-slate-300' : 'text-bb-warning'}>
               {destination.name} · {destination.available ? 'Ready' : destination.reason || 'Offline'}
             </p>
           ))}

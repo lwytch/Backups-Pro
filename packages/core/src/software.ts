@@ -74,6 +74,17 @@ function versionParts(version: string): number[] {
   return (version.match(/\d+/g) ?? []).map(Number);
 }
 
+export async function readSoftwareVersion(id: SoftwareId, executable: string | null): Promise<string | null> {
+  if (!executable) return null;
+  const args = id === 'sevenZip' ? ['i'] : id === 'git' ? ['--version'] : ['version'];
+  try {
+    const { stdout } = await execFileAsync(executable, args, { timeout: 5000 });
+    return stdout.match(/(?:version\s+|rclone v|restic |7-Zip(?: \(\w+\))?\s+)(\d+\.\d+(?:\.\d+)*(?:\.windows\.\d+)?)/i)?.[1] ?? 'Detected';
+  } catch {
+    return null;
+  }
+}
+
 async function hasWinget(): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   try {
@@ -114,12 +125,7 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
         installed: null,
       };
       if (executable) {
-        const args = id === 'sevenZip' ? ['i'] : id === 'git' ? ['--version'] : ['version'];
-        const { stdout } = await execFileAsync(executable, args, { timeout: 5000 }).catch(() => ({ stdout: '' }));
-        result.installed =
-          stdout.match(
-            /(?:version\s+|rclone v|restic |7-Zip(?: \(\w+\))?\s+)(\d+\.\d+(?:\.\d+)*(?:\.windows\.\d+)?)/i,
-          )?.[1] ?? 'Detected';
+        result.installed = await readSoftwareVersion(id, executable);
       }
 
       if (process.platform === 'win32') {

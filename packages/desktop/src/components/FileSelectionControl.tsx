@@ -90,7 +90,7 @@ export function FileSelectionControl({
       </p>
       {value.mode === 'development' && (
         <details>
-          <summary className="cursor-pointer text-sky-300">Standard development exclusions</summary>
+          <summary className="cursor-pointer text-bb-info">Standard development exclusions</summary>
           <p className="mt-1 break-words text-slate-400">
             Folder names · {defaults.directories.join(', ') || 'none'}
           </p>
@@ -140,7 +140,7 @@ export function FileSelectionControl({
         </div>
       )}
       {(saveError || issues.length > 0) && (
-        <p role="alert" className="text-rose-300">
+        <p role="alert" className="text-bb-danger">
           {saveError || issues.join(' ')}
         </p>
       )}
@@ -150,7 +150,7 @@ export function FileSelectionControl({
       </p>
       <button
         type="button"
-        className="rounded-md border border-sky-500/40 px-3 py-1.5 text-sky-300 hover:bg-sky-500/10 disabled:opacity-40"
+        className="rounded-md border border-sky-500/40 px-3 py-1.5 text-bb-info hover:bg-sky-500/10 disabled:opacity-40"
         onMouseDown={(event) => event.preventDefault()}
         disabled={disabled || previewing || issues.length > 0}
         onClick={() => void onPreview(draft)}

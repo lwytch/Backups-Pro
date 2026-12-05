@@ -10,6 +10,8 @@ import type {
   FleetMachineStatus,
   GitRepoHealth,
   LiveRunState,
+  LogPage,
+  LogPageOptions,
   PassphraseStatus,
   PassphraseStrength,
   PendingApprovalRecord,
@@ -44,6 +46,8 @@ export interface BootstrapPayload {
     resticBin: string | null;
     rcloneBin: string | null;
     nodeVersion: string;
+    backupNodeVersion: string | null;
+    software: SoftwareStatus[];
   };
 }
 
@@ -108,6 +112,8 @@ export interface BackupBridgeApi {
   approvePending: (approvalId: string) => Promise<{ ok: boolean; message: string; snapshot: SnapshotRecord; warnings: string[] }>;
   discardPending: (approvalId: string, clearStaging?: boolean) => Promise<{ ok: boolean; message: string }>;
   readLog: (logPath: string) => Promise<Array<{ ts: string; level: string; message: string }>>;
+  listLogs: () => Promise<BootstrapPayload['recentLogs']>;
+  readLogPage: (logPath: string, options?: LogPageOptions) => Promise<LogPage>;
   openPath: (targetPath: string) => Promise<void>;
   onLiveState: (cb: (state: LiveRunState) => void) => () => void;
   onToast: (cb: (toast: { title: string; body: string; severity: string; ts: string }) => void) => () => void;

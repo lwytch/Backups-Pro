@@ -52,9 +52,12 @@ import {
   listRecentLogs,
   loadAppConfig,
   loadMasterPassphrase,
+  readSoftwareVersion,
+  type SoftwareStatus,
   pullConfigFromPrivateGitRepo,
   pushConfigToPrivateGitRepo,
   readLiveRunState,
+  readLogPage,
   readLogTail,
   registerExternalDrive,
   removeLegacySchedules,
@@ -93,6 +96,17 @@ function createTrayIcon(): Electron.NativeImage {
 
 function getCliEntryPath(): string {
   return path.resolve(import.meta.dirname, '..', '..', 'cli', 'dist', 'index.js');
+}
+
+async function validateLocalLogPath(logPath: string): Promise<void> {
+  const relative = path.relative(resolveAppDirectories().logsDir, logPath);
+  if (relative !== path.basename(relative) || !/\.(jsonl|log)$/i.test(relative)) {
+    throw new Error('Choose a Backup Bridge log from the local logs directory.');
+  }
+  const entry = await fsp.lstat(logPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (entry && !entry.isFile()) throw new Error('The selected log must be a local file.');
 }
 
 function showWindow(): void {
@@ -420,6 +434,16 @@ function registerIpcHandlers(): void {
         findRcloneExecutable(config.machine.rclonePath),
       ]);
 
+      const binaries: Record<SoftwareId, string | null> = { git: gitBin, sevenZip: sevenZipBin, restic: resticBin, rclone: rcloneBin };
+      const [installedSoftware, backupNodeVersion] = await Promise.all([
+        Promise.all((Object.keys(software) as SoftwareId[]).map(async (id): Promise<SoftwareStatus> => ({
+          id, name: software[id].name, description: software[id].description,
+          executable: binaries[id], installed: await readSoftwareVersion(id, binaries[id]),
+        }))),
+        execFileAsync(process.env.npm_node_execpath || 'node', ['-p', 'process.version'], { windowsHide: true, timeout: 5000 })
+          .then(({ stdout }) => stdout.trim()).catch(() => null),
+      ]);
+
       const cred = await loadMasterPassphrase();
       const [externalDrives, fleet, pendingDeliveries, pendingApprovals, stagingItems, rcloneAudit] = await Promise.all([
         resolveRegisteredExternalDrives(config.profile.externalDrives, mountedVolumes),
@@ -455,7 +479,7 @@ function registerIpcHandlers(): void {
         stagingItems,
         rcloneAudit,
         recentLogs: logs,
-        tools: { gitBin, sevenZipBin, resticBin, rcloneBin, nodeVersion: process.version },
+        tools: { gitBin, sevenZipBin, resticBin, rcloneBin, nodeVersion: process.version, backupNodeVersion, software: installedSoftware },
       };
     } finally {
       catalog.close();
@@ -844,16 +868,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('bb:read-log', async (_ev, logPath: string) => {
-    const relative = path.relative(resolveAppDirectories().logsDir, logPath);
-    if (relative !== path.basename(relative) || !/\.(jsonl|log)$/i.test(relative)) {
-      throw new Error('Choose a Backup Bridge log from the local logs directory.');
-    }
-    const entry = await fs.promises.lstat(logPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (!entry) return [];
-    if (!entry.isFile()) throw new Error('The selected log must be a local file.');
+    await validateLocalLogPath(logPath);
     return readLogTail(logPath, 250);
+  });
+
+  ipcMain.handle('bb:list-logs', () => listRecentLogs(null));
+  ipcMain.handle('bb:read-log-page', async (_event, logPath: string, options?: { before?: number; after?: number; limit?: number }) => {
+    await validateLocalLogPath(logPath);
+    return readLogPage(logPath, options);
   });
 
   ipcMain.handle('bb:open-path', async (_ev, targetPath: string) => {

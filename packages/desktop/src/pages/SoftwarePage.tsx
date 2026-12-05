@@ -7,9 +7,11 @@ import { StatusBadge } from '../components/StatusBadge';
 export function SoftwarePage({
   config,
   onSaveConfig,
+  onToolStatus,
 }: {
   config: AppConfig;
   onSaveConfig: (next: AppConfig) => Promise<void>;
+  onToolStatus?: (software: SoftwareStatus[]) => void;
 }) {
   const [tools, setTools] = useState<SoftwareStatus[]>([]);
   const [busy, setBusy] = useState(true);
@@ -22,7 +24,9 @@ export function SoftwarePage({
     setBusy(true);
     setError('');
     try {
-      setTools(await window.backupBridge!.software(updates));
+      const installed = await window.backupBridge!.software(updates);
+      setTools(installed);
+      onToolStatus?.(installed);
       if (updates) setNotice('Checked upstream release versions for all tools.');
     } catch (err) {
       setError(String(err));
@@ -41,7 +45,9 @@ export function SoftwarePage({
     setNotice('');
     try {
       const res = await window.backupBridge!.updateSoftware(id, mode);
-      setTools((prev) => prev.map((t) => (t.id === id ? res.status : t)));
+      const installed = tools.map((t) => (t.id === id ? res.status : t));
+      setTools(installed);
+      onToolStatus?.(installed);
       setUpdateLogs((prev) => ({
         ...prev,
         [id]: { ok: res.ok, message: res.message, output: res.output },
@@ -91,7 +97,7 @@ export function SoftwarePage({
           </p>
         </div>
         <button
-          className="rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 text-xs disabled:opacity-50 inline-flex items-center gap-1.5"
+          className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs disabled:opacity-50 inline-flex items-center gap-1.5"
           disabled={busy || updatingId !== null}
           onClick={() => void check(true)}
         >
@@ -179,13 +185,13 @@ export function SoftwarePage({
       </section>
 
       {notice && (
-        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300 flex items-center gap-2">
+        <div role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-bb-success flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-bb-danger">
           {error}
         </div>
       )}
@@ -216,7 +222,7 @@ export function SoftwarePage({
                     )}
                   </div>
                   <button
-                    className="text-xs font-mono text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
+                    className="text-xs font-mono text-bb-info hover:text-bb-info inline-flex items-center gap-1"
                     onClick={() =>
                       window.backupBridge!.openSoftwareDownload(t.id).catch((e) => setError(String(e)))
                     }
@@ -233,7 +239,7 @@ export function SoftwarePage({
                     Installed: <span className="text-slate-200">{t.installed ?? 'Not installed'}</span>
                     {t.latest && (
                       <>
-                        {' · '}Latest: <span className="text-sky-300">{t.latest}</span>
+                        {' · '}Latest: <span className="text-bb-info">{t.latest}</span>
                       </>
                     )}
                   </div>
@@ -241,15 +247,15 @@ export function SoftwarePage({
                 </div>
 
                 {t.lookupError && (
-                  <p className="text-xs text-amber-300">Update check unavailable · {t.lookupError}</p>
+                  <p className="text-xs text-bb-warning">Update check unavailable · {t.lookupError}</p>
                 )}
 
                 {log && (
                   <div
                     className={`rounded border px-2.5 py-2 text-[11px] space-y-1 ${
                       log.ok
-                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                        : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-bb-success'
+                        : 'border-amber-500/35 bg-amber-500/10 text-bb-warning'
                     }`}
                   >
                     <div className="font-medium">{log.message}</div>
@@ -274,7 +280,7 @@ export function SoftwarePage({
                       onClick={() => void handleUpdateOrInstall(t.id, 'update')}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 ${
                         t.update === true
-                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          ? 'bg-amber-400 hover:bg-amber-300 text-bb-on-accent'
                           : 'border border-slate-700 text-slate-200 hover:bg-slate-800'
                       }`}
                       title={`Run official ${t.updateMethodLabel} upgrade for ${t.name} (never changes rclone/restic security switches)`}
@@ -290,7 +296,7 @@ export function SoftwarePage({
                     <button
                       disabled={anyUpdating || busy}
                       onClick={() => void handleUpdateOrInstall(t.id, 'install')}
-                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 text-xs font-mono text-sky-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 text-xs font-mono text-bb-info inline-flex items-center gap-1.5 disabled:opacity-40"
                       title={`Install ${t.name} via official ${t.updateMethodLabel}`}
                     >
                       <Download className={`h-3.5 w-3.5 ${isUpdating ? 'animate-bounce' : ''}`} />

@@ -13,13 +13,13 @@ export const ToastContainer: React.FC<{
       {toasts.map((t) => {
         const icon =
           t.severity === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+            <CheckCircle2 className="h-4 w-4 text-bb-success shrink-0 mt-0.5" />
           ) : t.severity === 'warning' ? (
-            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle className="h-4 w-4 text-bb-warning shrink-0 mt-0.5" />
           ) : t.severity === 'error' ? (
-            <XCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+            <XCircle className="h-4 w-4 text-bb-danger shrink-0 mt-0.5" />
           ) : (
-            <Info className="h-4 w-4 text-sky-400 shrink-0 mt-0.5" />
+            <Info className="h-4 w-4 text-bb-info shrink-0 mt-0.5" />
           );
 
         const border =

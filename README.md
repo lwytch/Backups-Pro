@@ -117,6 +117,14 @@ Choose alerts for starts, completions, warnings, and failures. Interrupted worke
 - **Cloud Pull** has its own dedicated sidebar section (separate from outbound **Destinations**) for opt-in, pull-only `rclone` Cloud → External Drive transfers with zero `C:` drive mirroring, `--backup-dir` versioning, exact command previews, and the `rclone-audit.jsonl` activity trail.
 - **Software & Security** manages per-machine `rclone`/`restic` kill-switches (locked OFF by default), compares installed versions of Git, 7-Zip, rclone, and restic against allowlisted upstream releases, and supports one-click **Update / Install** via official `winget` package IDs on Windows (or self-update / copyable commands on Linux) without ever unlocking security switches.
 
+### Appearance, software status and logs
+
+The Sun/Moon control applies Light or Dark appearance throughout the desktop and saves the choice locally. The lower-left status pane shows versions for Desktop Node, Backup Node, Git, 7-Zip, rclone and restic. Desktop Node is embedded in Electron, while Backup Node runs workers and scheduled CLI jobs. Ready, Disabled and Unavailable states are labelled consistently. Open **Software & security** for tool controls and upstream update checks.
+
+The terminal drawer retains pages already loaded while new output arrives. **Load earlier entries** retrieves the beginning of a long log, **Follow latest output** returns to the live end, and **Open full log** opens its saved file. The file selector includes all retained local logs. Treat logs as private material because they can contain source paths and filenames.
+
+**Ctrl+K** opens the command palette. Up/Down selects a command, Enter runs it and Escape closes it. Navigation commands use the sidebar navigation list. Direct actions include default, Full and Differential backups, forced snapshots, selection preview, pending-delivery resume, refresh, terminal history and theme switching.
+
 ### Private use and Git
 
 The application runs entirely from a local checkout. Use `main` for the working version and optional feature branches for changes you want to review. To host the source privately, point `origin` at an empty **private** GitHub repository and push `main` normally. An existing checkout with the app committed can skip the history-reset guide.
