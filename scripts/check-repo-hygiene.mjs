@@ -48,6 +48,12 @@ const FORBIDDEN_EXTENSIONS = [
 
 const IGNORE_DIRS = new Set([
   '.git',
+  '.agents',
+  '.claude',
+  '.cursor',
+  '.codex',
+  '.gemini',
+  '.continue',
   'node_modules',
   'dist',
   'dist-electron',
@@ -55,6 +61,15 @@ const IGNORE_DIRS = new Set([
   'coverage',
   'private',
 ]);
+
+const FORBIDDEN_TRACKED_PREFIXES = [
+  '.agents/',
+  '.claude/',
+  '.cursor/',
+  '.codex/',
+  '.gemini/',
+  '.continue/',
+];
 
 const ALLOWED_PATH_PLACEHOLDERS = new Set([
   'user',
@@ -112,6 +127,12 @@ function getTargetFiles() {
 
 function checkForbiddenFiles(files) {
   for (const rel of files) {
+    const norm = rel.replace(/\\/g, '/');
+    for (const prefix of FORBIDDEN_TRACKED_PREFIXES) {
+      if (norm.startsWith(prefix)) {
+        errors.push(`Local AI tooling directory must remain gitignored (untrack from Git): ${norm}`);
+      }
+    }
     const base = path.basename(rel).toLowerCase();
     if (FORBIDDEN_BASENAMES.has(base)) {
       errors.push(`Forbidden runtime/config file present in repo: ${rel}`);
@@ -121,6 +142,23 @@ function checkForbiddenFiles(files) {
         errors.push(`Forbidden binary/archive/key file present in repo: ${rel}`);
       }
     }
+  }
+
+  // Also ensure none of the gitignored local AI folders are tracked in the Git index
+  try {
+    const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const rel of tracked) {
+      for (const prefix of FORBIDDEN_TRACKED_PREFIXES) {
+        if (rel.startsWith(prefix)) {
+          errors.push(`Tracked local AI tooling file must be removed from Git: ${rel}`);
+        }
+      }
+    }
+  } catch {
+    // Non-git export directory (e.g. release:public dry export)
   }
 }
 
@@ -188,7 +226,6 @@ function checkMultiAgentParity() {
     'AGENTS.md',
     'CLAUDE.md',
     'GEMINI.md',
-    '.cursor/rules/backup-bridge.mdc',
     'README.md',
     'CHANGELOG.md',
     'config.example.json',
@@ -201,7 +238,7 @@ function checkMultiAgentParity() {
     }
   }
 
-  for (const pointer of ['CLAUDE.md', 'GEMINI.md', '.cursor/rules/backup-bridge.mdc']) {
+  for (const pointer of ['CLAUDE.md', 'GEMINI.md']) {
     const abs = path.join(ROOT, pointer);
     if (fs.existsSync(abs)) {
       const text = fs.readFileSync(abs, 'utf8');
@@ -211,30 +248,52 @@ function checkMultiAgentParity() {
     }
   }
 
-  // Ensure .agents/skills and .claude/skills remain byte-identical
+  // Optional local-only check: when both gitignored local skill folders exist on disk,
+  // verify their SKILL.md files stay synchronized (never fails on clean clones / CI).
   const agentsSkillsDir = path.join(ROOT, '.agents', 'skills');
   const claudeSkillsDir = path.join(ROOT, '.claude', 'skills');
-  if (!fs.existsSync(agentsSkillsDir) || !fs.existsSync(claudeSkillsDir)) {
-    errors.push('Both .agents/skills and .claude/skills directories must exist');
-  } else {
+  if (fs.existsSync(agentsSkillsDir) && fs.existsSync(claudeSkillsDir)) {
     const agentSkills = fs.readdirSync(agentsSkillsDir).sort();
     const claudeSkills = fs.readdirSync(claudeSkillsDir).sort();
     if (JSON.stringify(agentSkills) !== JSON.stringify(claudeSkills)) {
       errors.push(
-        `Skill directories drifted: .agents/skills=${agentSkills.join(',')} vs .claude/skills=${claudeSkills.join(',')}`
+        `Local skill directories drifted (run node .agents/sync-local-skills.mjs): .agents/skills=${agentSkills.join(',')} vs .claude/skills=${claudeSkills.join(',')}`
       );
     }
     for (const skill of agentSkills) {
       const aPath = path.join(agentsSkillsDir, skill, 'SKILL.md');
       const cPath = path.join(claudeSkillsDir, skill, 'SKILL.md');
       if (!fs.existsSync(aPath) || !fs.existsSync(cPath)) {
-        errors.push(`Missing SKILL.md for skill "${skill}"`);
+        errors.push(`Missing SKILL.md for local skill "${skill}"`);
         continue;
       }
       if (fs.readFileSync(aPath, 'utf8') !== fs.readFileSync(cPath, 'utf8')) {
-        errors.push(`Skill "${skill}" differs between .agents/skills and .claude/skills`);
+        errors.push(`Local skill "${skill}" differs between .agents/skills and .claude/skills (run node .agents/sync-local-skills.mjs)`);
       }
     }
+  }
+
+  // Verify synchronized versions across root and workspace package.json manifests
+  const pkgPaths = [
+    'package.json',
+    'packages/core/package.json',
+    'packages/cli/package.json',
+    'packages/desktop/package.json',
+  ];
+  const versions = new Map();
+  for (const rel of pkgPaths) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    try {
+      const pkg = JSON.parse(fs.readFileSync(abs, 'utf8'));
+      if (typeof pkg.version === 'string') versions.set(rel, pkg.version);
+    } catch (err) {
+      errors.push(`${rel} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const uniqueVersions = [...new Set(versions.values())];
+  if (uniqueVersions.length > 1) {
+    errors.push(`Workspace package versions drifted: ${[...versions.entries()].map(([k, v]) => `${k}=${v}`).join(', ')}`);
   }
 
   // Validate config.example.json

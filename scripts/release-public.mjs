@@ -30,6 +30,12 @@ function parseArgs(argv) {
 
 const EXCLUDE_TOP = new Set([
   '.git',
+  '.agents',
+  '.claude',
+  '.cursor',
+  '.codex',
+  '.gemini',
+  '.continue',
   'node_modules',
   'dist',
   'dist-electron',

@@ -40,14 +40,18 @@ npm run cli -- --help        # Run headless CLI directly
 npm run release:public       # Audit & export clean open-source release snapshot
 ```
 
-## 4. Mandatory Agent Workflows & Skills
+## 4. Change → Follow-Up Sync Matrix & Local Tooling
 
-All agents MUST follow the shared skills in `.agents/skills/` (mirrored in `.claude/skills/`):
+`.agents/`, `.claude/`, and `.cursor/` are intentionally **gitignored** local-only maintainer tooling directories. When present locally, follow the matching local skills (including `end-of-task-handoff`, `public-repo-guard`, `sanitise-for-publish`, `config-and-ui-sync`, and `update-release-notes`). On fresh clones or CI runs where local skills are absent, follow this matrix directly:
 
-1. **`feature-commit`** (`.agents/skills/feature-commit/SKILL.md`): After implementing ANY feature, fix, or refactor, ALWAYS run `npm run verify:all`, update `README.md` / `CHANGELOG.md` / `AGENTS.md` / `HelpPage.tsx` as needed, verify `git status` and `git diff --staged`, and create a clean Conventional Commit (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
-2. **`docs-and-agents-sync`** (`.agents/skills/docs-and-agents-sync/SKILL.md`): Whenever commands, architecture, config schema, or agent workflows change, update `README.md`, `AGENTS.md`, `config.example.json`, and verify pointer parity in `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/backup-bridge.mdc`.
-3. **`help-page-sync`** (`.agents/skills/help-page-sync/SKILL.md`): Whenever user-facing features, formats, security controls, cloud adapters, multi-machine sync, notifications, or CLI commands change, update the in-app Help & Guide (`packages/desktop/src/pages/HelpPage.tsx`) in the same commit.
-4. **`security-audit`** (`.agents/skills/security-audit/SKILL.md`): Audit every crypto, credential, path, tool-execution (`rclone`/`restic`), or destination change for secret leaks, PII leaks, CLI password exposure, path traversal, and cloud-sync guardrails.
+| What Changed | Must Also Update |
+| :--- | :--- |
+| `packages/core/src/types.ts` (`ProfileConfig` / `MachineConfig`) | `packages/core/src/config.ts`, `packages/core/src/config-vault.ts` (`mergeProfileConfigs`), `config.example.json`, and core unit tests |
+| Electron IPC handlers or bootstrap payload | `packages/desktop/electron/main.ts`, `packages/desktop/electron/preload.ts`, `packages/desktop/src/types/bridge.ts` |
+| Desktop tabs, controls, shortcuts, or workflows | `packages/desktop/src/pages/HelpPage.tsx`, `README.md`, Command Palette (`App.tsx`), toast feedback, and `InfoTip` hover tooltips |
+| Crypto, credentials, paths, `rclone`/`restic`, or cloud adapters | Security & privacy invariants check, `scripts/check-repo-hygiene.mjs`, and isolated temp-dir tests |
+| Any user-visible feature or bug fix | `CHANGELOG.md` (under `## [Unreleased]` until release) and atomic Conventional Commit (never `git push` unless asked) |
+| Cutting a release (ONLY after explicit user sign-off) | Synchronize version in all 4 `package.json` manifests, promote `CHANGELOG.md`, prepend `README.md` Release Notes, run `npm run verify:all` |
 
 ## 5. Coding Conventions
 

@@ -16,9 +16,22 @@ machine.json
 *.log
 .env
 .env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.token
 private/
 outbox/
 staging/
+
+# Local AI assistant tooling & skills (intentionally hidden from Git)
+.agents/
+.claude/
+.cursor/
+.codex/
+.gemini/
+.continue/
 
 # Build & dependency artifacts
 node_modules/

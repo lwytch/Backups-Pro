@@ -1,16 +1,12 @@
 # Claude Code Instructions — Backup Bridge
 
-Read and follow [`AGENTS.md`](./AGENTS.md) as the canonical source of truth for architecture, commands, coding standards, and non-negotiable security invariants.
+Read and follow [`AGENTS.md`](./AGENTS.md) as the canonical source of truth for architecture, commands, coding standards, Change → Follow-Up Sync Matrix, and non-negotiable security invariants.
 
-## Required Skills
-Shared project skills live in `.claude/skills/` (kept in sync with `.agents/skills/`):
-- **After every feature or task**: follow `feature-commit` (`.claude/skills/feature-commit/SKILL.md`) to run `npm run verify:all`, keep `README.md` / `CHANGELOG.md` / `AGENTS.md` updated, and create a clean Conventional Commit.
-- **When docs, commands, or config change**: follow `docs-and-agents-sync` (`.claude/skills/docs-and-agents-sync/SKILL.md`).
-- **When user-facing features or workflows change**: follow `help-page-sync` (`.claude/skills/help-page-sync/SKILL.md`) to keep `packages/desktop/src/pages/HelpPage.tsx` updated.
-- **When changing crypto, credentials, paths, or sync code**: follow `security-audit` (`.claude/skills/security-audit/SKILL.md`).
+## Local Skills (Gitignored)
+When local `.claude/skills/` (mirrored from `.agents/skills/`) is present in a maintainer checkout, follow the applicable local skills (including `end-of-task-handoff`, `public-repo-guard`, `sanitise-for-publish`, `config-and-ui-sync`, `help-page-sync`, `security-audit`, `feature-commit`, and `update-release-notes`). Never commit `.agents/`, `.claude/`, or `.cursor/`.
 
 ## Quick Checklist Before Finishing
-1. Confirm zero personal paths, emails, secrets, or runtime data were added to the repository.
+1. Confirm zero personal paths, `file://` URLs, emails, secrets, runtime files, or local agent folders are staged.
 2. Run `npm run verify:all`.
-3. Update `README.md` and `CHANGELOG.md` if user-facing behavior changed.
-4. Commit work cleanly with a Conventional Commit message.
+3. Update `README.md`, `packages/desktop/src/pages/HelpPage.tsx`, and `CHANGELOG.md` (`## [Unreleased]`) if user-facing behavior changed.
+4. Commit work cleanly with a Conventional Commit message (never `git push` unless explicitly asked).

@@ -329,7 +329,7 @@ export const HelpPage: React.FC<{
             Help &amp; Architecture Guide
           </h1>
           <p className="text-xs text-slate-400">
-            Maintained alongside every feature via the repository <code>help-page-sync</code> skill — complete offline reference for Windows &amp; Linux.
+            Complete searchable offline reference for Windows &amp; Linux — kept synchronized with every Backup Bridge feature.
           </p>
         </div>
 
