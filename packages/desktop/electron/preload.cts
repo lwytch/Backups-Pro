@@ -94,4 +94,4 @@ const api = {
   },
 };
 
-contextBridge.exposeInMainWorld('backupBridge', api);
+contextBridge.exposeInMainWorld('backupsPro', api);

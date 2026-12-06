@@ -57,8 +57,8 @@ export function buildLocalFleetStatus(
     const slug = sanitizeSlug(job.id, 'default', 32);
     const osTask = osTasks.find(
       (t) =>
-        t.taskName === `BackupBridge-${slug}` ||
-        t.taskName === `backup-bridge-${slug}.timer` ||
+        t.taskName === `BackupsPro-${slug}` ||
+        t.taskName === `backups-pro-${slug}.timer` ||
         t.id === `cron:${job.id}`
     );
     const latestRun = runs.find((r) => r.scheduleId === job.id);
@@ -128,15 +128,15 @@ export function buildLocalFleetStatus(
 }
 
 /**
- * Writes ONLY this machine's namespaced heartbeat inside `<DestBackupBridgeRoot>/_fleet/`.
+ * Writes ONLY this machine's namespaced heartbeat inside `<DestBackupsProRoot>/_fleet/`.
  * Conflict-free across segregated Windows & Linux machines.
  */
 export async function writeFleetHeartbeatToDestination(
-  destBackupBridgeRoot: string,
+  destBackupsProRoot: string,
   status: FleetMachineStatus,
   options?: { encrypt?: boolean; passphrase?: string }
 ): Promise<string> {
-  const fleetDir = path.join(destBackupBridgeRoot, '_fleet');
+  const fleetDir = path.join(destBackupsProRoot, '_fleet');
   await fsp.mkdir(fleetDir, { recursive: true });
   const slug = `${sanitizeSlug(status.machineName, 'machine', 24)}_${status.machineId.slice(0, 8)}`;
 
@@ -236,8 +236,8 @@ export async function collectFleetStatusesFromDestinations(
 
   for (const dest of config.profile.destinations) {
     const target = await resolveDestinationTarget(dest, config, 'probe');
-    if (!target.available || !target.backupBridgeRoot) continue;
-    const fleetDir = path.join(target.backupBridgeRoot, '_fleet');
+    if (!target.available || !target.backupRoot) continue;
+    const fleetDir = path.join(target.backupRoot, '_fleet');
     if (!fs.existsSync(fleetDir)) continue;
 
     try {
@@ -274,7 +274,7 @@ export async function collectFleetStatusesFromDestinations(
  * drives so the Backups Ledger shows cross-machine provenance (never reading/hydrating archives!).
  */
 export async function indexRemoteMachineManifests(
-  destBackupBridgeRoot: string,
+  destBackupsProRoot: string,
   destId: string,
   destName: string,
   destType: SnapshotRecord['copies'][number]['destinationType'],
@@ -282,14 +282,14 @@ export async function indexRemoteMachineManifests(
   catalog: BackupCatalog,
   driveId?: string
 ): Promise<number> {
-  if (!fs.existsSync(destBackupBridgeRoot)) return 0;
+  if (!fs.existsSync(destBackupsProRoot)) return 0;
   let imported = 0;
 
-  for (const machineEntry of await fsp.readdir(destBackupBridgeRoot, { withFileTypes: true })) {
+  for (const machineEntry of await fsp.readdir(destBackupsProRoot, { withFileTypes: true })) {
     if (!machineEntry.isDirectory() || machineEntry.name.startsWith('_') || machineEntry.name === 'Cloud-Pull') {
       continue;
     }
-    const machineDir = path.join(destBackupBridgeRoot, machineEntry.name);
+    const machineDir = path.join(destBackupsProRoot, machineEntry.name);
     for (const groupEntry of await fsp.readdir(machineDir, { withFileTypes: true })) {
       if (!groupEntry.isDirectory()) continue;
       const groupDir = path.join(machineDir, groupEntry.name);
@@ -338,7 +338,7 @@ export async function indexRemoteMachineManifests(
                 destinationName: destName,
                 destinationType: destType,
                 driveId,
-                mountPath: destBackupBridgeRoot,
+                mountPath: destBackupsProRoot,
                 relativePath: relPath,
                 status: 'synced',
                 verifiedSha256: manifest.archiveSha256,

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Backup Bridge** are documented in this file.
+All notable changes to **Backups Pro** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## [Unreleased]
@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Added
 
+- **Backups Pro Rebrand, Single-`B` Brand Identity & GNU GPLv3 Governance**:
+  - Rebranded the monorepo, CLI (`backups-pro`), desktop UI (`window.backupsPro`), OS paths (`%APPDATA%\BackupsPro`, `~/.config/backups-pro`), scheduled task prefixes (`BackupsPro-*`, `backups-pro-*.timer`), and application shortcuts to **Backups Pro** with a crisp white rounded-square **`B`** icon (`backups-pro.png`, `backups-pro.ico`, `BackupsProLogo`) while preserving backward-compatible reading of existing `.bbx`/`.bbcfg` archives, Windows DPAPI / Linux Secret Service passphrases, legacy drive markers, and legacy schedule cleanup.
+  - Switched license to **GNU General Public License v3.0 (GPLv3)** (`LICENSE`), added `SECURITY.md`, and documented third-party dependency licenses, separate external CLI tool boundaries, and trademark non-affiliation in `README.md`.
+- **End-to-End Linux Compatibility & Automatic Node 22 Bootstrap**:
+  - Added `scripts/setup-linux.sh` to automatically detect `apt`/`dnf`/`pacman`/`zypper`, install Node.js 22 LTS per-user via `nvm` when a Linux distro ships older Node/npm (`EBADENGINE`), install workspace packages, build, and register `~/.local/share/applications/backups-pro.desktop` with the active Node 22 directory pinned in `PATH`.
+  - Added `scripts/check-node-version.mjs` preflight guard (`prebuild` / `prestart`) so outdated Node.js installations display clear upgrade instructions instead of cryptic runtime failures.
+  - Upgraded `packages/core/src/software.ts` to detect Linux package managers dynamically (`apt` with `7zip || p7zip-full`, `dnf`, `pacman`, `zypper`) and only invoke `rclone selfupdate` / `restic self-update` when the target binary is user-writable, plus added `/usr/bin/7zz` and `/usr/local/bin/7zz` detection in `archive.ts`.
+  - Fixed Linux `lsblk` external USB detection (`drives.ts`) to propagate parent disk transport (`usb`) and removable flags onto child partitions, and pinned the Node binary directory into Linux `systemd --user` service `Environment="PATH=..."` entries (`scheduler.ts`).
 - **Reorganized Desktop Navigation (`Restore`, `Config Sync`, `Setup`) & Multi-Group 3-2-1 Stats**:
   - Split `Restore & Vault` into three single-purpose tabs: **Restore** (`RestorePage.tsx`), **Config Sync** (`ConfigSyncPage.tsx` with Channel A Drive/Cloud Vault, Channel B Private Config & Fleet Git Repo, granular auto-sync controls, architecture guide, and 4-step Windows + Linux walkthrough), and **Setup** (`SetupPage.tsx` housing Master Encryption Key + Offline Recovery Kit, local **This Machine** identity/staging/tray autostart, **OS Job Notifications**, and **Global Backup Safety Defaults**).
   - Upgraded 3-2-1 compliance (`evaluate321ComplianceForProfile`) to evaluate every enabled Source Group independently and added the **Source Group Protection & 3-2-1 Breakdown** matrix plus live stored volume stats on the **Dashboard**.
@@ -24,14 +32,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
   - Added `liveChangePolicy` (`ask-approval` | `reconcile` | `strict`), Dashboard **Pending Approvals** (re-verify & publish in seconds or discard), and **Staging Data & Failed-Job Cleanup** (CLI `approvals` and `staging` subcommands).
 - **Dedicated Cloud Pull, One-Click Tool Updates, Searchable Help & Theme/Log Upgrades**:
   - Gave opt-in audited `rclone` **Cloud Pull** its own sidebar tab with per-machine `rclone`/`restic` kill-switches (locked OFF by default), exact command previews, and `logs/rclone-audit.jsonl`.
-  - Added one-click official `winget` install/update on Windows (self-update / copyable commands on Linux) in **Software & Security** and searchable offline **Help & Guide** (`HelpPage.tsx`) covering Windows & Linux setup, shortcuts, multi-group 3-2-1, and Config Sync.
-  - Added full Light/Dark theme token parity across every surface, standardized lower-left Software Status, byte-cursor retained-log history paging (`Load earlier entries` without losing scroll on live appends), **Dropbox** support on Windows & Linux, unlimited **Multi-Machine Fleet Status** with per-machine scheduled-job health, and resumable pending archive deliveries (`backup-bridge resume`).
+  - Added one-click official `winget` install/update on Windows (distro-aware commands & writable self-updates on Linux) in **Software & Security** and searchable offline **Help & Guide** (`HelpPage.tsx`) covering Windows & Linux setup, shortcuts, multi-group 3-2-1, and Config Sync.
+  - Added full Light/Dark theme token parity across every surface, standardized lower-left Software Status, byte-cursor retained-log history paging (`Load earlier entries` without losing scroll on live appends), **Dropbox** support on Windows & Linux, unlimited **Multi-Machine Fleet Status** with per-machine scheduled-job health, and resumable pending archive deliveries (`backups-pro resume`).
 
 ### Changed
 
 - Reordered and numbered **Automatic jobs** sections cleanly (`1. Schedule & Backup Strategy` → `2. Source Groups Included` → `3. File Selection Override` → `4. Retention Limit Override`), collapsed advanced per-job destination overrides, and linked moved notifications/tray/safety defaults to **Setup**.
 - Unified **File selection** card styling on **Sources & Git** to match Backup Method and Retention cards, replaced `<select multiple>` destination pickers with multi-select checkboxes, added `InfoTip` tooltips and non-wrapping `StatusBadge` pills, and added toast telemetry across all mutations.
-- Rebuilt `README.md` with a hero banner (`docs/screenshots/00-hero-banner.png`), sanitized blank-config desktop screenshots, side-by-side Windows/Linux installation & parity guide, troubleshooting matrix, and structured collapsible Release Notes.
+- Rebuilt `README.md` with a hero banner (`docs/screenshots/00-hero-banner.png`), Mermaid architecture & workflow diagrams, sanitized blank-config desktop screenshots, side-by-side Windows/Linux installation & parity guide, troubleshooting matrix, third-party dependency/trademark disclaimers, and structured collapsible Release Notes.
 
 ### Fixed
 
@@ -42,8 +50,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Security
 
-- Hardened `scripts/check-repo-hygiene.mjs` to reject local `file://` URLs, enforce workspace package version parity, and block any tracked files inside gitignored local AI tooling folders (`.agents/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`).
-- Excluded local AI tooling folders in `.gitignore` and `scripts/release-public.mjs` so public pushes and release exports never expose local maintainer skills.
+- Hardened `scripts/check-repo-hygiene.mjs` to enforce `LICENSE` & `SECURITY.md`, reject local `file://` URLs, enforce workspace package version parity, and block any tracked files inside gitignored local AI tooling folders (`.agents/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`) or local migration guides (`MIGRATION-LOCAL.md`).
+- Excluded local AI tooling folders and local migration guides in `.gitignore` and `scripts/release-public.mjs` so public pushes and release exports never expose local maintainer files.
 
 ## [v1.0.0] - 2026-12-01
 

@@ -20,10 +20,10 @@ import { resolveDestinationTarget } from '../destinations.js';
 
 test('live-changed files follow ask-approval, reconcile-up-to-limit, and strict policies with safe staging cleanup', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-live-approval-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  const prevToasts = process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-  process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  const prevToasts = process.env.BACKUPS_PRO_DISABLE_TOASTS;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+  process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
 
   try {
     const src = path.join(tmp, 'src');
@@ -45,7 +45,7 @@ test('live-changed files follow ask-approval, reconcile-up-to-limit, and strict 
         type: 'local-folder',
         enabled: true,
         required: true,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -188,10 +188,10 @@ test('live-changed files follow ask-approval, reconcile-up-to-limit, and strict 
       /strict live-change policy/,
     );
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
-    if (prevToasts === undefined) delete process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-    else process.env.BACKUP_BRIDGE_DISABLE_TOASTS = prevToasts;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
+    if (prevToasts === undefined) delete process.env.BACKUPS_PRO_DISABLE_TOASTS;
+    else process.env.BACKUPS_PRO_DISABLE_TOASTS = prevToasts;
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

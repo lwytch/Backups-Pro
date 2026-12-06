@@ -33,6 +33,10 @@ staging/
 .gemini/
 .continue/
 
+# Local-only maintainer migration notes (never public)
+MIGRATION-LOCAL.md
+scripts/migrate-local-*
+
 # Build & dependency artifacts
 node_modules/
 dist/

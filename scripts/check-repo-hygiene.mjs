@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Backup Bridge Repository Hygiene & Security Gate.
+ * Backups Pro Repository Hygiene & Security Gate.
  * Zero external dependencies. Runs locally via `npm run verify:hygiene` and `.githooks/pre-commit`.
  *
  * Checks:
  *  1. Forbidden runtime/secret/archive files are never tracked or staged.
  *  2. Zero secrets, private keys, personal OS user paths, or personal email addresses.
  *  3. Multi-agent documentation & skill parity across AGENTS.md, CLAUDE.md, GEMINI.md,
- *     .cursor/rules/backup-bridge.mdc, .agents/skills/, and .claude/skills/.
+ *     LICENSE, SECURITY.md, .agents/skills/, and .claude/skills/.
  *  4. config.example.json is valid JSON.
  */
 
@@ -45,6 +45,14 @@ const FORBIDDEN_EXTENSIONS = [
   '.pem',
   '.key',
 ];
+
+const FORBIDDEN_TRACKED_BASENAMES = new Set([
+  'migration-local.md',
+]);
+
+const IGNORE_LOCAL_FILES = new Set([
+  'MIGRATION-LOCAL.md',
+]);
 
 const IGNORE_DIRS = new Set([
   '.git',
@@ -101,6 +109,7 @@ function walkFiles(dir, out = []) {
     if (entry.isDirectory()) {
       walkFiles(full, out);
     } else if (entry.isFile()) {
+      if (IGNORE_LOCAL_FILES.has(entry.name)) continue;
       out.push(path.relative(ROOT, full).replace(/\\/g, '/'));
     }
   }
@@ -137,6 +146,9 @@ function checkForbiddenFiles(files) {
     if (FORBIDDEN_BASENAMES.has(base)) {
       errors.push(`Forbidden runtime/config file present in repo: ${rel}`);
     }
+    if (STAGED_ONLY && FORBIDDEN_TRACKED_BASENAMES.has(base)) {
+      errors.push(`Local-only migration guide must never be staged or committed: ${rel}`);
+    }
     for (const ext of FORBIDDEN_EXTENSIONS) {
       if (base.endsWith(ext)) {
         errors.push(`Forbidden binary/archive/key file present in repo: ${rel}`);
@@ -151,6 +163,9 @@ function checkForbiddenFiles(files) {
       .map((s) => s.trim())
       .filter(Boolean);
     for (const rel of tracked) {
+      if (FORBIDDEN_TRACKED_BASENAMES.has(path.basename(rel).toLowerCase())) {
+        errors.push(`Local-only migration guide must remain gitignored (untrack from Git): ${rel}`);
+      }
       for (const prefix of FORBIDDEN_TRACKED_PREFIXES) {
         if (rel.startsWith(prefix)) {
           errors.push(`Tracked local AI tooling file must be removed from Git: ${rel}`);
@@ -223,6 +238,8 @@ function checkContent(files) {
 
 function checkMultiAgentParity() {
   const requiredFiles = [
+    'LICENSE',
+    'SECURITY.md',
     'AGENTS.md',
     'CLAUDE.md',
     'GEMINI.md',

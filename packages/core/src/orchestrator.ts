@@ -28,6 +28,7 @@ import {
   buildTreeScanFromItems,
   computeDifferentialTree,
   DIFF_META_FILENAME,
+  LEGACY_DIFF_META_FILENAME,
   findUsableFullBaseline,
   saveFullBaselineIndex,
   type ComputedDifferential,
@@ -168,7 +169,7 @@ function applyLowPriorityIfRequested(config: AppConfig): void {
 }
 
 /**
- * Main Backup Bridge Orchestrator (Archive-Once Fan-Out-Many).
+ * Main Backups Pro Orchestrator (Archive-Once Fan-Out-Many).
  * Used identically by the headless CLI, OS Scheduler tasks, and Desktop GUI!
  */
 export async function executeBackupRun(options: BackupRunOptions = {}): Promise<BackupExecutionResult> {
@@ -251,7 +252,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
   try {
     if (!catalog.acquireRunLock(dirs.lockDir)) {
-      throw new Error('Another Backup Bridge backup or preview is already running.');
+      throw new Error('Another Backups Pro backup or preview is already running.');
     }
   } catch (error) {
     catalog.close();
@@ -268,7 +269,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     if (!dryRun && config.profile.notifications.toastOnStart && !options.shouldSuppressOsToast?.()) {
       const job = config.profile.schedules.find(s => s.id === options.scheduleId);
       await dispatchBackupAlerts({ settings: config.profile.notifications, severity: 'info', machineName: config.machine.machineName,
-        title: 'Backup Bridge started', body: job?.name ?? 'Manual backup', logPath: logger.logPath });
+        title: 'Backups Pro started', body: job?.name ?? 'Manual backup', logPath: logger.logPath });
     }
     logger.log('INFO', `Backup run started (${trigger}, dryRun=${dryRun}) on ${config.machine.machineName}`);
 
@@ -325,7 +326,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
     if (!dryRun) {
       const cred = await loadMasterPassphrase();
       if (!cred && targetGroups.some((g) => resolveEffectiveFormat(g) !== 'plain-copy')) {
-        throw new Error('Master passphrase is not configured on this machine. Run `backup-bridge passphrase set` or configure in Settings.');
+        throw new Error('Master passphrase is not configured on this machine. Run `backups-pro passphrase set` or configure in Setup.');
       }
       if (cred) {
         passphrase = cred.passphrase;
@@ -361,7 +362,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         continue;
       }
 
-      // Guard against state/staging recursion inside source folders (crucial if the app checkout lives inside a backed-up folder)
+      // Guard against state/staging recursion inside source folders (crucial if the Backups Pro checkout lives inside a backed-up folder)
       for (const srcPath of boundPaths) {
         if (isPathInside(dirs.stateDir, srcPath) || isPathInside(dirs.stagingDir, srcPath)) {
           throw new Error(`Staging/state directory must NEVER live inside source folder "${srcPath}".`);
@@ -682,7 +683,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
       const workDir = path.join(dirs.stagingDir, `w-${crypto.randomBytes(4).toString('hex')}`);
       await fsp.mkdir(workDir, { recursive: true });
 
-      // Prepare effective items to pack: full scan OR differential items + encrypted `.backup-bridge-diff.json` metadata
+      // Prepare effective items to pack: full scan OR differential items + encrypted `.backups-pro-diff.json` metadata
       let packScan = scan;
       if (actualBackupMode === 'differential' && diffResult && baseSnapshot) {
         const diffMetaPath = path.join(workDir, DIFF_META_FILENAME);
@@ -1157,7 +1158,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
           for (const { dest, resolved } of archiveTargets) {
             const copyId = `${snapId}:${dest.id}`;
-            if (!resolved.available || !resolved.targetDir || !resolved.backupBridgeRoot) {
+            if (!resolved.available || !resolved.targetDir || !resolved.backupRoot) {
               const reason = resolved.reasonIfUnavailable ?? 'Destination offline';
               if (dest.required) {
                 throw new Error(`Required destination "${dest.name}" unavailable: ${reason}`);
@@ -1201,12 +1202,12 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
               // Write Encrypted Config Vault (Channel A) + conflict-free _fleet heartbeat
               if (config.profile.configSync.syncToDestinations) {
-                await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, passphrase).catch(() => {});
+                await syncConfigToDestinationVault(resolved.backupRoot, config, passphrase).catch(() => {});
               }
 
               // Index other machines' manifests on this shared cloud/external drive
               await indexRemoteMachineManifests(
-                resolved.backupBridgeRoot,
+                resolved.backupRoot,
                 dest.id,
                 dest.name,
                 dest.type,
@@ -1449,8 +1450,8 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
 
     for (const dest of config.profile.destinations.filter((d) => heartbeatDestinations.has(d.id))) {
       const target = await resolveDestinationTarget(dest, config, 'fleet', mountedVolumes);
-      if (target.available && target.backupBridgeRoot) {
-        await writeFleetHeartbeatToDestination(target.backupBridgeRoot, localFleet, {
+      if (target.available && target.backupRoot) {
+        await writeFleetHeartbeatToDestination(target.backupRoot, localFleet, {
           encrypt: false,
         }).catch(() => {});
       }
@@ -1497,10 +1498,10 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
         machineName: config.machine.machineName,
         title:
           createdApprovals.length > 0
-            ? 'Backup Bridge — Approval Needed'
+            ? 'Backups Pro — Approval Needed'
             : finalStatus === 'warning'
-              ? 'Backup Bridge — Complete (With Warnings)'
-              : 'Backup Bridge — Backup Complete ✓',
+              ? 'Backups Pro — Complete (With Warnings)'
+              : 'Backups Pro — Backup Complete ✓',
         body: finalStatus === 'warning' ? `${summary}${createdApprovals.length === 0 && runWarnings[0] ? ` (${runWarnings[0]})` : ''}` : summary,
         logPath: logger.logPath,
       });
@@ -1522,7 +1523,7 @@ export async function executeBackupRun(options: BackupRunOptions = {}): Promise<
           settings: config.profile.notifications,
           severity: 'error',
           machineName: config.machine.machineName,
-          title: 'Backup Bridge — Backup Failed',
+          title: 'Backups Pro — Backup Failed',
           body: errMsg,
           logPath: logger.logPath,
         });
@@ -1598,7 +1599,7 @@ export async function resumePendingDelivery(checkpointId?: string): Promise<{
         const dest = config.profile.destinations.find((d) => d.id === destId);
         if (!dest || !dest.enabled) continue;
         const resolved = await resolveDestinationTarget(dest, config, cp.sourceGroupName, mountedVolumes);
-        if (!resolved.available || !resolved.targetDir || !resolved.backupBridgeRoot) {
+        if (!resolved.available || !resolved.targetDir || !resolved.backupRoot) {
           stillPending.push(destId);
           warnings.push(`${dest.name}: ${resolved.reasonIfUnavailable ?? 'still offline'}`);
           continue;
@@ -1614,7 +1615,7 @@ export async function resumePendingDelivery(checkpointId?: string): Promise<{
           }
           await applyRetentionInDirectory(resolved.targetDir, dest.retention);
           if (cred && config.profile.configSync.syncToDestinations) {
-            await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, cred.passphrase).catch(() => {});
+            await syncConfigToDestinationVault(resolved.backupRoot, config, cred.passphrase).catch(() => {});
           }
           catalog.upsertDestinationCopy({
             id: `${cp.snapshotId}:${dest.id}`,
@@ -1778,7 +1779,7 @@ export async function approvePendingApproval(
       const dest = config.profile.destinations.find((d) => d.id === destId);
       if (!dest || !dest.enabled) continue;
       const resolved = await resolveDestinationTarget(dest, config, approval.sourceGroupName, mountedVolumes);
-      if (!resolved.available || !resolved.targetDir || !resolved.backupBridgeRoot) {
+      if (!resolved.available || !resolved.targetDir || !resolved.backupRoot) {
         pendingDestIds.push(destId);
         warnings.push(`${dest.name}: ${resolved.reasonIfUnavailable ?? 'Offline'}`);
         copies.push({
@@ -1810,7 +1811,7 @@ export async function approvePendingApproval(
           catalog.markPrunedCopiesInCatalog(dest.id, retRes.prunedStems, 'pruned', `Pruned by ${formatRetentionPolicy(effPolicy)}`);
         }
         if (cred && config.profile.configSync.syncToDestinations) {
-          await syncConfigToDestinationVault(resolved.backupBridgeRoot, config, cred.passphrase).catch(() => {});
+          await syncConfigToDestinationVault(resolved.backupRoot, config, cred.passphrase).catch(() => {});
         }
         syncedNames.push(dest.name);
         copies.push({
@@ -2015,13 +2016,18 @@ export async function executeSafeRestore(params: {
           for (const c of baseSnap?.copies ?? []) {
             if (c.status !== 'synced' || !c.mountPath) continue;
             const candidateA = path.join(c.mountPath, c.relativePath);
-            const candidateB = path.join(c.mountPath, 'Backup-Bridge', c.relativePath);
+            const candidateB = path.join(c.mountPath, 'Backups-Pro', c.relativePath);
+            const candidateLegacy = path.join(c.mountPath, 'Backup-Bridge', c.relativePath);
             if (fs.existsSync(candidateA)) {
               baseArchivePath = candidateA;
               break;
             }
             if (fs.existsSync(candidateB)) {
               baseArchivePath = candidateB;
+              break;
+            }
+            if (fs.existsSync(candidateLegacy)) {
+              baseArchivePath = candidateLegacy;
               break;
             }
           }
@@ -2060,9 +2066,12 @@ export async function executeSafeRestore(params: {
       });
 
       // Step 3: Apply recorded deletions safely inside destAbs and remove internal diff metadata file
-      const diffMetaOnDisk = path.join(destAbs, DIFF_META_FILENAME);
+      const diffMetaOnDisk = [
+        path.join(destAbs, DIFF_META_FILENAME),
+        path.join(destAbs, LEGACY_DIFF_META_FILENAME),
+      ].find((p) => fs.existsSync(p));
       let appliedDeletes = 0;
-      if (fs.existsSync(diffMetaOnDisk)) {
+      if (diffMetaOnDisk) {
         try {
           const diffMeta = JSON.parse(await fsp.readFile(diffMetaOnDisk, 'utf8')) as DiffArchiveMetadata;
           for (const delRel of diffMeta.deletedPaths ?? []) {

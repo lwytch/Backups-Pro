@@ -1,13 +1,14 @@
 {
-  "name": "@backup-bridge/cli",
+  "name": "@backups-pro/cli",
   "version": "1.1.0",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "backup-bridge": "./dist/index.js"
+    "backups-pro": "./dist/index.js"
   },
   "dependencies": {
-    "@backup-bridge/core": "1.1.0"
+    "@backups-pro/core": "1.1.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

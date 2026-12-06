@@ -20,13 +20,13 @@ import type {
   LiveRunState,
   ScheduleBackupStrategy,
   ScheduleConfig,
-} from '@backup-bridge/core';
+} from '@backups-pro/core';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBackupMethod } from '../types/bridge';
-import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
-import { formatRetentionPolicy, resolveEffectiveRetention } from '@backup-bridge/core/retention';
+import { resolveSourceSelection } from '@backups-pro/core/source-selection';
+import { formatRetentionPolicy, resolveEffectiveRetention } from '@backups-pro/core/retention';
 import { FileSelectionControl, type FileSelectionDraft } from '../components/FileSelectionControl';
 import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
 import { BackupPreview } from '../components/BackupPreview';
@@ -81,7 +81,7 @@ export function SchedulesPage({
   const configSignature = JSON.stringify(config);
   useEffect(() => setPreviews({}), [configSignature]);
   const dirty = JSON.stringify(jobs) !== JSON.stringify(config.profile.schedules);
-  const bridge = window.backupBridge!;
+  const bridge = window.backupsPro!;
   const windows = config.machine.os === 'windows';
   const sanitizeJobSlug = (raw: string) =>
     raw.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-_.]+|[-_.]+$/g, '').slice(0, 32) || 'default';
@@ -207,8 +207,8 @@ export function SchedulesPage({
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             {windows
-              ? 'Registered directly with Windows Task Scheduler to run silently in the background (zero Command Prompt popups), live-traceable inside Backup Bridge.'
-              : 'Registered with systemd --user timers (or cron fallback) to run silently in the background, live-traceable inside Backup Bridge.'}
+              ? 'Registered directly with Windows Task Scheduler to run silently in the background (zero Command Prompt popups), live-traceable inside Backups Pro.'
+              : 'Registered with systemd --user timers (or cron fallback) to run silently in the background, live-traceable inside Backups Pro.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -311,10 +311,10 @@ export function SchedulesPage({
           const slug = sanitizeJobSlug(job.id);
           const task = tasks.find(
             (t) =>
-              t.taskName === 'BackupBridge-' + slug ||
-              t.taskName === 'BackupBridge-' + job.id ||
-              t.taskName === 'backup-bridge-' + slug + '.timer' ||
-              t.taskName === 'backup-bridge-' + job.id + '.timer' ||
+              t.taskName === 'BackupsPro-' + slug ||
+              t.taskName === 'BackupsPro-' + job.id ||
+              t.taskName === 'backups-pro-' + slug + '.timer' ||
+              t.taskName === 'backups-pro-' + job.id + '.timer' ||
               t.id === 'cron:' + job.id,
           );
           const savedJob = config.profile.schedules.find((s) => s.id === job.id);

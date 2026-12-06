@@ -12,8 +12,6 @@ export const software = {
     url: 'https://git-scm.com/downloads',
     repo: process.platform === 'win32' ? 'git-for-windows/git' : 'git/git',
     wingetId: 'Git.Git',
-    linuxUpdateCmd: 'sudo apt update && sudo apt install --only-upgrade git',
-    linuxInstallCmd: 'sudo apt update && sudo apt install git',
   },
   sevenZip: {
     name: '7-Zip',
@@ -21,8 +19,6 @@ export const software = {
     url: 'https://www.7-zip.org/download.html',
     repo: 'ip7z/7zip',
     wingetId: '7zip.7zip',
-    linuxUpdateCmd: 'sudo apt update && sudo apt install --only-upgrade 7zip',
-    linuxInstallCmd: 'sudo apt update && sudo apt install 7zip',
   },
   rclone: {
     name: 'rclone',
@@ -31,8 +27,6 @@ export const software = {
     url: 'https://rclone.org/downloads/',
     repo: 'rclone/rclone',
     wingetId: 'Rclone.Rclone',
-    linuxUpdateCmd: 'rclone selfupdate',
-    linuxInstallCmd: 'sudo apt update && sudo apt install rclone',
   },
   restic: {
     name: 'restic',
@@ -41,8 +35,6 @@ export const software = {
     url: 'https://restic.readthedocs.io/en/stable/020_installation.html',
     repo: 'restic/restic',
     wingetId: 'restic.restic',
-    linuxUpdateCmd: 'restic self-update',
-    linuxInstallCmd: 'sudo apt update && sudo apt install restic',
   },
 } as const;
 
@@ -68,6 +60,60 @@ export interface SoftwareUpdateResult {
   message: string;
   output: string;
   status: SoftwareStatus;
+}
+
+type LinuxPkgMgr = 'apt' | 'dnf' | 'pacman' | 'zypper' | 'unknown';
+
+async function detectLinuxPkgMgr(): Promise<LinuxPkgMgr> {
+  if (process.platform === 'win32') return 'unknown';
+  const probes: Array<[LinuxPkgMgr, string]> = [
+    ['apt', 'apt-get'],
+    ['dnf', 'dnf'],
+    ['pacman', 'pacman'],
+    ['zypper', 'zypper'],
+  ];
+  for (const [mgr, bin] of probes) {
+    try {
+      await execFileAsync(bin, ['--version'], { timeout: 2500 });
+      return mgr;
+    } catch {
+      // try next
+    }
+  }
+  return 'unknown';
+}
+
+function getLinuxToolCommand(id: SoftwareId, mode: 'install' | 'update', mgr: LinuxPkgMgr, selfUpdatable: boolean): string {
+  if (mode === 'update' && selfUpdatable) {
+    if (id === 'rclone') return 'rclone selfupdate';
+    if (id === 'restic') return 'restic self-update';
+  }
+  switch (id) {
+    case 'git':
+      if (mgr === 'apt') return mode === 'update' ? 'sudo apt-get update && sudo apt-get install -y --only-upgrade git' : 'sudo apt-get update && sudo apt-get install -y git';
+      if (mgr === 'dnf') return mode === 'update' ? 'sudo dnf upgrade -y git' : 'sudo dnf install -y git';
+      if (mgr === 'pacman') return 'sudo pacman -Syu --needed git';
+      if (mgr === 'zypper') return mode === 'update' ? 'sudo zypper update -y git' : 'sudo zypper install -y git';
+      return 'Install Git via your Linux package manager (https://git-scm.com/downloads)';
+    case 'sevenZip':
+      if (mgr === 'apt') return 'sudo apt-get update && (sudo apt-get install -y 7zip || sudo apt-get install -y p7zip-full)';
+      if (mgr === 'dnf') return 'sudo dnf install -y p7zip p7zip-plugins';
+      if (mgr === 'pacman') return 'sudo pacman -Syu --needed 7zip';
+      if (mgr === 'zypper') return 'sudo zypper install -y 7zip';
+      return 'Install 7zip or p7zip-full via your Linux package manager';
+    case 'rclone':
+      if (mgr === 'apt') return mode === 'update' ? 'sudo apt-get update && sudo apt-get install -y --only-upgrade rclone' : 'sudo apt-get update && sudo apt-get install -y rclone';
+      if (mgr === 'dnf') return mode === 'update' ? 'sudo dnf upgrade -y rclone' : 'sudo dnf install -y rclone';
+      if (mgr === 'pacman') return 'sudo pacman -Syu --needed rclone';
+      if (mgr === 'zypper') return mode === 'update' ? 'sudo zypper update -y rclone' : 'sudo zypper install -y rclone';
+      return 'curl -fsSL https://rclone.org/install.sh | sudo bash';
+    case 'restic':
+      if (mgr === 'apt') return mode === 'update' ? 'sudo apt-get update && sudo apt-get install -y --only-upgrade restic' : 'sudo apt-get update && sudo apt-get install -y restic';
+      if (mgr === 'dnf') return mode === 'update' ? 'sudo dnf upgrade -y restic' : 'sudo dnf install -y restic';
+      if (mgr === 'pacman') return 'sudo pacman -Syu --needed restic';
+      if (mgr === 'zypper') return mode === 'update' ? 'sudo zypper update -y restic' : 'sudo zypper install -y restic';
+      return 'Install restic via your Linux package manager (https://restic.readthedocs.io/)';
+  }
 }
 
 function versionParts(version: string): number[] {
@@ -106,8 +152,9 @@ async function isFileWritable(filePath: string | null): Promise<boolean> {
 }
 
 export async function checkSoftware(machine: MachineConfig, updates: boolean): Promise<SoftwareStatus[]> {
-  const [wingetReady, ...tools] = await Promise.all([
+  const [wingetReady, linuxMgr, ...tools] = await Promise.all([
     hasWinget(),
+    detectLinuxPkgMgr(),
     findGitExecutable(machine.gitPath),
     findSevenZipExecutable(machine.sevenZipPath),
     findRcloneExecutable(machine.rclonePath),
@@ -139,7 +186,7 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
           (id === 'rclone' || id === 'restic') && Boolean(executable) && (await isFileWritable(executable));
         result.canAutoUpdate = selfUpdatable;
         result.updateMethodLabel = selfUpdatable ? `${id} self-update` : undefined;
-        result.updateCommandHint = result.installed ? info.linuxUpdateCmd : info.linuxInstallCmd;
+        result.updateCommandHint = getLinuxToolCommand(id, result.installed ? 'update' : 'install', linuxMgr, selfUpdatable);
       }
 
       if (updates) {
@@ -147,7 +194,7 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
           const tags = info.repo === 'git/git';
           const response = await fetch(
             `https://api.github.com/repos/${info.repo}/${tags ? 'tags?per_page=100' : 'releases/latest'}`,
-            { headers: { 'User-Agent': 'Backup-Bridge' }, signal: AbortSignal.timeout(10000) },
+            { headers: { 'User-Agent': 'Backups-Pro' }, signal: AbortSignal.timeout(10000) },
           );
           if (!response.ok) throw new Error(`Release service returned HTTP ${response.status}`);
           const data = await response.json();
@@ -179,8 +226,8 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
  * Safely installs or updates an allowlisted external tool without shell interpolation:
  * - Windows: invokes official `winget` using hardcoded exact package IDs.
  * - Linux: invokes `rclone selfupdate` / `restic self-update` when the binary is user-writable,
- *   otherwise returns the exact distro package-manager command for the user.
- * Installing or updating `rclone` or `restic` NEVER changes Backup Bridge's security kill-switches.
+ *   otherwise returns the detected distro package-manager command (apt/dnf/pacman/zypper).
+ * Installing or updating `rclone` or `restic` NEVER changes Backups Pro's security kill-switches.
  */
 export async function installOrUpdateSoftware(
   id: SoftwareId,
@@ -191,6 +238,7 @@ export async function installOrUpdateSoftware(
     throw new Error(`Unknown software tool "${String(id)}".`);
   }
   const info = software[id];
+  const linuxMgr = await detectLinuxPkgMgr();
   let ok = false;
   let message = '';
   let output = '';
@@ -239,7 +287,9 @@ export async function installOrUpdateSoftware(
     }
   } else if ((id === 'rclone' || id === 'restic') && mode === 'update') {
     const bin = id === 'rclone' ? await findRcloneExecutable(machine.rclonePath) : await findResticExecutable(machine.resticPath);
-    if (bin && (await isFileWritable(bin))) {
+    const writable = Boolean(bin) && (await isFileWritable(bin));
+    const fallbackCmd = getLinuxToolCommand(id, 'update', linuxMgr, false);
+    if (bin && writable) {
       try {
         const arg = id === 'rclone' ? 'selfupdate' : 'self-update';
         const res = await execFileAsync(bin, [arg], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
@@ -250,15 +300,16 @@ export async function installOrUpdateSoftware(
         const e = err as { stdout?: string; stderr?: string; message?: string };
         output = `${e.stdout ?? ''}\n${e.stderr ?? ''}`.trim() || (e.message ?? String(err));
         ok = false;
-        message = `Self-update failed for ${info.name}. Run in a terminal: ${info.linuxUpdateCmd}`;
+        message = `Self-update failed for ${info.name}. Run in a terminal: ${fallbackCmd}`;
       }
     } else {
       ok = false;
-      message = `On Linux, update system-installed ${info.name} in your terminal: ${info.linuxUpdateCmd}`;
+      message = `On Linux, update system-installed ${info.name} in your terminal: ${fallbackCmd}`;
     }
   } else {
     ok = false;
-    message = `On Linux, run in your terminal: ${mode === 'install' ? info.linuxInstallCmd : info.linuxUpdateCmd}`;
+    const cmd = getLinuxToolCommand(id, mode, linuxMgr, false);
+    message = `On Linux, run in your terminal: ${cmd}`;
   }
 
   const refreshed = (await checkSoftware(machine, true)).find((s) => s.id === id)!;

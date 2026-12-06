@@ -14,4 +14,4 @@ if (process.platform !== 'win32' && fs.existsSync(hookPath)) {
 }
 
 execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: root, stdio: 'inherit' });
-console.log('[backup-bridge] Git core.hooksPath configured to .githooks');
+console.log('[backups-pro] Git core.hooksPath configured to .githooks');

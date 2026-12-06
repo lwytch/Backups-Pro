@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { BackupCatalog } from './catalog.js';
 import { execFileAsync } from './process.js';
 import { sha256File } from './crypto.js';
-import { DIFF_META_FILENAME, type DiffArchiveMetadata } from './diff.js';
+import { DIFF_META_FILENAME, LEGACY_DIFF_META_FILENAME, type DiffArchiveMetadata } from './diff.js';
 import { listMountedVolumes, resolveRegisteredExternalDrives, type MountedVolumeInfo } from './drives.js';
 import {
   atomicMoveWithRetry,
@@ -94,7 +94,7 @@ export async function detectAvailableDestinations(
             rootPath: folder,
             available: true,
             accountHint: displayName || undefined,
-            notes: 'Files On-Demand safe (Backup Bridge never hydrates historical cloud placeholders).',
+            notes: 'Files On-Demand safe (Backups Pro never hydrates historical cloud placeholders).',
           });
         }
       }
@@ -146,7 +146,7 @@ export async function detectAvailableDestinations(
             available: accessible,
             locked: !accessible,
             notes: accessible
-              ? 'Locker accessible. Backup Bridge encryption stays ON for zero-knowledge portability.'
+              ? 'Locker accessible. Backups Pro encryption stays ON for zero-knowledge portability.'
               : 'NordLocker appears locked — unlock NordLocker to sync backups.',
           });
         } else if (entry.name === 'Dropbox') {
@@ -155,7 +155,7 @@ export async function detectAvailableDestinations(
             suggestedName: 'Dropbox',
             rootPath: full,
             available: true,
-            notes: 'Uses your local Dropbox desktop sync folder (zero OAuth tokens stored in Backup Bridge).',
+            notes: 'Uses your local Dropbox desktop sync folder (zero OAuth tokens stored in Backups Pro).',
           });
         }
       }
@@ -179,7 +179,7 @@ export async function detectAvailableDestinations(
               rootPath: acct.path,
               available: true,
               accountHint: acctKind,
-              notes: 'Detected from local Dropbox desktop app (zero OAuth stored in Backup Bridge).',
+              notes: 'Detected from local Dropbox desktop app (zero OAuth stored in Backups Pro).',
             });
           }
         }
@@ -193,7 +193,7 @@ export async function detectAvailableDestinations(
       { type: 'google-drive', name: 'Google Drive', rels: ['GoogleDrive', 'Google Drive', 'My Drive', 'gdrive'], note: 'Linux custom sync folder (Insync, GNOME Online Accounts, or mounted folder)' },
       { type: 'onedrive-personal', name: 'OneDrive Personal', rels: ['OneDrive', 'onedrive'], note: 'Linux OneDrive sync folder (abraunegg/onedrive or custom sync)' },
       { type: 'onedrive-business', name: 'OneDrive Business', rels: ['OneDriveBusiness', 'OneDrive-Business'], note: 'Linux OneDrive Business sync folder' },
-      { type: 'dropbox', name: 'Dropbox', rels: ['Dropbox'], note: 'Dropbox Linux desktop sync folder (zero OAuth stored in Backup Bridge)' },
+      { type: 'dropbox', name: 'Dropbox', rels: ['Dropbox'], note: 'Dropbox Linux desktop sync folder (zero OAuth stored in Backups Pro)' },
     ];
     for (const hint of linuxHints) {
       for (const rel of hint.rels) {
@@ -223,7 +223,7 @@ export async function detectAvailableDestinations(
               rootPath: acct.path,
               available: true,
               accountHint: acctKind,
-              notes: 'Detected from local Dropbox Linux desktop app (zero OAuth stored in Backup Bridge).',
+              notes: 'Detected from local Dropbox Linux desktop app (zero OAuth stored in Backups Pro).',
             });
           }
         }
@@ -275,8 +275,8 @@ export interface ResolvedDestinationTarget {
   available: boolean;
   locked?: boolean;
   rootPath?: string; // e.g. G:\My Drive or P:\
-  backupBridgeRoot?: string; // e.g. G:\My Drive\Backup-Bridge or P:\Backup-Bridge
-  targetDir?: string; // <backupBridgeRoot>/<machineName>/<sourceGroupSlug>
+  backupRoot?: string; // e.g. G:\My Drive\Backups-Pro or P:\Backups-Pro
+  targetDir?: string; // <backupRoot>/<machineName>/<sourceGroupSlug>
   isFat32: boolean;
   reasonIfUnavailable?: string;
 }
@@ -300,13 +300,13 @@ export async function resolveDestinationTarget(
       // Fallback to explicit machine binding path if user configured a raw path
       const bound = config.machine.destinationBindings[dest.id];
       if (bound && fs.existsSync(bound)) {
-        const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backup-Bridge';
+        const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backups-Pro';
         const bbRoot = path.join(expandUserPath(bound), sub);
         return {
           destination: dest,
           available: true,
           rootPath: expandUserPath(bound),
-          backupBridgeRoot: bbRoot,
+          backupRoot: bbRoot,
           targetDir: path.join(bbRoot, sanitizeSlug(config.machine.machineName, 'machine'), sanitizeSlug(sourceGroupName, 'group')),
           isFat32: false,
         };
@@ -325,13 +325,13 @@ export async function resolveDestinationTarget(
       };
     }
 
-    const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backup-Bridge';
+    const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backups-Pro';
     const bbRoot = path.join(match.currentRootPath, sub);
     return {
       destination: dest,
       available: true,
       rootPath: match.currentRootPath,
-      backupBridgeRoot: bbRoot,
+      backupRoot: bbRoot,
       targetDir: path.join(bbRoot, sanitizeSlug(config.machine.machineName, 'machine'), sanitizeSlug(sourceGroupName, 'group')),
       isFat32: match.isFat32,
     };
@@ -378,13 +378,13 @@ export async function resolveDestinationTarget(
     }
   }
 
-  const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backup-Bridge';
+  const sub = dest.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backups-Pro';
   const bbRoot = path.join(expanded, sub);
   return {
     destination: dest,
     available: true,
     rootPath: expanded,
-    backupBridgeRoot: bbRoot,
+    backupRoot: bbRoot,
     targetDir: path.join(bbRoot, sanitizeSlug(config.machine.machineName, 'machine'), sanitizeSlug(sourceGroupName, 'group')),
     isFat32: false,
   };
@@ -575,9 +575,9 @@ function getSnapshotStem(fileName: string): string | null {
 }
 
 /**
- * Applies retention pruning to Backup Bridge snapshot files (`bb_*`) AND verified plain-copy folders
+ * Applies retention pruning to Backups Pro snapshot files (`bb_*`) AND verified plain-copy folders
  * (`files-*`, `diff-*`) inside a destination's machine/group directory.
- * Never touches `.bb-resume-*` staging folders or non-Backup-Bridge user data, and ALWAYS protects
+ * Never touches `.bb-resume-*` staging folders or non-Backups-Pro user data, and ALWAYS protects
  * any Base Full archive or folder referenced by a kept Differential snapshot.
  */
 export async function applyRetentionInDirectory(
@@ -637,13 +637,16 @@ export async function applyRetentionInDirectory(
   const candidatePrune = selectSnapshotsToPrune(allEntries, policy, options?.now ?? new Date());
   const pruneStemSet = new Set(candidatePrune.map((e) => e.stem));
 
-  // Protect any Base Full snapshot referenced by a kept Differential snapshot (archive .manifest.json OR plain-copy .backup-bridge-diff.json)
+  // Protect any Base Full snapshot referenced by a kept Differential snapshot (archive .manifest.json OR plain-copy .backups-pro-diff.json)
   const protectedBaseStems = new Set<string>();
   for (const entry of allEntries) {
     if (pruneStemSet.has(entry.stem)) continue;
     if (entry.kind === 'plain-copy') {
-      const diffMetaPath = path.join(targetDir, entry.stem, DIFF_META_FILENAME);
-      if (fs.existsSync(diffMetaPath)) {
+      const diffMetaPath = [
+        path.join(targetDir, entry.stem, DIFF_META_FILENAME),
+        path.join(targetDir, entry.stem, LEGACY_DIFF_META_FILENAME),
+      ].find((p) => fs.existsSync(p));
+      if (diffMetaPath) {
         try {
           const parsed = JSON.parse(await fsp.readFile(diffMetaPath, 'utf8')) as Partial<DiffArchiveMetadata>;
           if (parsed.backupMode === 'differential' && parsed.baseArchiveFile) {
@@ -751,7 +754,7 @@ export async function reconcileCatalogWithAttachedDrives(
 
   for (const dest of config.profile.destinations) {
     const resolved = await resolveDestinationTarget(dest, config, 'probe', mountedVolumes);
-    if (!resolved.available || !resolved.backupBridgeRoot || !resolved.rootPath) {
+    if (!resolved.available || !resolved.backupRoot || !resolved.rootPath) {
       skippedOfflineDestinations.push(dest.name);
       continue;
     }
@@ -772,27 +775,27 @@ export async function reconcileCatalogWithAttachedDrives(
     for (const copy of snap.copies) {
       if (copy.status !== 'synced' && copy.status !== 'removed') continue;
       const resolved = availableByDestId.get(copy.destinationId);
-      if (!resolved?.backupBridgeRoot) continue;
+      if (!resolved?.backupRoot) continue;
 
       checkedCopies++;
       const relNorm = copy.relativePath.replace(/[\\/]+/g, path.sep);
       const candidates: string[] = [];
 
       if (snap.format === 'plain-copy') {
-        candidates.push(path.join(resolved.backupBridgeRoot, machineSlug, groupSlug, relNorm));
+        candidates.push(path.join(resolved.backupRoot, machineSlug, groupSlug, relNorm));
         if (copy.mountPath && resolved.destination.type !== 'external-drive') {
           candidates.push(path.join(copy.mountPath, relNorm));
         }
       } else if (snap.format === 'restic') {
-        candidates.push(path.join(resolved.backupBridgeRoot, machineSlug, groupSlug, relNorm));
+        candidates.push(path.join(resolved.backupRoot, machineSlug, groupSlug, relNorm));
         if (copy.mountPath && resolved.destination.type !== 'external-drive') {
           candidates.push(path.join(copy.mountPath, relNorm));
         }
       } else {
-        candidates.push(path.join(resolved.backupBridgeRoot, relNorm));
+        candidates.push(path.join(resolved.backupRoot, relNorm));
         if (copy.mountPath && resolved.destination.type !== 'external-drive') {
           const base = copy.mountPath.replace(/[\\/]+$/, '');
-          const subpathClean = resolved.destination.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backup-Bridge';
+          const subpathClean = resolved.destination.subpath.replace(/^[\\/]+|[\\/]+$/g, '') || 'Backups-Pro';
           candidates.push(
             base.endsWith(subpathClean) ? path.join(base, relNorm) : path.join(base, subpathClean, relNorm)
           );
@@ -860,12 +863,12 @@ export async function applyRetentionNowForDestination(
 
   const mountedVolumes = await listMountedVolumes();
   const resolved = await resolveDestinationTarget(dest, config, 'probe', mountedVolumes);
-  if (!resolved.available || !resolved.backupBridgeRoot) {
+  if (!resolved.available || !resolved.backupRoot) {
     throw new Error(resolved.reasonIfUnavailable ?? `Destination "${dest.name}" is currently offline or detached.`);
   }
 
   const machineSlug = sanitizeSlug(config.machine.machineName, 'machine');
-  const machineDir = path.join(resolved.backupBridgeRoot, machineSlug);
+  const machineDir = path.join(resolved.backupRoot, machineSlug);
   const dryRun = Boolean(options?.dryRun);
 
   let prunedCount = 0;

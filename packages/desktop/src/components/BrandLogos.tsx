@@ -1,12 +1,20 @@
 import React from 'react';
-import type { DestinationType, PlatformOS } from '@backup-bridge/core';
+import type { DestinationType, PlatformOS } from '@backups-pro/core';
 
-export const BackupBridgeLogo: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
-  <svg viewBox="0 0 36 36" fill="none" className={className} aria-label="Backup Bridge">
-    <rect width="36" height="36" rx="9" fill="#0f172a" stroke="#1e293b" strokeWidth="1.5" />
-    <path d="M6 23 C11 13, 25 13, 30 23" stroke="#38bdf8" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M10.5 23 L10.5 27.5 M18 15.5 L18 27.5 M25.5 23 L25.5 27.5" stroke="#34d399" strokeWidth="2.3" strokeLinecap="round" />
-    <circle cx="18" cy="10.5" r="2.6" fill="#38bdf8" />
+export const BackupsProLogo: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <svg viewBox="0 0 36 36" fill="none" className={className} aria-label="Backups Pro">
+    <rect x="1" y="1" width="34" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1" />
+    <text
+      x="18"
+      y="26.5"
+      textAnchor="middle"
+      fill="#141418"
+      fontFamily="Segoe UI, -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif"
+      fontWeight="900"
+      fontSize="23"
+    >
+      B
+    </text>
   </svg>
 );
 

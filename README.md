@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/screenshots/00-hero-banner.png" alt="Backup Bridge — Zero-trust encrypted backups for Git repositories, local folders, cloud drives & USB storage on Windows and Linux" width="100%"></p>
+<p align="center"><img src="docs/screenshots/00-hero-banner.png" alt="Backups Pro — Zero-trust encrypted backups for Git repositories, local folders, cloud drives & USB storage on Windows and Linux" width="100%"></p>
 
 <div align="center">
 
@@ -6,31 +6,70 @@
   [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.15.0-22c55e)](#requirements)
   [![Encryption](https://img.shields.io/badge/Encryption-scrypt%20%2B%20AES--256--GCM-10b981)](#backup-formats--encryption)
   [![Zero Native Addons](https://img.shields.io/badge/Native_C%2B%2B_Deps-None-8b5cf6)](#architecture)
-  [![License](https://img.shields.io/badge/License-MIT-blue)](#disclaimer-of-liability)
+  [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
+  [![Security Policy](https://img.shields.io/badge/Security-SECURITY.md-14b8a6)](SECURITY.md)
   [![Release](https://img.shields.io/badge/Release-v1.1.0-f59e0b)](#release-notes)
 
 </div>
 
-**Backup Bridge** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
+**Backups Pro** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter and mount changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
 
-> **Privacy & Repo Hygiene by Design:** All runtime settings, SQLite history, logs, and OS keyring credentials live strictly outside the repository in OS AppData (`%APPDATA%\BackupBridge`, `%LOCALAPPDATA%\BackupBridge`) or XDG (`~/.config/backup-bridge`, `~/.local/state/backup-bridge`). Zero passphrases, OAuth tokens, personal paths, or live filenames ever enter destination manifests or Git.
+> **Privacy & Repo Hygiene by Design:** All runtime settings, SQLite history, logs, and OS keyring credentials live strictly outside the repository in OS AppData (`%APPDATA%\BackupsPro`, `%LOCALAPPDATA%\BackupsPro`) or XDG (`~/.config/backups-pro`, `~/.local/state/backups-pro`). Zero passphrases, OAuth tokens, personal paths, or live filenames ever enter destination manifests or Git. See [`SECURITY.md`](./SECURITY.md) for the complete security model and threat boundaries.
 
 ---
 
-## Why Backup Bridge Instead of Manual Copying or Basic Cloud Sync?
+## How Backups Pro Works
 
-| Manual copying / basic desktop cloud sync | Backup Bridge |
+### 1. End-to-End Encrypted Backup & 3-2-1 Delivery Flow
+
+```mermaid
+flowchart LR
+    SRC["Source Folders & Git Repos\n(Strictly Read-Only)"] --> SEL["File Selection & Pre-Flight\n(Exclusions + Git Lock Check)"]
+    SEL --> STAGE["Local Staging & Client-Side AEAD\n(scrypt / argon2id + AES-256-GCM)"]
+    STAGE --> VERIFY["Integrity Verification\n(SHA-256 + git fsck + Live-Change Gate)"]
+    VERIFY --> USB["External USB Drives\n(3-Tier Identity - Drive-Letter Safe)"]
+    VERIFY --> CLOUD["Cloud Sync Folders\n(OneDrive, Google Drive, Dropbox, iCloud, NordLocker)"]
+    VERIFY --> NAS["Local / NAS Storage\n(Encrypted Archive or Verified Plain Copy)"]
+    VERIFY --> CAT["Local SQLite Catalog\n(catalog.db + Coverage + 3-2-1 Score)"]
+```
+
+### 2. Weekly Full + Daily Differential Lifecycle & Auto-Merged Restore
+
+```mermaid
+flowchart LR
+    SUN["Sunday: Base Full (_full)\n(Self-Contained - Protected by Retention)"] --> MON["Mon-Sat: Fast Differentials (_diff)\n(Changed Files + Encrypted Deletion Record)"]
+    MON --> RET["Retention Engine\n(Keep N / GFS / Days / Max GB)\nNever Deletes Needed Base Full"]
+    SUN --> REST["Safe Verified Restore\n(New Empty Folder Only)"]
+    MON --> REST
+    REST --> MERGE["Auto-Merge Base Full + Diff\n+ Apply Deletions + git fsck"]
+```
+
+### 3. Multi-Machine Config Sync & Fleet Status (Windows + Linux)
+
+```mermaid
+flowchart TD
+    W["Windows Machine\nLocal machine.json + Windows DPAPI Key"] <-->|"AEAD .bbcfg (Zero Plaintext)"| SYNC{"Conflict-Free Merge\n(Stable ID + Timestamp + Tombstones)"}
+    L["Linux Machine\nLocal machine.json + Secret Service / libsecret"] <-->|"AEAD .bbcfg (Zero Plaintext)"| SYNC
+    SYNC <--> CHA["Channel A: Drive & Cloud Vault\n(Backups-Pro/_config/*.bbcfg)"]
+    SYNC <--> CHB["Channel B: Separate Private Git Repo\n(Hard BBCF Pre-Push Guard + Fleet Heartbeats)"]
+```
+
+---
+
+## Why Backups Pro Instead of Manual Copying or Basic Cloud Sync?
+
+| Manual copying / basic desktop cloud sync | Backups Pro |
 | :--- | :--- |
 | Cloud folders sync deletions and ransomware instantly (sync is not a backup) | Immutable, timestamped, AEAD-encrypted snapshots with customizable retention (`Keep N`, `Smart GFS`, `Days`, `Max GB`) |
 | Unencrypted files sitting in cloud providers or lost USB drives | Client-side `scrypt` + `AES-256-GCM` authenticated encryption with zero CLI password leaks and offline recovery (`scripts/decrypt-bbx.mjs`) |
-| Drive-letter changes (`D:` → `E:` → `P:`) break backup scripts | 3-tier USB drive identity (Volume GUID/Serial + `.backup-bridge-drive.json` marker) recognizes drives on any letter or Linux mount |
+| Drive-letter changes (`D:` → `E:` → `P:`) or Linux mount shifts break scripts | 3-tier USB drive identity (Volume GUID/Serial + `.backups-pro-drive.json` marker + Linux `lsblk` parent transport detection) |
 | Backing up live `.git` folders corrupts repos or breaks on IDE locks | Strictly read-only Git health inspection, lock detection/retry, live-change approval gate, and post-backup `git fsck` verification |
 | Copying 25 GB every night is slow and fills drives quickly | **Full + Differential** and **Weekly Full + Daily Diff** with Base Full retention protection and automatic merged restore |
 | Separate scripts and blind cron jobs per machine | Unified desktop GUI + silent headless CLI (`Task Scheduler` / `systemd --user`) + conflict-free multi-machine Config Sync & Fleet status |
 
 ## Who Is This For?
 
-| Role | How Backup Bridge Helps |
+| Role | How Backups Pro Helps |
 | :--- | :--- |
 | **Developers & Engineers** | Protect local Git repositories (including uncommitted edits and unpushed commits) read-only, verify with `git fsck`, and optionally skip rebuildable `node_modules`/`dist`/`target` trees with full Backup Coverage reports. |
 | **Multi-Machine Windows + Linux Users** | Share backup groups, schedules, and retention rules conflict-free across desktops and laptops via Channel A (`.bbcfg` drive vault) or Channel B (separate private Git repo) while keeping local paths (`C:\Path\To\Projects` vs `~/projects`) independent. |
@@ -41,69 +80,75 @@
 
 ## Installation & Shortcuts (Windows vs Linux)
 
-Backup Bridge runs directly from Node.js + Electron on **Windows 10/11** and **Linux (Ubuntu, Debian, Fedora, Arch, etc.)**. Both the desktop app and headless CLI share the exact same configuration and SQLite catalog.
+Backups Pro runs directly from Node.js + Electron on **Windows 10/11** and **Linux (Ubuntu, Debian, Linux Mint, Fedora, Arch, openSUSE, etc.)**. Both the desktop app and headless CLI share the exact same configuration and SQLite catalog.
 
-> **No Windows `.cer` Certificate or MSIX Required:** Because Backup Bridge is a Node.js + Electron desktop/CLI app (not a packaged Windows Store/MSIX app requiring UWP package identity), you do **not** need to install or trust a self-signed `.cer` certificate to run or update it. Pull/update the checkout, run `npm run build` (or `npm start`), and refresh your menu shortcut when needed.
+> **No Windows `.cer` Certificate or MSIX Required:** Because Backups Pro is a Node.js + Electron desktop/CLI application (not a packaged Windows Store/MSIX app requiring UWP package identity), you do **not** need to install or trust a self-signed `.cer` certificate to run or update it. Pull updates, run `npm run build` (or `npm start`), and refresh your menu shortcut when needed.
 
 ### Windows (PowerShell)
 
+Prerequisites: **Node.js `>= 22.15.0`** (`winget install OpenJS.NodeJS.LTS`) and **Git for Windows** (`winget install Git.Git`).
+
 ```powershell
-git clone https://github.com/<owner>/backup-bridge.git
-cd backup-bridge
+git clone https://github.com/<owner>/Backups-Pro.git
+cd Backups-Pro
 
 npm ci
 npm run setup:hooks
 npm start
 
-# Add Backup Bridge to your per-user Windows Start Menu
+# Add Backups Pro to your per-user Windows Start Menu
 .\scripts\install-start-menu.ps1
 ```
 
-> Re-run `.\scripts\install-start-menu.ps1` if you move the repository checkout. Enable **Start Backup Bridge in the tray when I sign in to Windows** under **Setup → This Machine** to start minimized in the tray automatically.
+> Re-run `.\scripts\install-start-menu.ps1` if you move the repository checkout. Enable **Start Backups Pro in the tray when I sign in to Windows** under **Setup → This Machine** to launch minimized in the tray automatically.
 
-### Linux (Bash)
+### Linux (Bash — Automatic Node 22 Bootstrap)
+
+Many Linux distros (Ubuntu 22.04/24.04, Debian 12, Linux Mint) ship older Node.js 18/20 in default `apt` repos, which causes `npm ci` to fail with `EBADENGINE` (Backups Pro requires Node.js `>= 22.15.0` for built-in `node:sqlite` and Zstd).
+
+Use the included **`scripts/setup-linux.sh`** bootstrapper — it automatically checks your Node version, installs **Node.js 22 LTS per-user via `nvm` (zero `sudo` required)** if your system Node is outdated, detects your distro package manager (`apt`/`dnf`/`pacman`/`zypper`) to advise on optional desktop helpers, runs `npm ci`, `npm run setup:hooks`, `npm run build`, and installs your Linux Applications menu entry with your Node 22 `PATH` pinned:
 
 ```bash
-# Optional: install native desktop keyring & toast notification helpers (Debian/Ubuntu)
-sudo apt install -y libsecret-tools libnotify-bin
-# Fedora: sudo dnf install -y libsecret libnotify
-# Arch:   sudo pacman -S libsecret libnotify
+git clone https://github.com/<owner>/Backups-Pro.git
+cd Backups-Pro
 
-git clone https://github.com/<owner>/backup-bridge.git
-cd backup-bridge
+# One-command Linux setup (auto-installs Node 22 LTS via nvm if needed, builds, adds app launcher)
+bash scripts/setup-linux.sh
 
-npm ci
-npm run setup:hooks
+# Optional: native GNOME/KDE keyring & desktop notification helpers
+# Debian/Ubuntu/Mint: sudo apt install -y libsecret-tools libnotify-bin
+# Fedora/RHEL:        sudo dnf install -y libsecret libnotify
+# Arch/Manjaro:       sudo pacman -S libsecret libnotify
+# openSUSE:           sudo zypper install libsecret-tools libnotify-tools
+
+# Launch Backups Pro (or open "Backups Pro" from your Linux Applications menu)
 npm start
-
-# Add Backup Bridge to your Linux Applications menu (~/.local/share/applications/)
-bash scripts/install-linux-desktop.sh
-# Remove later: bash scripts/install-linux-desktop.sh --uninstall
 ```
 
-> Enable **Start Backup Bridge in the tray when I sign in to Linux** under **Setup → This Machine** to register `~/.config/autostart/backup-bridge.desktop`. Headless scheduled backups run independently via `systemd --user` timers (`Persistent=true`) or `cron`.
+> To remove the Linux Applications menu entry later, run `bash scripts/install-linux-desktop.sh --uninstall`. Enable **Start Backups Pro in the tray when I sign in to Linux** under **Setup → This Machine** to register `~/.config/autostart/backups-pro.desktop`. Headless scheduled backups run independently via `systemd --user` timers (`Persistent=true`, with your Node 22 binary directory pinned into `PATH`) or `cron`.
 
 ### Windows vs Linux Parity Matrix
 
 | Capability | Windows | Linux |
 | :--- | :--- | :--- |
-| **Config & State Paths** | `%APPDATA%\BackupBridge` & `%LOCALAPPDATA%\BackupBridge` | `~/.config/backup-bridge` & `~/.local/state/backup-bridge` |
+| **Config & State Paths** | `%APPDATA%\BackupsPro` & `%LOCALAPPDATA%\BackupsPro` | `~/.config/backups-pro` & `~/.local/state/backups-pro` |
 | **Master Key Storage** | Windows DPAPI (`CryptProtectData`) | Secret Service (`secret-tool` / `libsecret`) + `chmod 600` fallback |
-| **USB Drive Identity** | Volume GUID/Serial + `.backup-bridge-drive.json` | `lsblk -J -b` + `statfs` + `.backup-bridge-drive.json` |
-| **Background Scheduler** | Task Scheduler + hidden `wscript.exe` (zero console popup) | `systemd --user` timers (`Persistent=true`) or `crontab` |
+| **USB Drive Identity** | Volume GUID/Serial + `.backups-pro-drive.json` | `lsblk -J -b` (parent transport inheritance) + `statfs` + `.backups-pro-drive.json` |
+| **Background Scheduler** | Task Scheduler + hidden `wscript.exe` (zero console popup) | `systemd --user` timers (`Persistent=true`, `PATH`-pinned) or `crontab` |
 | **Desktop Notifications** | Native Windows Toast Popups | Native `notify-send` / Electron desktop notifications |
 | **App Menu Shortcut** | `.\scripts\install-start-menu.ps1` | `bash scripts/install-linux-desktop.sh` |
-| **Tray Sign-In Auto-Start** | `HKCU\...\Run` (toggle in **Setup**) | `~/.config/autostart/backup-bridge.desktop` (toggle in **Setup**) |
+| **Tray Sign-In Auto-Start** | `HKCU\...\Run` (toggle in **Setup**) | `~/.config/autostart/backups-pro.desktop` (toggle in **Setup**) |
+| **Software Install/Update** | One-click official `winget` commands | Auto-detected `apt`/`dnf`/`pacman`/`zypper` commands + writable self-updates |
 | **Cloud Sync Folders** | Google Drive, OneDrive, Dropbox, iCloud, NordLocker, NAS | Dropbox (`~/.dropbox/info.json`), custom mounts (`abraunegg/onedrive`, Insync, SMB/SSHFS) |
 
 ---
 
 ## Requirements
 
-- **Node.js `>= 22.15.0`** (uses built-in `node:sqlite`, `node:crypto`, `node:zlib` — zero native C++ `node-gyp` build dependencies)
-- **Git** (read-only repository health, `git fsck` verification, and optional Channel B Private Config Git Repo sync)
-- **Optional external tools** (auto-detected and updatable in **Software & Security**):
-  - **7-Zip (`7z`)** — only required for `.7z.bbx` or `.7z` formats
+- **Node.js `>= 22.15.0`** (uses built-in `node:sqlite`, `node:crypto`, `node:zlib` — zero native C++ `node-gyp` build dependencies; `scripts/check-node-version.mjs` validates this before build/start with clear upgrade steps)
+- **Git** (separate external CLI tool used read-only for repository health, `git fsck` verification, and optional Channel B Private Config Git Repo sync)
+- **Optional external tools** (separate third-party tools — **not bundled**; auto-detected and updatable in **Software & Security**):
+  - **7-Zip (`7z` / `7zz`)** — only required for `.7z.bbx` or `.7z` formats
   - **Rclone (`rclone`)** — locked OFF by default; only required for opt-in **Cloud Pull**
   - **Restic (`restic`)** — locked OFF by default; only required for opt-in Local/USB/NAS deduplicated repositories
 
@@ -143,7 +188,7 @@ bash scripts/install-linux-desktop.sh
 | **Automatic jobs** | Configure silent OS schedules (Weekly Full + Daily Diff 7-day plan, group/file/retention overrides) and verify live OS Task Scheduler / `systemd` / `cron` registrations. |
 | **Config Sync** | **Channel A** (Drive/Cloud `.bbcfg` Config Vault) & **Channel B** (separate Private Config & Fleet Git Repo) with granular auto-sync controls and architecture guide. |
 | **Setup** | **Master Encryption Key** + Offline Recovery Kit, **This Machine** (Friendly Name, Staging Folder, Tray Sign-In Auto-Start), **OS Job Notifications**, and **Global Backup Safety Defaults**. |
-| **Software & Security** | Per-machine `rclone`/`restic` security kill-switches, local version diagnostics, allowlisted upstream update checks, and one-click updates (`winget` on Windows; self-update/CLI commands on Linux). |
+| **Software & Security** | Per-machine `rclone`/`restic` security kill-switches, local version diagnostics, allowlisted upstream update checks, and distro-aware update commands (`winget` on Windows; `apt`/`dnf`/`pacman`/`zypper` + writable self-updates on Linux). |
 | **Help & Guide** | Searchable offline reference synchronized with every feature, Windows/Linux setup guide, and CLI command. |
 
 > Press **`Ctrl+K`** anywhere to open the **Command Palette** for instant navigation, Full/Diff/Forced backups, Dry Run, **Sync Backups with Attached Drives**, pending delivery resume, retained log history, and Dark/Light theme switching.
@@ -159,21 +204,21 @@ bash scripts/install-linux-desktop.sh
 - **Restic (Opt-In)**: Encrypted deduplicated snapshots strictly for Local/USB/NAS (hard-blocked on desktop cloud sync folders and locked OFF by default).
 
 ### Full, Differential & Multi-Group 3-2-1 Compliance
-- **Differential Mode**: Compares live scans against local Base Full baselines (`state/baselines/`), packs only added/modified files plus a `.backup-bridge-diff.json` deletion record, protects referenced Base Full snapshots from retention pruning, and automatically merges Base Full + Differential + deletions during **Restore**.
-- **Weekly Full + Daily Differential**: Configure a single daily job in **Automatic jobs**, choose your Full day (e.g., Sunday), and Backup Bridge automatically runs a Base Full on that day and fast Differentials on the other 6 days (promoting automatically to Full if the PC was offline on the Full day).
+- **Differential Mode**: Compares live scans against local Base Full baselines (`state/baselines/`), packs only added/modified files plus a `.backups-pro-diff.json` deletion record, protects referenced Base Full snapshots from retention pruning, and automatically merges Base Full + Differential + deletions during **Restore**.
+- **Weekly Full + Daily Differential**: Configure a single daily job in **Automatic jobs**, choose your Full day (e.g., Sunday), and Backups Pro automatically runs a Base Full on that day and fast Differentials on the other 6 days (promoting automatically to Full if the PC was offline on the Full day).
 - **Multi-Group 3-2-1**: Evaluates ≥3 copies, ≥2 media types, and ≥1 offsite copy independently for every enabled Source Group in the Dashboard's **Source Group Protection & 3-2-1 Breakdown** matrix.
 
 ### File Selection, Backup Coverage, Retention & Drive Sync
 - **Shared File Selection**: Choose **All files**, **Development exclusions**, or **Custom exclusions** on Source Groups and Automatic Jobs and inspect exact counts via **Preview selected files**. Every snapshot records a local **Backup coverage** report in `catalog.db` (never leaked into destination manifests).
 - **Live-Change Policy**: Under **Setup → Global Backup Safety Defaults**, choose **Ask my approval before publishing** (inspect live IDE/Git edits on Dashboard and click **Approve, Re-verify & Publish** in seconds), **Auto-reconcile up to limit**, or **Strict**. Genuine storage corruption always fails hard.
 - **Customizable Retention**: Configure **Keep last N**, **Smart GFS**, **Keep for N days**, **Keep forever**, and optional **Max GB** per Destination, Source Group, or Automatic Job (precedence: Job → Source Group → Destination) for both encrypted archives and plain copies, with safe pre-backup excess pruning when disk space is tight.
-- **Sync with Drives**: Manually deleted old backups on an external drive? Click **Sync with Drives** in **Backups** (`backup-bridge backups sync`) to reconcile attached drives without touching detached USB history or hydrating cloud placeholders, then hide or purge dead catalog rows anytime.
+- **Sync with Drives**: Manually deleted old backups on an external drive? Click **Sync with Drives** in **Backups** (`backups-pro backups sync`) to reconcile attached drives without touching detached USB history or hydrating cloud placeholders, then hide or purge dead catalog rows anytime.
 
 ### Multi-Machine Config Sync (Channel A & Channel B)
 - **Shared (`profile.json`)**: Source Group names, backup formats & modes, exclusions, retention rules, automatic schedules, registered USB drive IDs, notifications, and safety defaults.
 - **Local Only (`machine.json`)**: Machine-local folder paths (`C:\Path\To\Projects` on Windows vs `~/projects` on Linux), local cloud mount roots, staging drive, friendly machine name, and `rclone`/`restic` security gates.
 - **Channel A — Drive & Cloud Config Vault (`.bbcfg`, on by default)**: Automatically writes AEAD-encrypted `_config/*.bbcfg` revisions alongside encrypted backups for 100% offline bare-metal recovery.
-- **Channel B — Private Config & Fleet Git Repo (optional, off by default)**: Point to a **separate empty Private Git repo** (e.g., `backup-bridge-config`). Auto-encrypts to `.bbcfg` on push with a hard `BBCF` pre-push guard blocking plaintext files, merges concurrent edits conflict-free by stable ID + timestamp + tombstones, and publishes per-machine Fleet backup & scheduled-job heartbeats to your Dashboard.
+- **Channel B — Private Config & Fleet Git Repo (optional, off by default)**: Point to a **separate empty Private Git repo** (e.g., `backups-pro-config`). Auto-encrypts to `.bbcfg` on push with a hard `BBCF` pre-push guard blocking plaintext files, merges concurrent edits conflict-free by stable ID + timestamp + tombstones, and publishes per-machine Fleet backup & scheduled-job heartbeats to your Dashboard.
 
 ---
 
@@ -220,34 +265,41 @@ node scripts/decrypt-bbx.mjs path/to/backup.tar.zst.bbx restored.tar.zst
 
 | Symptom | Fix |
 | :--- | :--- |
+| Linux `npm ci` fails with `EBADENGINE` (unsupported Node/npm version) | Linux distro repos often ship Node 18/20. Run `bash scripts/setup-linux.sh` — it automatically installs Node.js 22 LTS per-user via `nvm` (zero `sudo`), builds the workspace, and installs the Applications menu launcher with Node 22 pinned in `PATH`. |
+| Linux software update command failed (`7zip` not found or `rclone selfupdate` permission denied) | Backups Pro auto-detects `apt` (`7zip \|\| p7zip-full`), `dnf`, `pacman`, and `zypper`, and only runs `rclone selfupdate` / `restic self-update` when the binary is user-writable. Re-open **Software & Security** and click **Check installed versions & updates** to refresh your distro commands. |
 | Backup paused with "Awaiting Live-Change Approval" | An open IDE, dev server, or GitHub Desktop modified file(s) mid-backup while 0 files were missing or corrupted. Inspect the changed file list on **Dashboard → Pending Approvals** and click **Approve, Re-verify & Publish** (finishes in seconds), or adjust the policy under **Setup → Global Backup Safety Defaults**. |
 | Automatic job shows `Ready (Attention)` in orange | Hover the badge or read the inline yellow **Why this scheduled task needs attention** box on **Automatic jobs** (common causes: unsaved schedule drift or legacy console task), then click **Save & apply jobs**. |
 | Deleted old backups manually on a USB drive still appear in Backups | Plug in the drive, open **Backups**, and click **Sync with Drives** (or `npm run cli -- backups sync`). Detached USB drives are safely skipped. Keep **Hide removed** checked or click **Purge Removed** to clear dead catalog rows. |
 | Staging drive ran low on space during verification | Point **Setup → This Machine → Staging Folder** to a drive with more free space, clear leftover workspaces via **Dashboard → Staging Data**, or configure a tighter **Retention Policy** on **Destinations**. |
 | Backup file count looks smaller than Windows Explorer folder count | Open **Backups → Backup coverage** to inspect whether **Development exclusions** (`node_modules`, `dist`, `build`, etc.) omitted dependency trees. Switch **File selection** to **All files** on **Sources & Git** or **Automatic jobs** if you want every dependency and build file included. |
 | Channel B `Encrypt & Push` failed with pre-push guard error | Confirm your Channel B remote is a **separate empty Private Git repo** (not your app checkout) and contains no stray plaintext files outside `.bbcfg` bundles and standard GitHub boilerplate. |
-| Linux notifications or keyring unavailable | Install `libsecret-tools` and `libnotify-bin` (or equivalent for your distro). Without `secret-tool`, Backup Bridge automatically falls back to a `chmod 600` keyfile in `~/.config/backup-bridge`. |
+| Linux notifications or keyring unavailable | Install `libsecret-tools` and `libnotify-bin` (Debian/Ubuntu), `libsecret libnotify` (Fedora/Arch), or `libsecret-tools libnotify-tools` (openSUSE). Without `secret-tool`, Backups Pro falls back to a `chmod 600` keyfile in `~/.config/backups-pro`. |
 
 ---
 
 ## Architecture
 
 ```text
-backup-bridge/
+Backups-Pro/
 ├── packages/
-│   ├── core/          # Shared TypeScript engine: AEAD/7z/plain-copy/restic drivers, diff engine,
-│   │                  # SQLite catalog, multi-group 3-2-1 compliance, retention, drive registry,
-│   │                  # cloud adapters, config vault, fleet sync, OS scheduler, notifications
-│   ├── cli/           # Headless Node.js CLI for terminals, Task Scheduler, systemd & cron
-│   └── desktop/       # Electron + React + TypeScript + Tailwind GUI & system tray app
+│   ├── core/          # @backups-pro/core: zero-dependency Node built-ins backup engine,
+│   │                  # AEAD/7z/plain-copy/restic drivers, diff engine, SQLite catalog,
+│   │                  # multi-group 3-2-1, retention, USB drive registry, cloud adapters,
+│   │                  # config vault, fleet sync, OS scheduler, notifications
+│   ├── cli/           # @backups-pro/cli: headless `backups-pro` CLI for terminals, Task Scheduler, systemd & cron
+│   └── desktop/       # @backups-pro/desktop: Electron + React + TypeScript + Tailwind GUI & system tray app
 ├── docs/screenshots/  # Hero banner & sanitized blank-config desktop screenshots
 ├── scripts/
+│   ├── check-node-version.mjs   # Friendly Node.js >= 22.15.0 preflight check
+│   ├── setup-linux.sh           # One-command Linux bootstrapper (auto-installs Node 22 via nvm)
 │   ├── check-repo-hygiene.mjs   # Zero-dependency secret, PII, file:// URL & version parity gate
 │   ├── decrypt-bbx.mjs          # Standalone zero-dependency offline AEAD decryptor
 │   ├── install-start-menu.ps1   # Per-user Windows Start Menu shortcut installer
 │   ├── install-linux-desktop.sh # Per-user Linux Applications menu (.desktop) installer
 │   ├── release-public.mjs       # Audited clean squashed release exporter
 │   └── setup-hooks.mjs          # Installs `.githooks/pre-commit`
+├── LICENSE            # GNU General Public License v3.0
+├── SECURITY.md        # Security policy, threat model & responsible disclosure
 ├── AGENTS.md          # Canonical contributor & agent instructions
 ├── CHANGELOG.md       # Full Keep a Changelog history
 └── config.example.json
@@ -267,10 +319,33 @@ npm run release:public -- --version v1.1.0   # Export clean squashed public snap
 
 ---
 
-## Disclaimer of Liability
+## Third-Party Software, External Tools & Trademarks
 
-**Backup Bridge is provided "AS IS", without warranty of any kind (MIT License).**
-Always test restoring a critical archive into an empty verification folder using **Restore** or `scripts/decrypt-bbx.mjs` and store an offline copy of your Master Encryption Key before relying exclusively on any backup copy. The authors and contributors are not liable for data loss, hardware failure, or damages arising from the use of this software.
+### Open-Source Dependencies
+- **`@backups-pro/core` & `@backups-pro/cli`**: Zero external runtime npm packages — built exclusively on **Node.js** built-ins (`node:crypto`, `node:sqlite`, `node:zlib`, `node:fs`), licensed under the MIT License.
+- **`@backups-pro/desktop`**: Uses permissive, GPLv3-compatible open-source libraries including **Electron** (MIT), **React & React DOM** (MIT), **Lucide Icons** (ISC), **Tailwind CSS** (MIT), **Vite** (MIT), and **TypeScript** (Apache-2.0). Full dependency license metadata is tracked in `package-lock.json` and preserved under each project's respective license.
+
+### Separate External CLI Tools (Not Bundled)
+Backups Pro does **not** bundle, statically link, or redistribute any of the following independent third-party projects. Each tool is optional (or user-installed for Git), remains governed solely by its own license, and is invoked strictly as a separate operating-system process when present and permitted by you:
+
+| External Tool | License | Relationship to Backups Pro |
+| :--- | :--- | :--- |
+| **[Git](https://git-scm.com/)** | GNU GPLv2 | Separate user-installed CLI invoked read-only for repository health/`git fsck` and optional Channel B config sync. |
+| **[7-Zip](https://www.7-zip.org/)** | GNU LGPLv2.1+ (with unRAR restriction) | Separate optional user-installed CLI invoked only if you choose `.7z.bbx` or `.7z` backup formats. |
+| **[Rclone](https://rclone.org/)** | MIT License | Separate optional user-installed CLI, **locked OFF by default**, invoked only when explicitly enabled for pull-only **Cloud Pull**. |
+| **[Restic](https://restic.net/)** | BSD-2-Clause License | Separate optional user-installed CLI, **locked OFF by default**, invoked only when explicitly enabled for Local/USB/NAS repositories. |
+| **[nvm](https://github.com/nvm-sh/nvm)** | MIT License | Optional per-user Node Version Manager referenced by `scripts/setup-linux.sh` when a Linux host ships an older Node.js runtime. |
+
+### Third-Party Trademarks & Non-Affiliation
+**Backups Pro** is an independent open-source project and is **not affiliated with, endorsed by, sponsored by, or officially connected to** Google LLC (Google Drive), Microsoft Corporation (Windows, OneDrive), Apple Inc. (iCloud), Dropbox, Inc., Nord Security (NordLocker), GitHub, Inc., the Git project, 7-Zip / Igor Pavlov, Rclone, or Restic. All product names, service names, icons, and trademarks are the property of their respective owners and are used strictly for identification and interoperability. Backups Pro does not embed proprietary cloud vendor SDKs or store cloud OAuth tokens — cloud destinations operate strictly by writing locally encrypted archives to your existing desktop sync folders.
+
+---
+
+## License & Disclaimer of Liability
+
+**Backups Pro** is free software licensed under the **GNU General Public License v3.0 (GPLv3)** — see [`LICENSE`](./LICENSE) for full terms.
+
+**This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.** Always test restoring a critical archive into an empty verification folder using **Restore** or `scripts/decrypt-bbx.mjs` and store an offline copy of your Master Encryption Key before relying exclusively on any backup copy. In no event shall the authors or copyright holders be liable for any data loss, hardware failure, cloud service outage, or damages arising out of the use or inability to use this software.
 
 ---
 
@@ -279,6 +354,8 @@ Always test restoring a critical archive into an empty verification folder using
 
 ### Release v1.1.0 (2026-12-06)
 
+- **Backups Pro Rebrand, Single-`B` Brand Identity & GNU GPLv3 Governance:** Rebranded from Backup Bridge to **Backups Pro** (`@backups-pro/*`, `backups-pro` CLI, `%APPDATA%\BackupsPro`, `~/.config/backups-pro`), adopted the clean single-**`B`** icon tile matching sibling suite apps, switched to **GNU GPLv3** (`LICENSE`), added [`SECURITY.md`](./SECURITY.md) plus full third-party dependency/trademark disclaimers, and preserved seamless backward compatibility with existing `.bbx`/`.bbcfg` archives, OS credentials, drive markers, and legacy schedule cleanup.
+- **End-to-End Linux Compatibility & Node 22 Bootstrap:** Added `scripts/setup-linux.sh` (auto-installs Node.js 22 LTS via per-user `nvm` when distro Node/npm triggers `EBADENGINE`, builds, and installs the Applications menu shortcut with Node 22 pinned in `PATH`), `scripts/check-node-version.mjs`, dynamic Linux package-manager detection (`apt` with `7zip || p7zip-full` fallback, `dnf`, `pacman`, `zypper`) plus binary-writability checks in **Software & Security**, `lsblk` parent-transport propagation for external USB drives, and `PATH`-pinned `systemd --user` services.
 - **Dedicated Restore, Config Sync & Setup tabs:** Split the combined Restore & Vault page into three single-purpose tabs (**Restore**, **Config Sync** with full Channel A/B architecture guide and 4-step Windows + Linux walkthrough, and **Setup** housing Master Encryption Key, local Machine/Staging/Tray Auto-Start, OS Job Notifications, and Global Backup Safety Defaults).
 - **Multi-Group 3-2-1 Compliance & Dashboard stats overhaul:** Evaluates 3-2-1 compliance independently for every enabled Source Group, displays the **Source Group Protection & 3-2-1 Breakdown** matrix and live stored backup volume on Dashboard, and surfaces explicit warning summaries and Backup Method badges across Dashboard and Backups.
 - **Customizable Retention Policies & Attached-Drive Catalog Sync:** Added editable `Keep last N`, `Smart GFS`, `Keep for N days`, `Keep forever`, and `Max GB` retention rules across Destinations (with live Preview & Prune Now), Sources, and Automatic jobs for both encrypted archives and plain copies, plus **Sync with Drives**, **Hide removed**, and **Purge Removed** in Backups.
@@ -288,7 +365,7 @@ Always test restoring a critical archive into an empty verification folder using
 
 ### Release v1.0.0 (2026-12-01)
 
-- Initial cross-platform Windows & Linux release of **Backup Bridge** (`packages/core`, `packages/cli`, `packages/desktop`).
+- Initial cross-platform Windows & Linux release (`packages/core`, `packages/cli`, `packages/desktop`).
 - Native AEAD `.tar.zst.bbx` streaming encryption (`scrypt` + `AES-256-GCM`, zero CLI password leaks, split volumes, standalone `scripts/decrypt-bbx.mjs`), 7-Zip AES-256, Plain File Copy, and opt-in External-Drive `restic`.
 - Embedded SQLite provenance catalog, 3-tier USB drive identity registry, zero-OAuth multi-cloud sync adapters, Channel A/B encrypted `.bbcfg` config vault, read-only Git health & lock inspector, OS scheduler integration (Windows Task Scheduler + Linux `systemd --user` / `cron`), native OS toast notifications, Windows Start Menu shortcut installer, and Electron + React developer GUI.
 

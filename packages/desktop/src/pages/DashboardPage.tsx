@@ -14,7 +14,7 @@ import {
   TestTube2,
   Trash2,
 } from 'lucide-react';
-import type { StagingItemInfo } from '@backup-bridge/core';
+import type { StagingItemInfo } from '@backups-pro/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
@@ -55,10 +55,10 @@ export const DashboardPage: React.FC<{
   }, [stagingItems]);
 
   const measureStagingSizes = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setStagingBusy(true);
     try {
-      const items = await window.backupBridge.inspectStaging(true);
+      const items = await window.backupsPro.inspectStaging(true);
       setMeasuredStaging(items);
       onToast?.(
         'Staging Scan Complete',
@@ -75,10 +75,10 @@ export const DashboardPage: React.FC<{
   };
 
   const handleClearOneStaging = async (item: StagingItemInfo) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setStagingBusy(true);
     try {
-      await window.backupBridge.clearStaging(item.path);
+      await window.backupsPro.clearStaging(item.path);
       onToast?.('Staging Item Cleared ✓', `Removed ${item.label}.`, 'success');
       onRefresh();
     } catch (err) {
@@ -89,10 +89,10 @@ export const DashboardPage: React.FC<{
   };
 
   const handleClearAllStaging = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setStagingBusy(true);
     try {
-      const res = await window.backupBridge.clearAllStaging();
+      const res = await window.backupsPro.clearAllStaging();
       onToast?.(
         'Staging Cleared ✓',
         `Cleared ${res.cleared} temporary staging item(s)${res.errors.length ? ` (${res.errors.length} error(s))` : ''}.`,
@@ -107,10 +107,10 @@ export const DashboardPage: React.FC<{
   };
 
   const handleApprovePending = async (approvalId: string) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setApprovalBusyId(approvalId);
     try {
-      const res = await window.backupBridge.approvePending(approvalId);
+      const res = await window.backupsPro.approvePending(approvalId);
       onToast?.('Approved & Published ✓', res.message, 'success');
       onRefresh();
     } catch (err) {
@@ -121,10 +121,10 @@ export const DashboardPage: React.FC<{
   };
 
   const handleDiscardPending = async (approvalId: string, clearStaging = true) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setApprovalBusyId(approvalId);
     try {
-      const res = await window.backupBridge.discardPending(approvalId, clearStaging);
+      const res = await window.backupsPro.discardPending(approvalId, clearStaging);
       onToast?.('Pending Job Cleared', res.message, 'info');
       onRefresh();
     } catch (err) {
@@ -152,7 +152,7 @@ export const DashboardPage: React.FC<{
   const enabledGroupCount = compliance.totalEnabledGroups ?? config.profile.sourceGroups.filter((g) => g.enabled).length;
   const compliantGroupCount = compliance.compliantGroupCount ?? (compliance.compliant ? enabledGroupCount : 0);
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
-  const attentionTasks = externalSchedules.filter((s) => s.isManagedByBackupBridge && !s.healthy && !s.isLegacyTask);
+  const attentionTasks = externalSchedules.filter((s) => s.isManagedByBackupsPro && !s.healthy && !s.isLegacyTask);
   const lowStaging = freeStagingBytes !== null && freeStagingBytes < 25 * 1024 * 1024 * 1024;
 
   const latestRun = runs[0];
@@ -336,7 +336,7 @@ export const DashboardPage: React.FC<{
             <div className="bb-card border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div className="text-xs">
                 <div className="font-semibold text-bb-warning">Legacy `GitProjectsSnapshotBackup` task detected</div>
-                <div className="text-slate-400 mt-0.5">Remove the old schedule so it does not run alongside Backup Bridge.</div>
+                <div className="text-slate-400 mt-0.5">Remove the old schedule so it does not run alongside Backups Pro.</div>
               </div>
               <button
                 onClick={() => onNavigate('schedules')}
@@ -450,7 +450,7 @@ export const DashboardPage: React.FC<{
             )}
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
-            {externalSchedules.filter((s) => s.isManagedByBackupBridge && s.enabled).length} Active
+            {externalSchedules.filter((s) => s.isManagedByBackupsPro && s.enabled).length} Active
           </div>
           <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
             <span className="truncate">
@@ -683,7 +683,7 @@ export const DashboardPage: React.FC<{
             </div>
             <button
               onClick={async () => {
-                const res = await window.backupBridge?.resumePendingDelivery();
+                const res = await window.backupsPro?.resumePendingDelivery();
                 if (res) {
                   onToast?.(
                     'Pending Deliveries Resumed ✓',
@@ -708,7 +708,7 @@ export const DashboardPage: React.FC<{
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={async () => {
-                      const res = await window.backupBridge?.resumePendingDelivery(cp.id);
+                      const res = await window.backupsPro?.resumePendingDelivery(cp.id);
                       if (res) {
                         onToast?.(
                           'Pending Delivery Resumed ✓',
@@ -724,7 +724,7 @@ export const DashboardPage: React.FC<{
                   </button>
                   <button
                     onClick={async () => {
-                      await window.backupBridge?.discardPendingDelivery(cp.id);
+                      await window.backupsPro?.discardPendingDelivery(cp.id);
                       onToast?.('Pending Delivery Discarded', `Removed checkpoint for "${cp.sourceGroupName}".`, 'info');
                       onRefresh();
                     }}
@@ -820,7 +820,7 @@ export const DashboardPage: React.FC<{
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => void window.backupBridge?.openPath(item.path)}
+                    onClick={() => void window.backupsPro?.openPath(item.path)}
                     className="rounded border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-300 hover:bg-slate-800 flex items-center gap-1"
                     title="Open folder"
                   >

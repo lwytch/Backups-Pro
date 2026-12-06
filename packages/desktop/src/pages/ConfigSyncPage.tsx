@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import type { AppConfig, PassphraseStatus } from '@backup-bridge/core';
+import type { AppConfig, PassphraseStatus } from '@backups-pro/core';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 
@@ -73,13 +73,13 @@ export const ConfigSyncPage: React.FC<{
   };
 
   const browseVaultFolder = async () => {
-    if (!window.backupBridge) return;
-    const dir = await window.backupBridge.pickDirectory(
-      'Select Cloud Drive or External Drive Containing Backup-Bridge/_config'
+    if (!window.backupsPro) return;
+    const dir = await window.backupsPro.pickDirectory(
+      'Select Cloud Drive or External Drive Containing Backups-Pro/_config'
     );
     if (!dir) return;
     try {
-      const revs = await window.backupBridge.listVaultRevisions(dir);
+      const revs = await window.backupsPro.listVaultRevisions(dir);
       setVaultRevisions(revs);
       if (revs.length === 0) {
         onToast('No Encrypted Config Found', `No .bbcfg bundles found under ${dir}`, 'warning');
@@ -92,9 +92,9 @@ export const ConfigSyncPage: React.FC<{
   };
 
   const restoreFromVault = async (filePath: string) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     try {
-      const res = await window.backupBridge.restoreVaultConfig(filePath, true);
+      const res = await window.backupsPro.restoreVaultConfig(filePath, true);
       await onRefresh();
       onToast('Setup Restored ✓', `Decrypted & applied ${res.kind} saved by ${res.machineName}.`, 'success');
     } catch (err) {
@@ -126,7 +126,7 @@ export const ConfigSyncPage: React.FC<{
   };
 
   const runGitConfigSync = async (direction: 'push' | 'pull', apply = false) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setGitSyncBusy(true);
     setGitSyncFeedback({
       tone: 'info',
@@ -139,7 +139,7 @@ export const ConfigSyncPage: React.FC<{
     try {
       const saved = await saveGitRemoteUrl();
       if (!saved) return;
-      const res = await window.backupBridge.configGitSync(direction, apply);
+      const res = await window.backupsPro.configGitSync(direction, apply);
       await onRefresh();
       setGitSyncFeedback({
         tone: res.action === 'disabled' ? 'error' : 'success',
@@ -241,8 +241,8 @@ export const ConfigSyncPage: React.FC<{
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            Every time a backup completes, Backup Bridge saves an AEAD-encrypted snapshot of your profile and machine config into{' '}
-            <code>Backup-Bridge/_config/*.bbcfg</code> on your USB drives and cloud sync folders. Ideal for offline disaster recovery or setting up a new PC straight from an external drive.
+            Every time a backup completes, Backups Pro saves an AEAD-encrypted snapshot of your profile and machine config into{' '}
+            <code>Backups-Pro/_config/*.bbcfg</code> on your USB drives and cloud sync folders. Ideal for offline disaster recovery or setting up a new PC straight from an external drive.
           </p>
 
           <div className="bb-elevated rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -305,7 +305,7 @@ export const ConfigSyncPage: React.FC<{
             <div className="flex items-center gap-2">
               <GitPullRequest className="h-4 w-4 text-bb-success" />
               <h2 className="text-sm font-semibold">Channel B — Private Config &amp; Fleet Git Repo</h2>
-              <InfoTip text="Optional separate empty Private Git repository (e.g. backup-bridge-config) used strictly for encrypted .bbcfg profile sync and multi-machine Fleet heartbeats." />
+              <InfoTip text="Optional separate empty Private Git repository (e.g. backups-pro-config) used strictly for encrypted .bbcfg profile sync and multi-machine Fleet heartbeats." />
             </div>
             <label className="flex items-center gap-1.5 text-xs font-mono cursor-pointer">
               <input
@@ -323,13 +323,13 @@ export const ConfigSyncPage: React.FC<{
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            Point to a <strong>separate empty Private GitHub/GitLab repo</strong> (e.g. <code>backup-bridge-config</code>) — never your app source code repo. Backup Bridge encrypts everything to <code>.bbcfg</code> before pushing, merges simultaneous edits conflict-free across unlimited Windows &amp; Linux PCs, and updates the Dashboard Fleet panel.
+            Point to a <strong>separate empty Private GitHub/GitLab repo</strong> (e.g. <code>backups-pro-config</code>) — never your app source code repo. Backups Pro encrypts everything to <code>.bbcfg</code> before pushing, merges simultaneous edits conflict-free across unlimited Windows &amp; Linux PCs, and updates the Dashboard Fleet panel.
           </p>
 
           <div className="space-y-1.5">
             <label className="text-[11px] font-mono text-slate-300 flex items-center gap-1.5">
               <span>Private Config Git Remote URL (stored locally per machine)</span>
-              <InfoTip text="Uses your existing local Git credentials (SSH key or Git Credential Manager). Backup Bridge never stores GitHub passwords or OAuth tokens." />
+              <InfoTip text="Uses your existing local Git credentials (SSH key or Git Credential Manager). Backups Pro never stores GitHub passwords or OAuth tokens." />
             </label>
             <div className="flex gap-1.5">
               <input
@@ -343,7 +343,7 @@ export const ConfigSyncPage: React.FC<{
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void saveGitRemoteUrl();
                 }}
-                placeholder="https://github.com/<user>/backup-bridge-config.git or git@github.com:<user>/backup-bridge-config.git"
+                placeholder="https://github.com/<user>/backups-pro-config.git or git@github.com:<user>/backups-pro-config.git"
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono"
               />
               {gitRemoteInput.trim() !== config.machine.configGitRemoteUrl.trim() && (
@@ -400,7 +400,7 @@ export const ConfigSyncPage: React.FC<{
                 }
               />
               <span>Auto-pull on startup</span>
-              <InfoTip text="Pulls remote fleet status heartbeats and profile updates automatically whenever Backup Bridge opens." />
+              <InfoTip text="Pulls remote fleet status heartbeats and profile updates automatically whenever Backups Pro opens." />
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -486,7 +486,7 @@ export const ConfigSyncPage: React.FC<{
               <span>2. Conflict-Free Multi-Machine Merge</span>
             </div>
             <p className="text-slate-400 leading-relaxed">
-              If your Windows desktop and Linux laptop both edit settings while offline, Backup Bridge merges by unique item ID, per-item <code>updatedAt</code> timestamps, and deletion tombstones (<code>deletedIds</code>) — so edits never clobber each other and deleted groups stay deleted.
+              If your Windows desktop and Linux laptop both edit settings while offline, Backups Pro merges by unique item ID, per-item <code>updatedAt</code> timestamps, and deletion tombstones (<code>deletedIds</code>) — so edits never clobber each other and deleted groups stay deleted.
             </p>
             <p className="text-slate-400 leading-relaxed">
               Note: your actual backup files NEVER go into Channel B — only tiny encrypted configuration &amp; heartbeat bundles (~5–20 KB).
@@ -513,10 +513,10 @@ export const ConfigSyncPage: React.FC<{
           </summary>
           <ol className="mt-2.5 list-decimal pl-5 space-y-1.5 text-slate-300 leading-relaxed">
             <li>
-              <strong>On Machine 1 (primary):</strong> Set your Master Passphrase in <strong>Setup</strong>. Create an empty private Git repository (e.g. <code>backup-bridge-config</code>), enable <strong>Channel B</strong> above, paste the remote URL, and click <strong>Encrypt &amp; Push</strong>. (Or skip Git entirely and rely on <strong>Channel A</strong> via your USB/cloud drive.)
+              <strong>On Machine 1 (primary):</strong> Set your Master Passphrase in <strong>Setup</strong>. Create an empty private Git repository (e.g. <code>backups-pro-config</code>), enable <strong>Channel B</strong> above, paste the remote URL, and click <strong>Encrypt &amp; Push</strong>. (Or skip Git entirely and rely on <strong>Channel A</strong> via your USB/cloud drive.)
             </li>
             <li>
-              <strong>On Machine 2 (Windows or Linux):</strong> Install Backup Bridge and enter the <strong>exact same Master Passphrase</strong> in <strong>Setup</strong> (verify the short <code>key:XXXX</code> badge matches Machine 1).
+              <strong>On Machine 2 (Windows or Linux):</strong> Install Backups Pro and enter the <strong>exact same Master Passphrase</strong> in <strong>Setup</strong> (verify the short <code>key:XXXX</code> badge matches Machine 1).
             </li>
             <li>
               <strong>Pull your shared profile:</strong> Open <strong>Config Sync</strong>, enter the same Private Config Git Repo URL, enable Channel B, and click <strong>Pull &amp; Decrypt</strong> — or click <strong>Browse Drive / Cloud</strong> under Channel A to restore <code>fleet-profile.latest.bbcfg</code> offline.

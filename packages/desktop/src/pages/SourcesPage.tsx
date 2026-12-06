@@ -13,9 +13,9 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { AppConfig, BackupExecutionResult, BackupFormat, BackupMode, GitRepoHealth } from '@backup-bridge/core';
-import { resolveSourceSelection } from '@backup-bridge/core/source-selection';
-import { formatRetentionPolicy } from '@backup-bridge/core/retention';
+import type { AppConfig, BackupExecutionResult, BackupFormat, BackupMode, GitRepoHealth } from '@backups-pro/core';
+import { resolveSourceSelection } from '@backups-pro/core/source-selection';
+import { formatRetentionPolicy } from '@backups-pro/core/retention';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
@@ -89,7 +89,7 @@ export const SourcesPage: React.FC<{
   };
 
   const addFolderToGroup = async (groupId: string, picked?: string | null) => {
-    const folder = picked ?? (await window.backupBridge?.pickDirectory('Select Folder to Back Up'));
+    const folder = picked ?? (await window.backupsPro?.pickDirectory('Select Folder to Back Up'));
     if (!folder) return;
     const existing = config.machine.sourceBindings[groupId] ?? [];
     if (existing.includes(folder)) return;
@@ -183,12 +183,12 @@ export const SourcesPage: React.FC<{
   };
 
   const previewSelection = async (groupId: string, selection: FileSelectionDraft) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setPreviewGroup(groupId);
     setPreviewErrors(prev => ({ ...prev, [groupId]: '' }));
     try {
       await saveSelection(groupId, selection);
-      const result = await window.backupBridge.runBackup({ sourceGroupIds: [groupId], dryRun: true });
+      const result = await window.backupsPro.runBackup({ sourceGroupIds: [groupId], dryRun: true });
       setPreviews(prev => ({ ...prev, [groupId]: result }));
     } catch (error) {
       setPreviewErrors(prev => ({ ...prev, [groupId]: error instanceof Error ? error.message : String(error) }));
@@ -216,17 +216,17 @@ export const SourcesPage: React.FC<{
   };
 
   const inspectSubfolders = async () => {
-    if (!window.backupBridge) return;
-    const list = await window.backupBridge.listSubfolders(subfoldersRoot);
+    if (!window.backupsPro) return;
+    const list = await window.backupsPro.listSubfolders(subfoldersRoot);
     setSubfolders(list);
     if (list.length === 0) onToast('No Subfolders Found', `Checked ${subfoldersRoot}`, 'warning');
   };
 
   const scanRepos = async (runFsck = false) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setScanning(true);
     try {
-      const res = await window.backupBridge.scanReposHealth(runFsck);
+      const res = await window.backupsPro.scanReposHealth(runFsck);
       setRepos(res.repos);
       const locked = res.repos.filter((r) => r.activeLocks.length > 0 || r.inProgressOps.length > 0);
       if (locked.length > 0) {
@@ -883,7 +883,7 @@ export const SourcesPage: React.FC<{
                       </td>
                       <td className="py-2 text-right">
                         <button
-                          onClick={() => window.backupBridge?.openPath(r.repoPath)}
+                          onClick={() => window.backupsPro?.openPath(r.repoPath)}
                           className="rounded border border-slate-700 p-1 hover:bg-slate-800"
                           title="Open repository folder"
                         >

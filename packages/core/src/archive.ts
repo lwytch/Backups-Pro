@@ -101,7 +101,7 @@ export async function findSevenZipExecutable(configured?: string): Promise<strin
       '7z'
     );
   } else {
-    candidates.push('7z', '7zz', '/usr/bin/7z', '/usr/local/bin/7z');
+    candidates.push('7z', '7zz', '/usr/bin/7z', '/usr/bin/7zz', '/usr/local/bin/7z', '/usr/local/bin/7zz');
   }
   for (const bin of candidates) {
     try {
@@ -494,7 +494,7 @@ export async function listEncryptedArchiveContents(
 }
 
 /**
- * Extracts ANY Backup Bridge archive (`.tar.zst.bbx`, `.tar.gz.bbx`, `.7z.bbx`, `.7z`, `.bundle.bbx`)
+ * Extracts ANY Backups Pro archive (`.tar.zst.bbx`, `.tar.gz.bbx`, `.7z.bbx`, `.7z`, `.bundle.bbx`)
  * OR legacy `backup-scripts` archive (`.tar.aes` GPBK v1) into a safe destination folder.
  */
 export async function extractEncryptedArchive(params: {

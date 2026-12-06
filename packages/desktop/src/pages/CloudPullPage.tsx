@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CloudDownload, Play, Plus, ShieldAlert, Trash2 } from 'lucide-react';
-import type { AppConfig, CloudPullProvider, RcloneAuditEntry } from '@backup-bridge/core';
+import type { AppConfig, CloudPullProvider, RcloneAuditEntry } from '@backups-pro/core';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
@@ -73,10 +73,10 @@ export const CloudPullPage: React.FC<{
   };
 
   const runPullJob = async (jobId: string, dryRun = false) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setBusyJobId(jobId);
     try {
-      const res = await window.backupBridge.cloudPullRun(jobId, dryRun);
+      const res = await window.backupsPro.cloudPullRun(jobId, dryRun);
       if (!res.success) {
         onToast('Cloud Pull Failed', res.error ?? 'Check rclone setup.', 'error');
       } else {
@@ -108,7 +108,7 @@ export const CloudPullPage: React.FC<{
             tooltip={
               rcloneAllowed
                 ? 'rclone pull execution is enabled on this machine. Switch it off below when you are done pulling.'
-                : 'Safest default: Backup Bridge blocks all rclone commands until you explicitly unlock it below.'
+                : 'Safest default: Backups Pro blocks all rclone commands until you explicitly unlock it below.'
             }
           />
           <StatusBadge
@@ -140,7 +140,7 @@ export const CloudPullPage: React.FC<{
           <div className="flex items-center gap-2 text-xs font-semibold text-bb-warning">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>Per-Machine rclone Security Gate ({config.machine.machineName})</span>
-            <InfoTip text="Because rclone holds cloud API tokens in its own rclone.conf file, Backup Bridge keeps it locked OFF by default and never unlocks it during multi-machine config pulls. Turn it ON only while actively running a pull, then turn it OFF again." />
+            <InfoTip text="Because rclone holds cloud API tokens in its own rclone.conf file, Backups Pro keeps it locked OFF by default and never unlocks it during multi-machine config pulls. Turn it ON only while actively running a pull, then turn it OFF again." />
           </div>
           {!rcloneAvailable && (
             <button
@@ -169,7 +169,7 @@ export const CloudPullPage: React.FC<{
                     allowRclone ? 'rclone Enabled on This Machine' : 'rclone Locked OFF ✓',
                     allowRclone
                       ? 'Audited one-way Cloud-to-Local Pull commands are now permitted on this device.'
-                      : 'Backup Bridge will block all rclone invocations until unlocked again.',
+                      : 'Backups Pro will block all rclone invocations until unlocked again.',
                     allowRclone ? 'warning' : 'success'
                   )
                 );
@@ -277,7 +277,7 @@ export const CloudPullPage: React.FC<{
             {config.profile.cloudPullJobs.map((job) => {
               const targetDest = config.profile.destinations.find((d) => d.id === job.targetDestinationId);
               const remoteClean = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
-              const cmdPreview = `rclone sync ${remoteClean}${job.remoteSubpath || ''} <${targetDest?.name ?? 'ExternalDrive'}>/Backup-Bridge/Cloud-Pull/${job.targetSubfolder}/current --transfers 4 --checkers 8${job.versionDeletedFiles ? ' --backup-dir .../versions/<stamp>' : ''}`;
+              const cmdPreview = `rclone sync ${remoteClean}${job.remoteSubpath || ''} <${targetDest?.name ?? 'ExternalDrive'}>/Backups-Pro/Cloud-Pull/${job.targetSubfolder}/current --transfers 4 --checkers 8${job.versionDeletedFiles ? ' --backup-dir .../versions/<stamp>' : ''}`;
               const isBusy = busyJobId === job.id;
               return (
                 <div key={job.id} className="bb-elevated rounded-lg p-3 space-y-2 text-xs">
@@ -287,7 +287,7 @@ export const CloudPullPage: React.FC<{
                       <div>
                         <div className="font-semibold">{job.name}</div>
                         <div className="text-[11px] font-mono text-slate-400">
-                          {job.rcloneRemote} → {targetDest?.name ?? job.targetDestinationId} / Backup-Bridge/Cloud-Pull/{job.targetSubfolder} (versioned={String(job.versionDeletedFiles)})
+                          {job.rcloneRemote} → {targetDest?.name ?? job.targetDestinationId} / Backups-Pro/Cloud-Pull/{job.targetSubfolder} (versioned={String(job.versionDeletedFiles)})
                         </div>
                       </div>
                     </div>
@@ -333,7 +333,7 @@ export const CloudPullPage: React.FC<{
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">rclone Activity Audit Log</h2>
-            <InfoTip text="Every rclone command executed or blocked by Backup Bridge is appended to local logs/rclone-audit.jsonl with exact arguments, direction, duration, and status." />
+            <InfoTip text="Every rclone command executed or blocked by Backups Pro is appended to local logs/rclone-audit.jsonl with exact arguments, direction, duration, and status." />
           </div>
           <StatusBadge label={`${rcloneAudit.length} record(s)`} tone="slate" dot={false} />
         </div>

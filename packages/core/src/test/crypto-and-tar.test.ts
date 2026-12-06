@@ -77,7 +77,7 @@ test('AEAD split-volume stream encryption, verification, and standalone offline 
     const decryptScript = path.resolve(import.meta.dirname, '..', '..', '..', '..', 'scripts', 'decrypt-bbx.mjs');
     const outStandalone = path.join(tmp, 'out-standalone.bin');
     execFileSync(process.execPath, [decryptScript, encRes.outputFiles[0]!, outStandalone], {
-      env: { ...process.env, BACKUP_BRIDGE_PASSPHRASE: pass },
+      env: { ...process.env, BACKUPS_PRO_PASSPHRASE: pass },
     });
     assert.deepEqual(await fsp.readFile(outStandalone), rawData);
   } finally {

@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import type { TarListItem } from '@backup-bridge/core';
+import type { TarListItem } from '@backups-pro/core';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi } from '../types/bridge';
@@ -32,10 +32,10 @@ export const RestorePage: React.FC<{
   }, [initialRestoreArchive]);
 
   const inspectToc = async () => {
-    if (!window.backupBridge || !archivePath) return;
+    if (!window.backupsPro || !archivePath) return;
     setInspecting(true);
     try {
-      const items = await window.backupBridge.listArchiveContents(archivePath);
+      const items = await window.backupsPro.listArchiveContents(archivePath);
       setTocItems(items);
       onToast('Archive Decrypted for Inspection ✓', `Found ${items.length.toLocaleString()} entries inside archive.`, 'info');
     } catch (err) {
@@ -46,10 +46,10 @@ export const RestorePage: React.FC<{
   };
 
   const runRestore = async () => {
-    if (!window.backupBridge || !archivePath || !restoreDest) return;
+    if (!window.backupsPro || !archivePath || !restoreDest) return;
     setRestoring(true);
     try {
-      const res = await window.backupBridge.restoreArchive({
+      const res = await window.backupsPro.restoreArchive({
         archivePath,
         destinationDir: restoreDest,
         onlyPrefix: onlyPrefix.trim() || undefined,
@@ -112,13 +112,13 @@ export const RestorePage: React.FC<{
             label="NEVER OVERWRITES LIVE FOLDERS"
             tone="emerald"
             dot={false}
-            tooltip="Backup Bridge enforces that the target folder is empty or newly created so a restore can never overwrite active working trees."
+            tooltip="Backups Pro enforces that the target folder is empty or newly created so a restore can never overwrite active working trees."
           />
         </div>
 
         <p className="text-xs text-slate-400 leading-relaxed">
           Restore into a fresh empty folder, inspect your files, then move across when satisfied. If you select a{' '}
-          <strong>Differential (<code>_diff</code>)</strong> archive, Backup Bridge automatically locates its matching Base Full archive,
+          <strong>Differential (<code>_diff</code>)</strong> archive, Backups Pro automatically locates its matching Base Full archive,
           extracts Base Full first, overlays the differential changes, applies recorded deletions, and runs <code>git fsck</code> on the merged repositories.
         </p>
 
@@ -137,7 +137,7 @@ export const RestorePage: React.FC<{
               />
               <button
                 onClick={async () => {
-                  const p = await window.backupBridge?.pickFile('Choose Encrypted Backup Archive');
+                  const p = await window.backupsPro?.pickFile('Choose Encrypted Backup Archive');
                   if (p) {
                     setArchivePath(p);
                     setTocItems([]);
@@ -166,7 +166,7 @@ export const RestorePage: React.FC<{
               />
               <button
                 onClick={async () => {
-                  const d = await window.backupBridge?.pickDirectory('Select Empty Restore Folder');
+                  const d = await window.backupsPro?.pickDirectory('Select Empty Restore Folder');
                   if (d) {
                     setRestoreDest(d);
                     onToast('Restore Destination Selected', d, 'info');
@@ -265,7 +265,7 @@ export const RestorePage: React.FC<{
             <span>Automatic Differential Merge</span>
           </div>
           <p className="text-slate-400 leading-relaxed">
-            Point the wizard directly at any <code>_diff</code> archive. Backup Bridge automatically finds its protected Base Full, merges both layers, and honors recorded file deletions cleanly.
+            Point the wizard directly at any <code>_diff</code> archive. Backups Pro automatically finds its protected Base Full, merges both layers, and honors recorded file deletions cleanly.
           </p>
         </div>
 
@@ -275,7 +275,7 @@ export const RestorePage: React.FC<{
             <span>Zero-App Offline Decryption</span>
           </div>
           <p className="text-slate-400 leading-relaxed">
-            Even on a fresh machine without Backup Bridge installed, any <code>.bbx</code> archive can be decrypted offline with Node.js using{' '}
+            Even on a fresh machine without Backups Pro installed, any <code>.bbx</code> archive can be decrypted offline with Node.js using{' '}
             <code>node scripts/decrypt-bbx.mjs</code> and your master passphrase.
           </p>
         </div>

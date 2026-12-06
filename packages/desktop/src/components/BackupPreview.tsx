@@ -1,5 +1,5 @@
 import React from 'react';
-import type { BackupExecutionResult } from '@backup-bridge/core';
+import type { BackupExecutionResult } from '@backups-pro/core';
 import { formatBackupMethod, formatBytesUi } from '../types/bridge';
 
 export function BackupPreview({ result }: { result: BackupExecutionResult }) {

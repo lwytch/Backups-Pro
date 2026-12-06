@@ -1,4 +1,4 @@
-import { executeBackupRun, type BackupRunOptions, type BackupExecutionResult } from '@backup-bridge/core';
+import { executeBackupRun, type BackupRunOptions, type BackupExecutionResult } from '@backups-pro/core';
 
 export type WorkerResult = { result: BackupExecutionResult } | { error: string };
 

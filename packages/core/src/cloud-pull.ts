@@ -102,7 +102,7 @@ export function getCloudPullProviderGuidance(provider: CloudPullProvider): {
     case 'icloud':
       return {
         supportLevel: 'experimental',
-        summary: 'Experimental rclone iclouddrive pull — Apple periodically expires 2FA cookies (Backup Bridge alerts when re-auth is needed).',
+        summary: 'Experimental rclone iclouddrive pull — Apple periodically expires 2FA cookies (Backups Pro alerts when re-auth is needed).',
       };
     case 'nordlocker':
       return {
@@ -191,7 +191,7 @@ export async function runCloudPullJob(
   }
 
   const resolved = await resolveDestinationTarget(targetDest, config, 'Cloud-Pull');
-  if (!resolved.available || !resolved.backupBridgeRoot) {
+  if (!resolved.available || !resolved.backupRoot) {
     return {
       jobId: job.id,
       jobName: job.name,
@@ -204,7 +204,7 @@ export async function runCloudPullJob(
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
   const sub = sanitizeSlug(job.targetSubfolder || job.provider, job.provider);
-  const pullBase = path.join(resolved.backupBridgeRoot, 'Cloud-Pull');
+  const pullBase = path.join(resolved.backupRoot, 'Cloud-Pull');
   const targetRoot = path.join(pullBase, sub, 'current');
   const versionsDir = path.join(pullBase, sub, 'versions', stamp);
   if (!isPathInside(targetRoot, pullBase)) {
@@ -214,12 +214,12 @@ export async function runCloudPullJob(
       provider: job.provider,
       success: false,
       output: '',
-      error: 'Blocked: Cloud Pull target escapes Backup-Bridge/Cloud-Pull directory.',
+      error: 'Blocked: Cloud Pull target escapes Backups-Pro/Cloud-Pull directory.',
     };
   }
   await fsp.mkdir(targetRoot, { recursive: true });
 
-  // Safety guard: reject remote target paths — Backup Bridge NEVER uses rclone to push local files to a cloud remote
+  // Safety guard: reject remote target paths — Backups Pro NEVER uses rclone to push local files to a cloud remote
   if (config.profile.toolSecurity?.rcloneReadOnlyPullOnly !== false) {
     if (job.provider !== 'nordlocker' && !job.rcloneRemote.includes(':')) {
       // normalize below, but also ensure source is a remote name, not a local path being pushed

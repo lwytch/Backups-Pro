@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
-import type { FileSelectionMode } from '@backup-bridge/core';
-import { validateFileSelection } from '@backup-bridge/core/source-selection';
+import type { FileSelectionMode } from '@backups-pro/core';
+import { validateFileSelection } from '@backups-pro/core/source-selection';
 
 export interface FileSelectionDraft {
   mode: FileSelectionMode | 'inherit';

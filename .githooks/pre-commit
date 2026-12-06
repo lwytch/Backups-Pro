@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
 set -eu
 
-echo "[backup-bridge] Running pre-commit security, PII, and doc-parity gate..."
+echo "[backups-pro] Running pre-commit security, PII, and doc-parity gate..."
 node scripts/check-repo-hygiene.mjs --staged

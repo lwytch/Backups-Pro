@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { AppConfig, NotificationSettings, PassphraseStatus, PassphraseStrength } from '@backup-bridge/core';
+import type { AppConfig, NotificationSettings, PassphraseStatus, PassphraseStrength } from '@backups-pro/core';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatBytesUi } from '../types/bridge';
@@ -68,8 +68,8 @@ export const SetupPage: React.FC<{
   }, [config.machine.stagingPath]);
 
   useEffect(() => {
-    if (!window.backupBridge) return;
-    void window.backupBridge
+    if (!window.backupsPro) return;
+    void window.backupsPro
       .startup()
       .then(setStartup)
       .catch(() => setStartup(false));
@@ -77,21 +77,21 @@ export const SetupPage: React.FC<{
 
   const handlePassChange = async (val: string) => {
     setPass1(val);
-    if (window.backupBridge && val) {
-      setStrength(await window.backupBridge.evaluatePassphrase(val));
+    if (window.backupsPro && val) {
+      setStrength(await window.backupsPro.evaluatePassphrase(val));
     } else {
       setStrength(null);
     }
   };
 
   const savePass = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     if (pass1 !== pass2) {
       onToast('Passphrase Mismatch', 'The two passphrases do not match.', 'error');
       return;
     }
     try {
-      const st = await window.backupBridge.setPassphrase(pass1);
+      const st = await window.backupsPro.setPassphrase(pass1);
       setPass1('');
       setPass2('');
       setStrength(null);
@@ -103,9 +103,9 @@ export const SetupPage: React.FC<{
   };
 
   const loadRecoveryKit = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     try {
-      const kit = await window.backupBridge.generateRecoveryKit();
+      const kit = await window.backupsPro.generateRecoveryKit();
       setRecoveryKit(kit);
       onToast('Offline Recovery Kit Ready', 'Save or print this recovery sheet offline (never commit it to Git).', 'info');
     } catch (err) {
@@ -138,16 +138,16 @@ export const SetupPage: React.FC<{
   };
 
   const toggleStartup = async (enabled: boolean) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setStartupBusy(true);
     try {
-      const verified = await window.backupBridge.startup(enabled);
+      const verified = await window.backupsPro.startup(enabled);
       setStartup(verified);
       onToast(
         verified ? 'Tray Sign-In Auto-Start Enabled ✓' : 'Tray Sign-In Auto-Start Disabled',
         verified
-          ? `Backup Bridge will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
-          : 'Removed Backup Bridge from OS sign-in items (scheduled background jobs still run independently).',
+          ? `Backups Pro will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
+          : 'Removed Backups Pro from OS sign-in items (scheduled background jobs still run independently).',
         'success'
       );
     } catch (err) {
@@ -295,7 +295,7 @@ export const SetupPage: React.FC<{
             <div className="space-y-1">
               <label className="text-[11px] font-mono text-slate-300 flex items-center gap-1.5">
                 <span>Friendly Machine Name</span>
-                <InfoTip text="Used to organize backup folders per computer (e.g. Backup-Bridge/<MachineName>/) and identify this device in Multi-Machine Fleet Status." />
+                <InfoTip text="Used to organize backup folders per computer (e.g. Backups-Pro/<MachineName>/) and identify this device in Multi-Machine Fleet Status." />
               </label>
               <div className="flex gap-1.5">
                 <input
@@ -339,7 +339,7 @@ export const SetupPage: React.FC<{
                 />
                 <button
                   onClick={async () => {
-                    const picked = await window.backupBridge?.pickDirectory('Choose Staging Drive Folder');
+                    const picked = await window.backupsPro?.pickDirectory('Choose Staging Drive Folder');
                     if (picked) {
                       setStagingPathDraft(picked);
                       await saveStagingPath(picked);
@@ -376,8 +376,8 @@ export const SetupPage: React.FC<{
                   checked={startup ?? false}
                   onChange={(e) => void toggleStartup(e.target.checked)}
                 />
-                <span>Start Backup Bridge in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
-                <InfoTip text="Registers a per-user startup entry (HKCU Run key on Windows or ~/.config/autostart/backup-bridge.desktop on Linux). Independent of OS scheduled jobs, which run headlessly even if the tray app is closed." align="right" />
+                <span>Start Backups Pro in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
+                <InfoTip text="Registers a per-user startup entry (HKCU Run key on Windows or ~/.config/autostart/backups-pro.desktop on Linux). Independent of OS scheduled jobs, which run headlessly even if the tray app is closed." align="right" />
               </label>
               <div className="text-[11px] text-slate-400">
                 Status:{' '}
@@ -400,10 +400,10 @@ export const SetupPage: React.FC<{
             <button
               disabled={notifyBusy}
               onClick={async () => {
-                if (!window.backupBridge) return;
+                if (!window.backupsPro) return;
                 setNotifyBusy(true);
                 try {
-                  await window.backupBridge.testToast();
+                  await window.backupsPro.testToast();
                   onToast('Test Popup Sent ✓', `Dispatched native ${windows ? 'Windows' : 'Linux'} notification.`, 'info');
                 } catch (err) {
                   onToast('Notification Failed', err instanceof Error ? err.message : String(err), 'error');
@@ -512,7 +512,7 @@ export const SetupPage: React.FC<{
             <label className="space-y-1">
               <span className="text-[11px] font-mono text-slate-300 flex items-center gap-1">
                 <span>Auto-Reconcile Limit (Files)</span>
-                <InfoTip text="In Auto-reconcile mode, up to this many live-changed files are automatically re-copied and re-verified before publishing; above this count, Backup Bridge holds for your manual approval." />
+                <InfoTip text="In Auto-reconcile mode, up to this many live-changed files are automatically re-copied and re-verified before publishing; above this count, Backups Pro holds for your manual approval." />
               </span>
               <input
                 type="number"

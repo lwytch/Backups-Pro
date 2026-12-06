@@ -24,8 +24,8 @@ import {
 
 test('rclone and restic are disabled by default and blocked with audit logging', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-tool-sec-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
   try {
     const config: AppConfig = {
       profile: createDefaultProfileConfig(),
@@ -71,8 +71,8 @@ test('rclone and restic are disabled by default and blocked with audit logging',
       /disabled by Tool Security/
     );
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
@@ -88,7 +88,7 @@ test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombst
       type: 'external-drive',
       enabled: true,
       required: false,
-      subpath: 'Backup-Bridge',
+      subpath: 'Backups-Pro',
       retention: { mode: 'count', keepCount: 7 },
       splitVolumeMb: 0,
       encryptionOverride: 'inherit',
@@ -100,7 +100,7 @@ test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombst
       type: 'local-folder',
       enabled: true,
       required: false,
-      subpath: 'Backup-Bridge',
+      subpath: 'Backups-Pro',
       retention: { mode: 'count', keepCount: 5 },
       splitVolumeMb: 0,
       encryptionOverride: 'inherit',
@@ -119,7 +119,7 @@ test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombst
       type: 'dropbox',
       enabled: true,
       required: false,
-      subpath: 'Backup-Bridge',
+      subpath: 'Backups-Pro',
       retention: { mode: 'count', keepCount: 7 },
       splitVolumeMb: 0,
       encryptionOverride: 'inherit',
@@ -177,12 +177,12 @@ test('scanner never excludes directories inside .git while reporting excluded bu
 
 test('pending delivery checkpoints resume verified archives and fleet status includes schedules', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-resume-fleet-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  const prevPass = process.env.BACKUP_BRIDGE_PASSPHRASE;
-  const prevToasts = process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-  process.env.BACKUP_BRIDGE_PASSPHRASE = 'resume-strong-passphrase-2026!';
-  process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  const prevPass = process.env.BACKUPS_PRO_PASSPHRASE;
+  const prevToasts = process.env.BACKUPS_PRO_DISABLE_TOASTS;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+  process.env.BACKUPS_PRO_PASSPHRASE = 'resume-strong-passphrase-2026!';
+  process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
 
   try {
     const srcDir = path.join(tmp, 'src');
@@ -205,7 +205,7 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
         type: 'local-folder',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -216,7 +216,7 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
         type: 'local-folder',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -242,11 +242,11 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
     try {
       const mockSchedules: ExternalScheduleInfo[] = [
         {
-          id: 'BackupBridge-sched-nightly',
+          id: 'BackupsPro-sched-nightly',
           os: cfg.machine.os,
           engine: cfg.machine.os === 'windows' ? 'windows-task-scheduler' : 'systemd-user',
-          taskName: cfg.machine.os === 'windows' ? 'BackupBridge-sched-nightly' : 'backup-bridge-sched-nightly.timer',
-          isManagedByBackupBridge: true,
+          taskName: cfg.machine.os === 'windows' ? 'BackupsPro-sched-nightly' : 'backups-pro-sched-nightly.timer',
+          isManagedByBackupsPro: true,
           isLegacyTask: false,
           enabled: true,
           state: 'Ready',
@@ -263,12 +263,12 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
       catalog.close();
     }
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
-    if (prevPass === undefined) delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    else process.env.BACKUP_BRIDGE_PASSPHRASE = prevPass;
-    if (prevToasts === undefined) delete process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-    else process.env.BACKUP_BRIDGE_DISABLE_TOASTS = prevToasts;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
+    if (prevPass === undefined) delete process.env.BACKUPS_PRO_PASSPHRASE;
+    else process.env.BACKUPS_PRO_PASSPHRASE = prevPass;
+    if (prevToasts === undefined) delete process.env.BACKUPS_PRO_DISABLE_TOASTS;
+    else process.env.BACKUPS_PRO_DISABLE_TOASTS = prevToasts;
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

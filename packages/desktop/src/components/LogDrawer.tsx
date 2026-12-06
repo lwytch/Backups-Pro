@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, ExternalLink, RefreshCw, Terminal } from 'lucide-react';
-import type { LogPage } from '@backup-bridge/core';
+import type { LogPage } from '@backups-pro/core';
 
 const emptyPage: LogPage = { entries: [], start: 0, end: 0, fileSize: 0, hasEarlier: false, reset: false };
 
@@ -45,9 +45,9 @@ export const LogDrawer: React.FC<{
   }
 
   useEffect(() => {
-    if (!open || !window.backupBridge) return;
+    if (!open || !window.backupsPro) return;
     let closed = false;
-    void window.backupBridge
+    void window.backupsPro
       .listLogs()
       .then((logs) => {
         if (!closed) setFiles(logs);
@@ -61,7 +61,7 @@ export const LogDrawer: React.FC<{
   }, [open, reload, runLog]);
 
   useEffect(() => {
-    const bridge = window.backupBridge;
+    const bridge = window.backupsPro;
     const currentGeneration = ++generation.current;
     if (!open || !logPath || !bridge) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -114,12 +114,12 @@ export const LogDrawer: React.FC<{
   }, [history.entries, open]);
 
   async function loadEarlier() {
-    if (!logPath || !window.backupBridge || loadingEarlier) return;
+    if (!logPath || !window.backupsPro || loadingEarlier) return;
     const currentGeneration = generation.current;
     setLoadingEarlier(true);
     setError('');
     try {
-      const page = await window.backupBridge.readLogPage(logPath, { before: historyRef.current.start });
+      const page = await window.backupsPro.readLogPage(logPath, { before: historyRef.current.start });
       if (generation.current !== currentGeneration) return;
       followTail.current = false;
       setFollowing(false);
@@ -169,7 +169,7 @@ export const LogDrawer: React.FC<{
             <button
               disabled={!logPath}
               onClick={() =>
-                logPath && void window.backupBridge?.openPath(logPath).catch((err) => setError(String(err)))
+                logPath && void window.backupsPro?.openPath(logPath).catch((err) => setError(String(err)))
               }
               className="inline-flex items-center gap-1 text-[11px] text-bb-info disabled:opacity-40"
             >

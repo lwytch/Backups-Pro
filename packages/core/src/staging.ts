@@ -63,10 +63,10 @@ async function discoverDestinationResumeDirs(config: AppConfig): Promise<
     // Never walk desktop cloud sync folders (avoid placeholder hydration)
     if (!['external-drive', 'local-folder', 'nas'].includes(dest.type)) continue;
     const target = await resolveDestinationTarget(dest, config, 'probe');
-    if (!target.available || !target.backupBridgeRoot || !fs.existsSync(toLongPath(target.backupBridgeRoot))) {
+    if (!target.available || !target.backupRoot || !fs.existsSync(toLongPath(target.backupRoot))) {
       continue;
     }
-    const root = target.backupBridgeRoot;
+    const root = target.backupRoot;
     const machineEntries = await fsp.readdir(toLongPath(root), { withFileTypes: true }).catch(() => []);
     for (const mEntry of machineEntries) {
       if (!mEntry.isDirectory() || mEntry.name.startsWith('_')) continue;
@@ -109,7 +109,7 @@ async function discoverDestinationResumeDirs(config: AppConfig): Promise<
 }
 
 /**
- * Inspects all Backup Bridge staging areas:
+ * Inspects all Backups Pro staging areas:
  *  - Local staging work folders (`staging/`)
  *  - Reachable Local/USB/NAS destination resume folders (`.bb-resume-*`)
  *  - Pending verified archive deliveries (`pending/`)
@@ -230,7 +230,7 @@ async function assertNoActiveBackup(): Promise<void> {
 }
 
 /**
- * Safely deletes ONE Backup Bridge staging entry after verifying it is strictly a staging artifact
+ * Safely deletes ONE Backups Pro staging entry after verifying it is strictly a staging artifact
  * (never a live source directory and never a published backup snapshot).
  */
 export async function clearStagingItem(
@@ -250,11 +250,11 @@ export async function clearStagingItem(
   } else if (isPathInside(resolved, dirs.pendingApprovalsDir) && resolved !== path.resolve(dirs.pendingApprovalsDir)) {
     matchedKind = 'pending-approval';
   } else if (path.basename(resolved).startsWith('.bb-resume-')) {
-    // Must reside inside a configured local/USB/NAS destination's Backup-Bridge root!
+    // Must reside inside a configured local/USB/NAS destination's Backups-Pro root!
     for (const dest of config.profile.destinations) {
       if (!['external-drive', 'local-folder', 'nas'].includes(dest.type)) continue;
       const t = await resolveDestinationTarget(dest, config, 'probe');
-      if (t.available && t.backupBridgeRoot && isPathInside(resolved, t.backupBridgeRoot)) {
+      if (t.available && t.backupRoot && isPathInside(resolved, t.backupRoot)) {
         matchedKind = 'destination-resume';
         break;
       }

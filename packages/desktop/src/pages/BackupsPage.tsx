@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { BackupRunRecord, SnapshotRecord } from '@backup-bridge/core';
+import type { BackupRunRecord, SnapshotRecord } from '@backups-pro/core';
 import { OsLogo, ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
@@ -39,10 +39,10 @@ export const BackupsPage: React.FC<{
   const removedOnlyCount = useMemo(() => snapshots.filter((s) => !hasLiveCopy(s)).length, [snapshots]);
 
   const handleSyncWithDrives = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setSyncBusy(true);
     try {
-      const res = await window.backupBridge.reconcileBackups(false);
+      const res = await window.backupsPro.reconcileBackups(false);
       await onRefresh?.();
       const offlineNote =
         res.skippedOfflineDestinations.length > 0
@@ -61,10 +61,10 @@ export const BackupsPage: React.FC<{
   };
 
   const handlePurgeRemoved = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setSyncBusy(true);
     try {
-      const res = await window.backupBridge.purgeRemovedBackups();
+      const res = await window.backupsPro.purgeRemovedBackups();
       await onRefresh?.();
       onToast?.(
         'Removed History Purged ✓',
@@ -79,10 +79,10 @@ export const BackupsPage: React.FC<{
   };
 
   const handleDeleteOneRecord = async (snapshotId: string) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setSyncBusy(true);
     try {
-      const res = await window.backupBridge.deleteSnapshotRecord(snapshotId);
+      const res = await window.backupsPro.deleteSnapshotRecord(snapshotId);
       await onRefresh?.();
       if (res.deleted) {
         onToast?.('History Entry Removed', 'Cleared removed snapshot from the local catalog.', 'info');
@@ -129,7 +129,7 @@ export const BackupsPage: React.FC<{
     const base = synced.mountPath.replace(/[\\/]+$/, '');
     const rel = synced.relativePath.replace(/\//g, sep);
     if (snap.format === 'plain-copy' || snap.format === 'restic') return base + sep + rel;
-    return base.endsWith('Backup-Bridge') ? `${base}${sep}${rel}` : `${base}${sep}Backup-Bridge${sep}${rel}`;
+    return base.endsWith('Backups-Pro') || base.endsWith('Backup-Bridge') ? `${base}${sep}${rel}` : `${base}${sep}Backups-Pro${sep}${rel}`;
   };
 
   return (
@@ -515,7 +515,7 @@ export const BackupsPage: React.FC<{
               {selected.backupMode === 'differential' && (
                 <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-bb-info/90 leading-relaxed">
                   {selected.format === 'plain-copy'
-                    ? 'Differential plain copy: stores only files added or modified since the Base Full folder, plus a .backup-bridge-diff.json record of deleted paths.'
+                    ? 'Differential plain copy: stores only files added or modified since the Base Full folder, plus a .backups-pro-diff.json record of deleted paths.'
                     : 'Auto-merged restore: clicking Restore... automatically extracts the Base Full archive first, overlays this differential snapshot, and applies deletions.'}
                 </div>
               )}
@@ -539,7 +539,7 @@ export const BackupsPage: React.FC<{
               <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                 {(() => {
                   const archivePath = resolveFirstMountedArchivePath(selected);
-                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-bb-info" onClick={() => archivePath && window.backupBridge?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
+                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-bb-info" onClick={() => archivePath && window.backupsPro?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
                   return (
                     <>
                       <button
@@ -558,9 +558,9 @@ export const BackupsPage: React.FC<{
                         <RotateCcw className="h-3.5 w-3.5" />
                         Restore...
                       </button>
-                      {archivePath && window.backupBridge && (
+                      {archivePath && window.backupsPro && (
                         <button
-                          onClick={() => window.backupBridge?.openPath(archivePath.replace(/[\\/][^\\/]+$/, ''))}
+                          onClick={() => window.backupsPro?.openPath(archivePath.replace(/[\\/][^\\/]+$/, ''))}
                           className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-800"
                           title="Open destination folder"
                         >

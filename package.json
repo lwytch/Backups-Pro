@@ -1,9 +1,9 @@
 {
-  "name": "backup-bridge",
+  "name": "backups-pro",
   "version": "1.1.0",
   "private": true,
-  "description": "Cross-platform encrypted Git & local folder backup bridge for Windows and Linux with multi-cloud sync, USB drive identity tracking, fleet visibility, and developer GUI.",
-  "license": "MIT",
+  "description": "Cross-platform encrypted Git & local folder backup engine, headless CLI, and desktop app for Windows and Linux with multi-cloud sync, USB drive identity tracking, and fleet visibility.",
+  "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=22.15.0"
   },
@@ -22,14 +22,17 @@
     }
   },
   "scripts": {
-    "start": "npm run build:core && npm run build:cli && npm start -w @backup-bridge/desktop",
-    "build": "npm run build -w @backup-bridge/core && npm run build -w @backup-bridge/cli && npm run build -w @backup-bridge/desktop",
-    "build:core": "npm run build -w @backup-bridge/core",
-    "build:cli": "npm run build -w @backup-bridge/cli",
-    "build:desktop": "npm run build -w @backup-bridge/desktop",
-    "dev:desktop": "npm run build:core && npm run build:cli && npm run dev -w @backup-bridge/desktop",
-    "test": "npm run test -w @backup-bridge/core && npm run test -w @backup-bridge/cli",
-    "typecheck": "npm run build:core && npm run typecheck -w @backup-bridge/cli && npm run typecheck -w @backup-bridge/desktop",
+    "check:node": "node scripts/check-node-version.mjs",
+    "prestart": "node scripts/check-node-version.mjs",
+    "prebuild": "node scripts/check-node-version.mjs",
+    "start": "npm run build:core && npm run build:cli && npm start -w @backups-pro/desktop",
+    "build": "npm run build -w @backups-pro/core && npm run build -w @backups-pro/cli && npm run build -w @backups-pro/desktop",
+    "build:core": "npm run build -w @backups-pro/core",
+    "build:cli": "npm run build -w @backups-pro/cli",
+    "build:desktop": "npm run build -w @backups-pro/desktop",
+    "dev:desktop": "npm run build:core && npm run build:cli && npm run dev -w @backups-pro/desktop",
+    "test": "npm run test -w @backups-pro/core && npm run test -w @backups-pro/cli",
+    "typecheck": "npm run build:core && npm run typecheck -w @backups-pro/cli && npm run typecheck -w @backups-pro/desktop",
     "verify:hygiene": "node scripts/check-repo-hygiene.mjs",
     "verify:all": "npm run verify:hygiene && npm run typecheck && npm run build && npm run test",
     "setup:hooks": "node scripts/setup-hooks.mjs",

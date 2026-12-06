@@ -30,10 +30,10 @@ export function getPlatformOS(): PlatformOS {
 
 /**
  * Returns OS-native directories strictly OUTSIDE any Git repository.
- * Can be overridden with `BACKUP_BRIDGE_HOME` (primarily for isolated tests).
+ * Can be overridden with `BACKUPS_PRO_HOME` (or legacy `BACKUP_BRIDGE_HOME` for tests/migration).
  */
 export function resolveAppDirectories(customStagingPath?: string): AppDirectories {
-  const overrideHome = process.env.BACKUP_BRIDGE_HOME;
+  const overrideHome = process.env.BACKUPS_PRO_HOME || process.env.BACKUP_BRIDGE_HOME;
   let configDir: string;
   let stateDir: string;
 
@@ -43,13 +43,13 @@ export function resolveAppDirectories(customStagingPath?: string): AppDirectorie
   } else if (process.platform === 'win32') {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    configDir = path.join(appData, 'BackupBridge');
-    stateDir = path.join(localAppData, 'BackupBridge');
+    configDir = path.join(appData, 'BackupsPro');
+    stateDir = path.join(localAppData, 'BackupsPro');
   } else {
     const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
     const xdgState = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
-    configDir = path.join(xdgConfig, 'backup-bridge');
-    stateDir = path.join(xdgState, 'backup-bridge');
+    configDir = path.join(xdgConfig, 'backups-pro');
+    stateDir = path.join(xdgState, 'backups-pro');
   }
 
   const stagingDir = customStagingPath?.trim()
@@ -144,6 +144,7 @@ export function sanitizeSlug(raw: string, fallback = 'item', maxLen = 40): strin
 }
 
 export function getDesktopDirectory(): string {
+  if (process.env.BACKUPS_PRO_DESKTOP) return process.env.BACKUPS_PRO_DESKTOP;
   if (process.env.BACKUP_BRIDGE_DESKTOP) return process.env.BACKUP_BRIDGE_DESKTOP;
   return path.join(os.homedir(), 'Desktop');
 }

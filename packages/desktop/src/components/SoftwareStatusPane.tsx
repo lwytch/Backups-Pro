@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AppConfig } from '@backup-bridge/core';
+import type { AppConfig } from '@backups-pro/core';
 import type { BootstrapPayload } from '../types/bridge';
 
 export function SoftwareStatusPane({

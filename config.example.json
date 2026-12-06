@@ -1,5 +1,5 @@
 {
-  "_comment": "Generic example template for Backup Bridge. Real runtime configs live OUTSIDE this repository in OS AppData (%APPDATA%/BackupBridge) or XDG (~/.config/backup-bridge). Never store passphrases in config files.",
+  "_comment": "Generic example template for Backups Pro. Real runtime configs live OUTSIDE this repository in OS AppData (%APPDATA%/BackupsPro) or XDG (~/.config/backups-pro). Never store passphrases in config files.",
   "profile": {
     "schemaVersion": 2,
     "defaultFormat": "tar-zst-bbx",
@@ -91,7 +91,7 @@
         "type": "google-drive",
         "enabled": true,
         "required": false,
-        "subpath": "Backup-Bridge",
+        "subpath": "Backups-Pro",
         "retention": {
           "mode": "count",
           "keepCount": 7,
@@ -106,7 +106,7 @@
         "type": "icloud",
         "enabled": false,
         "required": false,
-        "subpath": "Backup-Bridge",
+        "subpath": "Backups-Pro",
         "retention": {
           "mode": "count",
           "keepCount": 5
@@ -120,7 +120,7 @@
         "type": "external-drive",
         "enabled": true,
         "required": false,
-        "subpath": "Backup-Bridge",
+        "subpath": "Backups-Pro",
         "driveId": "00000000-0000-0000-0000-000000000000",
         "retention": {
           "mode": "gfs",

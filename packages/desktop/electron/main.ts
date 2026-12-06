@@ -77,12 +77,12 @@ import {
   type AppConfig,
   type BackupExecutionResult,
   type CloudPullProvider,
-} from '@backup-bridge/core';
+} from '@backups-pro/core';
 
 const execFileAsync = promisify(execFile);
 
 if (process.platform === 'win32') {
-  app.setAppUserModelId('BackupBridge.Desktop');
+  app.setAppUserModelId('BackupsPro.Desktop');
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -93,7 +93,7 @@ let lastObservedActive = false;
 let connectedDriveIds = new Set<string>();
 
 function createTrayIcon(): Electron.NativeImage {
-  return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'bridge.png'));
+  return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'backups-pro.png'));
 }
 
 function getCliEntryPath(): string {
@@ -103,7 +103,7 @@ function getCliEntryPath(): string {
 async function validateLocalLogPath(logPath: string): Promise<void> {
   const relative = path.relative(resolveAppDirectories().logsDir, logPath);
   if (relative !== path.basename(relative) || !/\.(jsonl|log)$/i.test(relative)) {
-    throw new Error('Choose a Backup Bridge log from the local logs directory.');
+    throw new Error('Choose a Backups Pro log from the local logs directory.');
   }
   const entry = await fsp.lstat(logPath).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -129,9 +129,15 @@ function showDesktopToast(title: string, body: string, severity: 'success' | 'wa
 }
 
 const WIN_RUN_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-const WIN_RUN_VALUE_NAME = 'Backup Bridge';
+const WIN_RUN_VALUE_NAME = 'Backups Pro';
+const LEGACY_WIN_RUN_VALUE_NAME = 'Backup Bridge';
 
 function getLinuxAutostartFile(): string {
+  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdgConfig, 'autostart', 'backups-pro.desktop');
+}
+
+function getLegacyLinuxAutostartFile(): string {
   const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   return path.join(xdgConfig, 'autostart', 'backup-bridge.desktop');
 }
@@ -140,6 +146,12 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
   if (process.platform === 'win32') {
     const commandValue = `"${process.execPath}" "${app.getAppPath()}" --start-in-tray`;
     if (typeof enabled === 'boolean') {
+      // Clean up legacy Backup Bridge startup value whenever toggling
+      await execFileAsync(
+        'reg.exe',
+        ['delete', WIN_RUN_REG_KEY, '/v', LEGACY_WIN_RUN_VALUE_NAME, '/f'],
+        { windowsHide: true, timeout: 8000 }
+      ).catch(() => {});
       if (enabled) {
         await execFileAsync(
           'reg.exe',
@@ -166,18 +178,22 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
     }
   }
 
-  // Linux XDG autostart (~/.config/autostart/backup-bridge.desktop)
+  // Linux XDG autostart (~/.config/autostart/backups-pro.desktop)
   const desktopFile = getLinuxAutostartFile();
   if (typeof enabled === 'boolean') {
+    await fsp.rm(getLegacyLinuxAutostartFile(), { force: true }).catch(() => {});
     if (enabled) {
       await fsp.mkdir(path.dirname(desktopFile), { recursive: true });
+      const iconPath = path.join(app.getAppPath(), 'assets', 'backups-pro.png');
+      const pathEnv = process.env.PATH ? `env PATH="${process.env.PATH}" ` : '';
       const content = [
         '[Desktop Entry]',
         'Type=Application',
         'Version=1.0',
-        'Name=Backup Bridge',
+        'Name=Backups Pro',
         'Comment=Encrypted backup engine and system tray monitor',
-        `Exec="${process.execPath}" "${app.getAppPath()}" --start-in-tray`,
+        `Exec=${pathEnv}"${process.execPath}" "${app.getAppPath()}" --start-in-tray`,
+        `Icon=${iconPath}`,
         'Terminal=false',
         'Categories=Utility;Archiving;',
         'X-GNOME-Autostart-enabled=true',
@@ -199,7 +215,7 @@ function createWindow(): void {
     minWidth: 1040,
     minHeight: 680,
     backgroundColor: '#0a0c10',
-    title: 'Backup Bridge',
+    title: 'Backups Pro',
     icon: createTrayIcon(),
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
@@ -229,11 +245,11 @@ function createWindow(): void {
 
 function setupTray(): void {
   tray = new Tray(createTrayIcon());
-  tray.setToolTip('Backup Bridge — Encrypted Backup Engine');
+  tray.setToolTip('Backups Pro — Encrypted Backup Engine');
   const rebuildMenu = (): void => {
     const menu = Menu.buildFromTemplate([
       {
-        label: 'Open Backup Bridge',
+        label: 'Open Backups Pro',
         click: showWindow,
       },
       { type: 'separator' },
@@ -255,7 +271,7 @@ function setupTray(): void {
       },
       { type: 'separator' },
       {
-        label: 'Quit Backup Bridge',
+        label: 'Quit Backups Pro',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -307,7 +323,7 @@ function startBackgroundMonitors(): void {
     try {
       const state = await readLiveRunState();
       mainWindow?.webContents.send('bb:live-state', state);
-      tray?.setToolTip(`Backup Bridge — ${state.active || state.stage === 'error' ? state.message : 'Idle'}`.slice(0, 120));
+      tray?.setToolTip(`Backups Pro — ${state.active || state.stage === 'error' ? state.message : 'Idle'}`.slice(0, 120));
 
       const isManualGuiWorker = state.trigger === 'manual-gui';
       // Job start toast & immediate catalog/log refresh (visible for both manual AND scheduled OS jobs!)
@@ -316,7 +332,7 @@ function startBackgroundMonitors(): void {
         const cfg = await loadAppConfig().catch(() => null);
         const jobName = cfg?.profile.schedules.find((s) => s.id === state.scheduleId)?.name ?? state.sourceGroupName ?? 'Backup job';
         if (cfg?.profile.notifications.toastOnStart && isManualGuiWorker) {
-          showDesktopToast('Backup Bridge — Job Started', `${jobName}: ${state.message}`, 'info');
+          showDesktopToast('Backups Pro — Job Started', `${jobName}: ${state.message}`, 'info');
         } else if (!isManualGuiWorker) {
           mainWindow?.webContents.send('bb:toast', {
             title: `Scheduled Job Running — ${jobName}`,
@@ -333,19 +349,19 @@ function startBackgroundMonitors(): void {
         const notifs = cfg?.profile.notifications;
         if (state.interrupted) {
           if (notifs?.toastOnFailure !== false) {
-            showDesktopToast('Backup Bridge — Run Interrupted', state.message, 'error');
+            showDesktopToast('Backups Pro — Run Interrupted', state.message, 'error');
           }
         } else if (isManualGuiWorker) {
           if (state.stage === 'error') {
             if (notifs?.toastOnFailure !== false) {
-              showDesktopToast('Backup Bridge — Backup Failed', state.message, 'error');
+              showDesktopToast('Backups Pro — Backup Failed', state.message, 'error');
             }
           } else if (state.warnings.length > 0) {
             if (notifs?.toastOnWarning !== false) {
-              showDesktopToast('Backup Bridge — Complete (With Warnings)', `${state.message} (${state.warnings[0]})`, 'warning');
+              showDesktopToast('Backups Pro — Complete (With Warnings)', `${state.message} (${state.warnings[0]})`, 'warning');
             }
           } else if (notifs?.toastOnSuccess !== false) {
-            showDesktopToast('Backup Bridge — Backup Complete ✓', state.message, 'success');
+            showDesktopToast('Backups Pro — Backup Complete ✓', state.message, 'success');
           }
         }
         mainWindow?.webContents.send('bb:catalog-updated');
@@ -366,8 +382,8 @@ function startBackgroundMonitors(): void {
       if (outdated.length > 0) {
         const names = outdated.map((t) => `${t.name} (${t.installed} → ${t.latest})`).join(', ');
         showDesktopToast(
-          'Backup Bridge — Tool Update Available',
-          `Updates available for installed tool(s): ${names}. Open Software & downloads to review.`,
+          'Backups Pro — Tool Update Available',
+          `Updates available for installed tool(s): ${names}. Open Software & Security to review.`,
           'info'
         );
       }
@@ -567,7 +583,7 @@ function registerIpcHandlers(): void {
         type: 'external-drive',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         driveId: entry.driveId,
         retention: { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 },
         splitVolumeMb: (entry.filesystem ?? '').toUpperCase().includes('FAT') ? 3500 : 0,
@@ -678,7 +694,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('bb:test-toast', (_event) => {
     showDesktopToast(
-      'Backup Bridge — Notifications Ready ✓',
+      'Backups Pro — Notifications Ready ✓',
       'Native OS alerts will pop up here when jobs start, finish, warn, or fail — even while minimized to the tray.',
       'success'
     );

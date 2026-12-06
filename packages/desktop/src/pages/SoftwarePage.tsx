@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, Download, ExternalLink, RefreshCw } from 'lucide-react';
-import type { AppConfig, SoftwareId, SoftwareStatus } from '@backup-bridge/core';
+import type { AppConfig, SoftwareId, SoftwareStatus } from '@backups-pro/core';
 import { InfoTip } from '../components/InfoTip';
 import { StatusBadge } from '../components/StatusBadge';
 
@@ -24,7 +24,7 @@ export function SoftwarePage({
     setBusy(true);
     setError('');
     try {
-      const installed = await window.backupBridge!.software(updates);
+      const installed = await window.backupsPro!.software(updates);
       setTools(installed);
       onToolStatus?.(installed);
       if (updates) setNotice('Checked upstream release versions for all tools.');
@@ -44,7 +44,7 @@ export function SoftwarePage({
     setError('');
     setNotice('');
     try {
-      const res = await window.backupBridge!.updateSoftware(id, mode);
+      const res = await window.backupsPro!.updateSoftware(id, mode);
       const installed = tools.map((t) => (t.id === id ? res.status : t));
       setTools(installed);
       onToolStatus?.(installed);
@@ -122,12 +122,12 @@ export function SoftwarePage({
             <StatusBadge
               label={config.profile.toolSecurity.allowRclone ? 'rclone ENABLED' : 'rclone LOCKED OFF'}
               tone={config.profile.toolSecurity.allowRclone ? 'amber' : 'emerald'}
-              tooltip="Controls whether Backup Bridge is permitted to invoke rclone for Cloud Pull jobs."
+              tooltip="Controls whether Backups Pro is permitted to invoke rclone for Cloud Pull jobs."
             />
             <StatusBadge
               label={config.profile.toolSecurity.allowRestic ? 'restic ENABLED' : 'restic LOCKED OFF'}
               tone={config.profile.toolSecurity.allowRestic ? 'amber' : 'emerald'}
-              tooltip="Controls whether Backup Bridge is permitted to invoke restic for Local/USB deduplicated repos."
+              tooltip="Controls whether Backups Pro is permitted to invoke restic for Local/USB deduplicated repos."
             />
           </div>
         </div>
@@ -141,7 +141,7 @@ export function SoftwarePage({
                   { allowRclone: e.target.checked },
                   e.target.checked
                     ? 'rclone enabled for audited Cloud-to-Local Pull jobs on this machine.'
-                    : 'rclone disabled — Backup Bridge will block all rclone execution.'
+                    : 'rclone disabled — Backups Pro will block all rclone execution.'
                 )
               }
             />
@@ -161,7 +161,7 @@ export function SoftwarePage({
               }
             />
             <span>
-              <strong>Enforce rclone Pull-Only Guardrail (Recommended)</strong> — blocks any local-to-remote upload attempts inside Backup Bridge.
+              <strong>Enforce rclone Pull-Only Guardrail (Recommended)</strong> — blocks any local-to-remote upload attempts inside Backups Pro.
             </span>
           </label>
           <label className="flex items-start gap-2 cursor-pointer">
@@ -173,7 +173,7 @@ export function SoftwarePage({
                   { allowRestic: e.target.checked },
                   e.target.checked
                     ? 'restic enabled for local/USB/NAS deduplicated repositories.'
-                    : 'restic disabled — Backup Bridge will block all restic execution.'
+                    : 'restic disabled — Backups Pro will block all restic execution.'
                 )
               }
             />
@@ -224,7 +224,7 @@ export function SoftwarePage({
                   <button
                     className="text-xs font-mono text-bb-info hover:text-bb-info inline-flex items-center gap-1"
                     onClick={() =>
-                      window.backupBridge!.openSoftwareDownload(t.id).catch((e) => setError(String(e)))
+                      window.backupsPro!.openSoftwareDownload(t.id).catch((e) => setError(String(e)))
                     }
                   >
                     Official downloads

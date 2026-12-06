@@ -14,11 +14,11 @@ export const LEGACY_WINDOWS_TASK_NAME = 'GitProjectsSnapshotBackup';
 export const LEGACY_LINUX_UNIT_NAME = 'git-projects-backup.timer';
 
 function getWindowsTaskName(scheduleId: string): string {
-  return `BackupBridge-${sanitizeSlug(scheduleId, 'default', 32)}`;
+  return `BackupsPro-${sanitizeSlug(scheduleId, 'default', 32)}`;
 }
 
 function getLinuxUnitStem(scheduleId: string): string {
-  return `backup-bridge-${sanitizeSlug(scheduleId, 'default', 32)}`;
+  return `backups-pro-${sanitizeSlug(scheduleId, 'default', 32)}`;
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
@@ -68,7 +68,7 @@ export async function inspectExternalSchedules(
   if (platform === 'windows') {
     const psScript = `
       $tasks = Get-ScheduledTask -ErrorAction Stop | Where-Object {
-        $_.TaskName -like 'BackupBridge*' -or $_.TaskName -eq '${LEGACY_WINDOWS_TASK_NAME}'
+        $_.TaskName -like 'BackupsPro*' -or $_.TaskName -like 'BackupBridge*' -or $_.TaskName -eq '${LEGACY_WINDOWS_TASK_NAME}'
       }
       $res = foreach ($t in $tasks) {
         $info = $null
@@ -124,8 +124,8 @@ export async function inspectExternalSchedules(
         const rows = Array.isArray(parsed) ? parsed : [parsed];
         for (const row of rows) {
           const taskName = String(row.taskName ?? '');
-          const isLegacy = taskName === LEGACY_WINDOWS_TASK_NAME;
-          const isManaged = taskName.startsWith('BackupBridge-');
+          const isLegacy = taskName === LEGACY_WINDOWS_TASK_NAME || taskName.startsWith('BackupBridge-');
+          const isManaged = taskName.startsWith('BackupsPro-');
           const enabled = Boolean(row.enabled);
           const cmd = `${String(row.execute ?? '')} ${String(row.arguments ?? '')}`.trim();
           const lastResult = String(row.lastResult ?? '');
@@ -136,7 +136,7 @@ export async function inspectExternalSchedules(
           const issues: string[] = [];
 
           if (isLegacy) {
-            issues.push('Legacy backup-scripts scheduled task detected — remove it to avoid duplicate backups.');
+            issues.push('Legacy scheduled task detected — remove it to avoid duplicate backups.');
           }
           if (!enabled) {
             issues.push('Scheduled task is disabled in Windows Task Scheduler.');
@@ -145,7 +145,7 @@ export async function inspectExternalSchedules(
             issues.push(`Last Windows run failed: ${decodeWindowsTaskResult(lastResult)}.`);
           }
           if (expectedCliPath && isManaged && !cmd.toLowerCase().includes(path.resolve(expectedCliPath).toLowerCase())) {
-            issues.push('Registered CLI path differs from this Backup Bridge checkout — click "Save & apply jobs" to update.');
+            issues.push('Registered CLI path differs from this Backups Pro checkout — click "Save & apply jobs" to update.');
           }
           if (isManaged && !silentBackground) {
             issues.push('Task still uses the old visible Command Prompt launcher — click "Save & apply jobs" to switch to silent background mode.');
@@ -176,7 +176,7 @@ export async function inspectExternalSchedules(
             os: 'windows',
             engine: 'windows-task-scheduler',
             taskName,
-            isManagedByBackupBridge: isManaged,
+            isManagedByBackupsPro: isManaged,
             isLegacyTask: isLegacy,
             enabled,
             state: String(row.state ?? 'Unknown'),
@@ -209,17 +209,17 @@ export async function inspectExternalSchedules(
     const timers = JSON.parse(stdout) as Array<Record<string, unknown>>;
     for (const t of timers) {
       const unit = String(t.unit ?? '');
-      if (!unit.startsWith('backup-bridge-') && unit !== LEGACY_LINUX_UNIT_NAME) continue;
-      const isLegacy = unit === LEGACY_LINUX_UNIT_NAME;
+      if (!unit.startsWith('backups-pro-') && !unit.startsWith('backup-bridge-') && unit !== LEGACY_LINUX_UNIT_NAME) continue;
+      const isLegacy = unit === LEGACY_LINUX_UNIT_NAME || unit.startsWith('backup-bridge-');
       const issues: string[] = isLegacy
-        ? ['Legacy git-projects-backup.timer detected — remove to prevent duplicate backups.']
+        ? [`Legacy ${unit} timer detected — remove to prevent duplicate backups.`]
         : [];
       out.push({
         id: unit,
         os: 'linux',
         engine: 'systemd-user',
         taskName: unit,
-        isManagedByBackupBridge: unit.startsWith('backup-bridge-'),
+        isManagedByBackupsPro: unit.startsWith('backups-pro-'),
         isLegacyTask: isLegacy,
         enabled: true,
         state: 'Active',
@@ -239,14 +239,14 @@ export async function inspectExternalSchedules(
     for (const line of stdout.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) continue;
-      if (trimmed.includes('backup-bridge') || trimmed.includes('git-projects-backup')) {
-        const isLegacy = trimmed.includes('git-projects-backup');
+      if (trimmed.includes('backups-pro') || trimmed.includes('backup-bridge') || trimmed.includes('git-projects-backup')) {
+        const isLegacy = trimmed.includes('git-projects-backup') || (trimmed.includes('backup-bridge') && !trimmed.includes('backups-pro'));
         out.push({
           id: `cron:${trimmed.match(/--schedule-id '([a-zA-Z0-9_-]+)'/)?.[1] ?? trimmed.slice(0, 32)}`,
           os: 'linux',
           engine: 'cron',
-          taskName: isLegacy ? 'cron (legacy git-projects-backup)' : 'cron (backup-bridge)',
-          isManagedByBackupBridge: !isLegacy,
+          taskName: isLegacy ? 'cron (legacy task)' : 'cron (backups-pro)',
+          isManagedByBackupsPro: !isLegacy,
           isLegacyTask: isLegacy,
           enabled: true,
           state: 'Scheduled',
@@ -264,7 +264,7 @@ export async function inspectExternalSchedules(
 }
 
 /**
- * Installs / synchronizes Backup Bridge schedules into the OS scheduler:
+ * Installs / synchronizes Backups Pro schedules into the OS scheduler:
  * - Windows: Task Scheduler with Daily/Weekly + AtLogOn (+2m) + OnWorkstationUnlock (StateChange=8) + RestartOnFailure!
  * - Linux: `systemd --user` timers with `Persistent=true` + `OnBootSec=2min` (or `cron` + `@reboot` fallback).
  */
@@ -293,7 +293,7 @@ async function ensureWindowsHiddenLauncherScript(): Promise<string> {
   await ensureAppDirectories(dirs);
   const vbsPath = path.join(dirs.stateDir, 'run-scheduled-hidden.vbs');
   const script = [
-    "' Backup Bridge silent Windows Task Scheduler launcher (zero console window flash)",
+    "' Backups Pro silent Windows Task Scheduler launcher (zero console window flash)",
     'Option Explicit',
     'Dim sh, args, i, cmd, rc',
     'Set sh = CreateObject("WScript.Shell")',
@@ -376,7 +376,7 @@ export async function syncSchedulesToOs(
           -RestartInterval (New-TimeSpan -Minutes 15) \`
           -ExecutionTimeLimit (New-TimeSpan -Hours ${Math.max(1, sched.maxRuntimeHours || 6)})
         $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backup Bridge silent background snapshot schedule (traceable in Backup Bridge GUI & tray)' -Force | Out-Null
+        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backups Pro silent background snapshot schedule (traceable in Backups Pro GUI & tray)' -Force | Out-Null
       `;
       await execFileAsync(
         'powershell.exe',
@@ -395,7 +395,7 @@ export async function syncSchedulesToOs(
       );
       synced.push(taskName);
     }
-    notes.push('Registered silent Windows Task Scheduler tasks (hidden background execution, live-traceable in Backup Bridge app & tray).');
+    notes.push('Registered silent Windows Task Scheduler tasks (hidden background execution, live-traceable in Backups Pro app & tray).');
     return { synced, engine: 'windows-task-scheduler', notes };
   }
 
@@ -431,13 +431,15 @@ export async function syncSchedulesToOs(
           ? `${days[sched.dayOfWeek ?? 0]} *-*-* ${sched.time}:00`
           : `*-*-* ${sched.time}:00`;
 
+      const nodeBinDir = path.dirname(nodeBin);
       const serviceContent = [
         '[Unit]',
-        `Description=Backup Bridge (${sched.name})`,
+        `Description=Backups Pro (${sched.name})`,
         'After=default.target network-online.target',
         '',
         '[Service]',
         'Type=oneshot',
+        `Environment="PATH=${nodeBinDir}:/usr/local/bin:/usr/bin:/bin"`,
         `ExecStart="${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`,
         `WorkingDirectory=${os.homedir()}`,
         'Nice=10',
@@ -449,7 +451,7 @@ export async function syncSchedulesToOs(
 
       const timerContent = [
         '[Unit]',
-        `Description=Backup Bridge Timer (${sched.name})`,
+        `Description=Backups Pro Timer (${sched.name})`,
         '',
         '[Timer]',
         `OnCalendar=${onCal}`,
@@ -483,17 +485,17 @@ export async function syncSchedulesToOs(
   const cleanedLines: string[] = [];
   let skipping = false;
   for (const line of existing.split(/\r?\n/)) {
-    if (line.trim() === '# backup-bridge begin') {
+    if (line.trim() === '# backups-pro begin' || line.trim() === '# backup-bridge begin') {
       skipping = true;
       continue;
     }
-    if (line.trim() === '# backup-bridge end') {
+    if (line.trim() === '# backups-pro end' || line.trim() === '# backup-bridge end') {
       skipping = false;
       continue;
     }
     if (!skipping && line.trim()) cleanedLines.push(line);
   }
-  const block = ['# backup-bridge begin'];
+  const block = ['# backups-pro begin'];
   for (const sched of schedules.filter((s) => s.enabled)) {
     const [hh, mm] = sched.time.split(':');
     const effectiveCadence = sched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : sched.cadence;
@@ -504,7 +506,7 @@ export async function syncSchedulesToOs(
     if (sched.catchUpOnLogon) block.push(`@reboot sleep 90 && ${cmd}`);
     synced.push(`cron:${sched.id}`);
   }
-  block.push('# backup-bridge end');
+  block.push('# backups-pro end');
   const nextCrontab = `${[...cleanedLines, ...block].join('\n')}\n`;
 
   await new Promise<void>((resolve, reject) => {
@@ -537,26 +539,45 @@ export async function triggerOsScheduleNow(scheduleId: string): Promise<{ starte
 export async function removeLegacySchedules(): Promise<{ removed: string[] }> {
   const removed: string[] = [];
   if (getPlatformOS() === 'windows') {
-    await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `Unregister-ScheduledTask -TaskName '${LEGACY_WINDOWS_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue`,
-      ],
-      { timeout: 10_000 }
-    ).catch(() => {});
-    removed.push(LEGACY_WINDOWS_TASK_NAME);
+    const ps = `
+      $tasks = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+        $_.TaskName -eq '${LEGACY_WINDOWS_TASK_NAME}' -or $_.TaskName -like 'BackupBridge-*'
+      }
+      foreach ($t in $tasks) {
+        Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Output $t.TaskName
+      }
+    `;
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', ps],
+        { timeout: 10_000 }
+      );
+      for (const name of stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+        removed.push(name);
+      }
+    } catch {
+      // ignore
+    }
   } else {
     const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user');
     await execFileAsync('systemctl', ['--user', 'disable', '--now', LEGACY_LINUX_UNIT_NAME]).catch(() => {});
-    for (const f of ['git-projects-backup.timer', 'git-projects-backup.service']) {
-      const full = path.join(unitDir, f);
-      if (fs.existsSync(full)) {
-        await fsp.rm(full, { force: true }).catch(() => {});
-        removed.push(f);
+    if (fs.existsSync(unitDir)) {
+      for (const f of await fsp.readdir(unitDir)) {
+        if (
+          f === 'git-projects-backup.timer' ||
+          f === 'git-projects-backup.service' ||
+          f.startsWith('backup-bridge-')
+        ) {
+          if (f.endsWith('.timer')) {
+            await execFileAsync('systemctl', ['--user', 'disable', '--now', f]).catch(() => {});
+          }
+          await fsp.rm(path.join(unitDir, f), { force: true }).catch(() => {});
+          removed.push(f);
+        }
       }
+      await execFileAsync('systemctl', ['--user', 'daemon-reload']).catch(() => {});
     }
   }
   return { removed };

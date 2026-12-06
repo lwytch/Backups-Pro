@@ -1,6 +1,6 @@
 import React from 'react';
-import type { RetentionPolicy } from '@backup-bridge/core';
-import { formatRetentionPolicy } from '@backup-bridge/core/retention';
+import type { RetentionPolicy } from '@backups-pro/core';
+import { formatRetentionPolicy } from '@backups-pro/core/retention';
 import { InfoTip } from './InfoTip';
 
 const inputCls =

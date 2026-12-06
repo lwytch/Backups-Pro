@@ -50,8 +50,8 @@ import {
   syncSchedulesToOs,
   triggerOsScheduleNow,
   verifyEncryptedArchiveStream,
-} from '@backup-bridge/core';
-import type { BackupFormat, BackupMode } from '@backup-bridge/core';
+} from '@backups-pro/core';
+import type { BackupFormat, BackupMode } from '@backups-pro/core';
 import { formatRelativeAge, renderTable } from './format.js';
 
 function getFlag(args: string[], name: string): string | undefined {
@@ -81,27 +81,27 @@ async function promptHiddenLine(label: string): Promise<string> {
 
 function printHelp(): void {
   console.log(`
-Backup Bridge CLI (Headless Cross-Platform Engine)
+Backups Pro CLI (Headless Cross-Platform Engine)
 
 Usage:
-  backup-bridge run [--groups id1,id2] [--format <fmt>] [--mode full|differential] [--destinations d1,d2] [--force] [--scheduled] [--schedule-id <id>]
-  backup-bridge dry-run [--groups id1,id2] [--format <fmt>] [--mode full|differential]
-  backup-bridge resume [--id <checkpointId>]
-  backup-bridge approvals list | approve <id> | discard <id> [--keep-staging]
-  backup-bridge staging list [--sizes] | clear [--all | --path <path>]
-  backup-bridge status [--json]
-  backup-bridge backups list [--machine <name>] [--limit <n>] [--json] | sync [--purge] | prune [--dest <id>] [--dry-run]
-  backup-bridge restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
-  backup-bridge verify --archive <path>
-  backup-bridge passphrase set [--from-file <path>] | status | recovery-kit [--out <file>]
-  backup-bridge drives list | register <mountRoot> --name "<Friendly Name>"
-  backup-bridge destinations detect | list
-  backup-bridge repos health [--fsck]
-  backup-bridge schedule inspect | sync | test <scheduleId> | remove-legacy
-  backup-bridge config show | sync --push | sync --pull [--apply] | restore --from <bbcfg> [--apply]
-  backup-bridge fleet [--json]
-  backup-bridge cloud-pull run [--job <id>] [--dry-run] | remotes | audit
-  backup-bridge doctor
+  backups-pro run [--groups id1,id2] [--format <fmt>] [--mode full|differential] [--destinations d1,d2] [--force] [--scheduled] [--schedule-id <id>]
+  backups-pro dry-run [--groups id1,id2] [--format <fmt>] [--mode full|differential]
+  backups-pro resume [--id <checkpointId>]
+  backups-pro approvals list | approve <id> | discard <id> [--keep-staging]
+  backups-pro staging list [--sizes] | clear [--all | --path <path>]
+  backups-pro status [--json]
+  backups-pro backups list [--machine <name>] [--limit <n>] [--json] | sync [--purge] | prune [--dest <id>] [--dry-run]
+  backups-pro restore --archive <path> --dest <empty-dir> [--only <prefix>] [--force]
+  backups-pro verify --archive <path>
+  backups-pro passphrase set [--from-file <path>] | status | recovery-kit [--out <file>]
+  backups-pro drives list | register <mountRoot> --name "<Friendly Name>"
+  backups-pro destinations detect | list
+  backups-pro repos health [--fsck]
+  backups-pro schedule inspect | sync | test <scheduleId> | remove-legacy
+  backups-pro config show | sync --push | sync --pull [--apply] | restore --from <bbcfg> [--apply]
+  backups-pro fleet [--json]
+  backups-pro cloud-pull run [--job <id>] [--dry-run] | remotes | audit
+  backups-pro doctor
 `.trim());
 }
 
@@ -243,7 +243,7 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log(`Passphrase:    ${passStatus.configured ? `Configured (${passStatus.backend}, keyId=${passStatus.keyIdShort})` : 'NOT CONFIGURED'}`);
         console.log(`3-2-1 Health:  ${compliance.compliant ? 'COMPLIANT' : 'ATTENTION'} — ${compliance.details}`);
         if (!latest) {
-          console.log('Last Backup:   None recorded yet. Run `backup-bridge run`.');
+          console.log('Last Backup:   None recorded yet. Run `backups-pro run`.');
           return 4;
         }
         const ageHours = (Date.now() - new Date(latest.createdAt).getTime()) / 3600_000;
@@ -342,7 +342,7 @@ export async function runCli(argv: string[]): Promise<number> {
       const only = getFlag(allArgs, '--only');
       const force = hasFlag(allArgs, '--force');
       if (!archive || !dest) {
-        console.error('Usage: backup-bridge restore --archive <path> --dest <empty-folder> [--only <prefix>]');
+        console.error('Usage: backups-pro restore --archive <path> --dest <empty-folder> [--only <prefix>]');
         return 2;
       }
       const res = await executeSafeRestore({
@@ -360,7 +360,7 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'verify': {
       const archive = getFlag(allArgs, '--archive') ?? sub;
       if (!archive) {
-        console.error('Usage: backup-bridge verify --archive <path>');
+        console.error('Usage: backups-pro verify --archive <path>');
         return 2;
       }
       const cred = await loadMasterPassphrase();
@@ -407,7 +407,7 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         return 0;
       }
-      console.error('Usage: backup-bridge passphrase set | status | recovery-kit [--out <file>]');
+      console.error('Usage: backups-pro passphrase set | status | recovery-kit [--out <file>]');
       return 2;
     }
 
@@ -417,7 +417,7 @@ export async function runCli(argv: string[]): Promise<number> {
         const mount = rest[0];
         const name = getFlag(allArgs, '--name') ?? 'External Backup Drive';
         if (!mount) {
-          console.error('Usage: backup-bridge drives register <mountRoot> --name "<Friendly Name>"');
+          console.error('Usage: backups-pro drives register <mountRoot> --name "<Friendly Name>"');
           return 2;
         }
         const entry = await registerExternalDrive(mount, name);
@@ -432,7 +432,7 @@ export async function runCli(argv: string[]): Promise<number> {
             type: 'external-drive',
             enabled: true,
             required: false,
-            subpath: 'Backup-Bridge',
+            subpath: 'Backups-Pro',
             driveId: entry.driveId,
             retention: { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 },
             splitVolumeMb: (entry.filesystem ?? '').toUpperCase().includes('FAT') ? 3500 : 0,
@@ -453,7 +453,7 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       console.log('Registered External Drives:');
       if (resolved.length === 0) {
-        console.log('  (none registered — use `backup-bridge drives register <P:\\> --name "External Backup Drive"`)');
+        console.log('  (none registered — use `backups-pro drives register <P:\\> --name "External Backup Drive"`)');
       } else {
         console.log(
           renderTable(
@@ -537,7 +537,7 @@ export async function runCli(argv: string[]): Promise<number> {
           return 0;
         }
         if (items.length === 0) {
-          console.log('No Backup Bridge or legacy scheduled tasks found in OS scheduler.');
+          console.log('No Backups Pro or legacy scheduled tasks found in OS scheduler.');
           return 0;
         }
         console.log(
@@ -599,7 +599,7 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       if (sub === 'restore') {
         const from = getFlag(allArgs, '--from');
-        if (!from) throw new Error('Usage: backup-bridge config restore --from <path-to-bbcfg-or-folder> [--apply]');
+        if (!from) throw new Error('Usage: backups-pro config restore --from <path-to-bbcfg-or-folder> [--apply]');
         const cred = await loadMasterPassphrase();
         if (!cred) throw new Error('Master passphrase required to decrypt .bbcfg.');
         let targetFile = expandUserPath(from);
@@ -748,14 +748,14 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       if (sub === 'approve') {
         const id = rest[0] ?? getFlag(allArgs, '--id');
-        if (!id) throw new Error('Usage: backup-bridge approvals approve <id>');
+        if (!id) throw new Error('Usage: backups-pro approvals approve <id>');
         const res = await approvePendingApproval(id, async (msg) => console.log(`[approve] ${msg}`));
         console.log(res.message);
         return 0;
       }
       if (sub === 'discard') {
         const id = rest[0] ?? getFlag(allArgs, '--id');
-        if (!id) throw new Error('Usage: backup-bridge approvals discard <id> [--keep-staging]');
+        if (!id) throw new Error('Usage: backups-pro approvals discard <id> [--keep-staging]');
         const res = await discardPendingApproval(id, !hasFlag(allArgs, '--keep-staging'));
         console.log(res.message);
         return 0;
@@ -798,7 +798,7 @@ export async function runCli(argv: string[]): Promise<number> {
           return res.errors.length > 0 ? 1 : 0;
         }
         const target = getFlag(allArgs, '--path') ?? rest[0];
-        if (!target) throw new Error('Usage: backup-bridge staging clear --all | --path <staging-path>');
+        if (!target) throw new Error('Usage: backups-pro staging clear --all | --path <staging-path>');
         const res = await clearStagingItem(config, target);
         console.log(`Cleared ${res.kind}: ${res.removedPath}`);
         return 0;
@@ -842,7 +842,7 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log(JSON.stringify(report, null, 2));
         return 0;
       }
-      console.log('Backup Bridge Environment Diagnostics');
+      console.log('Backups Pro Environment Diagnostics');
       console.log('-------------------------------------');
       console.log(`Node.js:      ${process.version}`);
       console.log(`Config Dir:   ${dirs.configDir}`);

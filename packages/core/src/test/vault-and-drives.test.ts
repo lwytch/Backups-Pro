@@ -25,15 +25,15 @@ import {
 
 test('Channel A Destination Config Vault encrypts, prunes revisions, and restores cleanly', async () => {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'bb-vault-a-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
   try {
     const pass = 'vault-passphrase-super-secret-2026';
     const config: AppConfig = {
       profile: { ...createDefaultProfileConfig(), configSync: { syncToDestinations: true, keepRevisions: 2, gitRepo: { enabled: false, encryptFleetStatus: true, autoPushOnConfigChange: true, autoPushAfterBackup: true, autoPullOnStart: true } } },
       machine: { ...createDefaultMachineConfig(), machineName: 'WIN-DESKTOP' },
     };
-    const destRoot = path.join(tmp, 'cloud', 'Backup-Bridge');
+    const destRoot = path.join(tmp, 'cloud', 'Backups-Pro');
     await syncConfigToDestinationVault(destRoot, config, pass);
 
     const revisions = await listConfigVaultRevisions(destRoot);
@@ -50,16 +50,16 @@ test('Channel A Destination Config Vault encrypts, prunes revisions, and restore
     assert.equal(restored.kind, 'fleet-profile');
     assert.equal(restored.profile?.defaultFormat, 'tar-zst-bbx');
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });
 
 test('Channel B Private Config Git Repo auto encrypts on push, deduplicates unchanged config, and decrypts on pull across machines', async () => {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'bb-vault-git-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home-a');
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home-a');
   try {
     const bareRemote = path.join(tmp, 'private-config.git');
     await fsp.mkdir(bareRemote, { recursive: true });
@@ -146,7 +146,7 @@ test('Channel B Private Config Git Repo auto encrypts on push, deduplicates unch
     assert.equal(push2.action, 'skipped-unchanged');
 
     // Machine B (Linux MacBook) pulls & decrypts automatically!
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home-b');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home-b');
     const configB: AppConfig = {
       profile: {
         ...createDefaultProfileConfig(),
@@ -198,8 +198,8 @@ test('Channel B Private Config Git Repo auto encrypts on push, deduplicates unch
       /Pre-push guard blocked unexpected plaintext file/
     );
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });
@@ -214,7 +214,7 @@ test('3-tier External Drive identity survives drive-letter reassignment and dete
 
     // Simulate drive moved to a totally different mount letter (E:\) carrying the same marker!
     const marker = JSON.parse(
-      await fsp.readFile(path.join(driveMount, 'Backup-Bridge', '.backup-bridge-drive.json'), 'utf8')
+      await fsp.readFile(path.join(driveMount, 'Backups-Pro', '.backups-pro-drive.json'), 'utf8')
     );
     const simulatedSwappedVolumes: MountedVolumeInfo[] = [
       {
@@ -233,7 +233,7 @@ test('3-tier External Drive identity survives drive-letter reassignment and dete
     const resolvedAttached = await resolveRegisteredExternalDrives([entry], simulatedSwappedVolumes);
     assert.equal(resolvedAttached[0]?.connected, true);
     assert.equal(resolvedAttached[0]?.currentRootPath, 'E:\\');
-    assert.equal(resolvedAttached[0]?.backupBridgeRoot, path.join('E:\\', 'Backup-Bridge'));
+    assert.equal(resolvedAttached[0]?.backupRoot, path.join('E:\\', 'Backups-Pro'));
 
     // Simulate drive unplugged (no matching volume & original mount deleted)
     await fsp.rm(driveMount, { recursive: true, force: true });

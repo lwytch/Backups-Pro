@@ -211,15 +211,15 @@ export function mergeProfileConfigs(
 }
 
 /**
- * Channel A: Writes AEAD-encrypted config snapshots (.bbcfg) into `<destBackupBridgeRoot>/_config/`.
+ * Channel A: Writes AEAD-encrypted config snapshots (.bbcfg) into `<destBackupsProRoot>/_config/`.
  * Retains `.latest.bbcfg` plus the last `keepRevisions` timestamped copies for safe rollback.
  */
 export async function syncConfigToDestinationVault(
-  destBackupBridgeRoot: string,
+  destBackupsProRoot: string,
   config: AppConfig,
   passphrase: string
 ): Promise<{ writtenFiles: string[] }> {
-  const configRoot = path.join(destBackupBridgeRoot, '_config');
+  const configRoot = path.join(destBackupsProRoot, '_config');
   const machinesDir = path.join(configRoot, 'machines');
   await fsp.mkdir(machinesDir, { recursive: true });
 
@@ -279,7 +279,7 @@ async function pruneRevisions(dir: string, pattern: RegExp, keep: number): Promi
 export async function listConfigVaultRevisions(vaultDirOrRoot: string): Promise<DiscoveredConfigRevision[]> {
   const candidates = [
     path.join(vaultDirOrRoot, '_config'),
-    path.join(vaultDirOrRoot, 'Backup-Bridge', '_config'),
+    path.join(vaultDirOrRoot, 'Backups-Pro', '_config'),
     path.join(vaultDirOrRoot, 'config'),
     vaultDirOrRoot,
   ];
@@ -566,9 +566,9 @@ export async function pushConfigToPrivateGitRepo(
       repoDir,
       [
         '-c',
-        'user.name=Backup Bridge Sync',
+        'user.name=Backups Pro Sync',
         '-c',
-        'user.email=backup-bridge@users.noreply.github.com',
+        'user.email=backups-pro@users.noreply.github.com',
         'commit',
         '-m',
         `chore(sync): encrypted update from ${config.machine.machineName}`,

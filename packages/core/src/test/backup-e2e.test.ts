@@ -20,15 +20,15 @@ import {
   writeLiveRunState,
 } from '../index.js';
 
-test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached drive handling, smart skip, lock detection, fleet sync, and safe restore', async () => {
+test('End-to-end Backups Pro run: encrypt, git fsck, privacy check, detached drive handling, smart skip, lock detection, fleet sync, and safe restore', async () => {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'bb-e2e-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  const prevPass = process.env.BACKUP_BRIDGE_PASSPHRASE;
-  const prevToasts = process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  const prevPass = process.env.BACKUPS_PRO_PASSPHRASE;
+  const prevToasts = process.env.BACKUPS_PRO_DISABLE_TOASTS;
 
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'bb-home');
-  process.env.BACKUP_BRIDGE_PASSPHRASE = 'e2e-strong-master-passphrase-2026!';
-  process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'bb-home');
+  process.env.BACKUPS_PRO_PASSPHRASE = 'e2e-strong-master-passphrase-2026!';
+  process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
 
   try {
     // 1. Create a real Git repo with hidden secret file & excluded node_modules
@@ -56,7 +56,7 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
     assert.ok(actLocked.activeLocks.includes('index.lock'));
     await fsp.rm(lockFile, { force: true });
 
-    // 3. Configure Backup Bridge with 1 reachable cloud folder + 1 detached external USB drive
+    // 3. Configure Backups Pro with 1 reachable cloud folder + 1 detached external USB drive
     const cloudDir = path.join(tmp, 'sim-gdrive');
     await fsp.mkdir(cloudDir, { recursive: true });
 
@@ -72,7 +72,7 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
         type: 'google-drive',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -83,7 +83,7 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
         type: 'external-drive',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         driveId: 'deadbeef-0000-4000-8000-000000000001',
         retention: { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 },
         splitVolumeMb: 0,
@@ -118,7 +118,7 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
     assert.equal(snap.copies.find((c) => c.destinationId === 'dest-usb-offline')?.status, 'offline-pending');
 
     // 5. Privacy guarantee: ZERO secret filenames or contents leaked into Cloud folder (manifest OR ciphertext!)
-    const destGroupDir = path.join(cloudDir, 'Backup-Bridge', 'TEST-WIN-PC', 'Git-Projects');
+    const destGroupDir = path.join(cloudDir, 'Backups-Pro', 'TEST-WIN-PC', 'Git-Projects');
     const destFiles = await fsp.readdir(destGroupDir);
     const archiveLeaf = destFiles.find((f) => f.endsWith('.bbx'));
     const manifestLeaf = destFiles.find((f) => f.endsWith('.manifest.json'));
@@ -139,7 +139,7 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
     assert.equal(res2.snapshots.length, 0);
 
     // 7. 3-Machine Fleet aggregation: inject a simulated Linux MacBook heartbeat into _fleet/
-    await writeFleetHeartbeatToDestination(path.join(cloudDir, 'Backup-Bridge'), {
+    await writeFleetHeartbeatToDestination(path.join(cloudDir, 'Backups-Pro'), {
       schemaVersion: 2,
       machineId: 'linux-macbook-uuid-0001',
       machineName: 'MACBOOK-LINUX',
@@ -204,12 +204,12 @@ test('End-to-end Backup Bridge run: encrypt, git fsck, privacy check, detached d
     assert.equal(await fsp.readFile(path.join(restoredDir, 'alpha-service', '.secret'), 'utf8'), 'hidden-env-value\n');
     assert.equal(fs.existsSync(path.join(restoredDir, 'alpha-service', 'node_modules')), false);
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
-    if (prevPass === undefined) delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    else process.env.BACKUP_BRIDGE_PASSPHRASE = prevPass;
-    if (prevToasts === undefined) delete process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-    else process.env.BACKUP_BRIDGE_DISABLE_TOASTS = prevToasts;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
+    if (prevPass === undefined) delete process.env.BACKUPS_PRO_PASSPHRASE;
+    else process.env.BACKUPS_PRO_PASSPHRASE = prevPass;
+    if (prevToasts === undefined) delete process.env.BACKUPS_PRO_DISABLE_TOASTS;
+    else process.env.BACKUPS_PRO_DISABLE_TOASTS = prevToasts;
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });

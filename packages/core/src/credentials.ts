@@ -52,7 +52,7 @@ async function saveWindowsDpapi(passphrase: string): Promise<void> {
     Add-Type -AssemblyName System.Security
     $plain = [Console]::In.ReadToEnd()
     $bytes = [Text.Encoding]::UTF8.GetBytes($plain)
-    $entropy = [Text.Encoding]::UTF8.GetBytes('backup-bridge-passphrase-v2')
+    $entropy = [Text.Encoding]::UTF8.GetBytes('backups-pro-passphrase-v1')
     $protected = [Security.Cryptography.ProtectedData]::Protect($bytes, $entropy, 'CurrentUser')
     [IO.File]::WriteAllBytes($env:BB_DPAPI_PATH, $protected)
     [Array]::Clear($bytes, 0, $bytes.Length)
@@ -89,8 +89,15 @@ async function readWindowsDpapi(): Promise<string | null> {
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName System.Security
     $protected = [IO.File]::ReadAllBytes($env:BB_DPAPI_PATH)
-    $entropy = [Text.Encoding]::UTF8.GetBytes('backup-bridge-passphrase-v2')
-    $bytes = [Security.Cryptography.ProtectedData]::Unprotect($protected, $entropy, 'CurrentUser')
+    $bytes = $null
+    foreach ($label in @('backups-pro-passphrase-v1', 'backup-bridge-passphrase-v2')) {
+      try {
+        $entropy = [Text.Encoding]::UTF8.GetBytes($label)
+        $bytes = [Security.Cryptography.ProtectedData]::Unprotect($protected, $entropy, 'CurrentUser')
+        break
+      } catch {}
+    }
+    if ($null -eq $bytes) { exit 1 }
     [Console]::Out.Write([Text.Encoding]::UTF8.GetString($bytes))
     [Array]::Clear($bytes, 0, $bytes.Length)
   `;
@@ -115,7 +122,7 @@ async function saveLinuxSecretTool(passphrase: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = execFile(
       'secret-tool',
-      ['store', '--label=Backup Bridge Master Passphrase', 'service', 'backup-bridge', 'username', 'passphrase'],
+      ['store', '--label=Backups Pro Master Passphrase', 'service', 'backups-pro', 'username', 'passphrase'],
       (error) => {
         resolve(!error);
       }
@@ -127,16 +134,20 @@ async function saveLinuxSecretTool(passphrase: string): Promise<boolean> {
 }
 
 async function readLinuxSecretTool(): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync('secret-tool', ['lookup', 'service', 'backup-bridge', 'username', 'passphrase'], {
-      timeout: 15000,
-    });
-    const clean = stdout.trim();
-    if (!clean.startsWith('BB2:')) return null;
-    return Buffer.from(clean.slice(4), 'base64').toString('utf8');
-  } catch {
-    return null;
+  for (const service of ['backups-pro', 'backup-bridge']) {
+    try {
+      const { stdout } = await execFileAsync('secret-tool', ['lookup', 'service', service, 'username', 'passphrase'], {
+        timeout: 15000,
+      });
+      const clean = stdout.trim();
+      if (clean.startsWith('BB2:')) {
+        return Buffer.from(clean.slice(4), 'base64').toString('utf8');
+      }
+    } catch {
+      // try next service name
+    }
   }
+  return null;
 }
 
 async function saveUnixKeyFile(passphrase: string): Promise<void> {
@@ -165,11 +176,12 @@ export async function saveMasterPassphrase(passphrase: string): Promise<Passphra
     throw new Error('Passphrase must not contain newline or null characters.');
   }
 
+  const forceKeyfile = Boolean(process.env.BACKUPS_PRO_FORCE_KEYFILE || process.env.BACKUP_BRIDGE_FORCE_KEYFILE);
   let backend: PassphraseStatus['backend'];
-  if (process.platform === 'win32' && !process.env.BACKUP_BRIDGE_FORCE_KEYFILE) {
+  if (process.platform === 'win32' && !forceKeyfile) {
     await saveWindowsDpapi(passphrase);
     backend = 'windows-dpapi';
-  } else if (process.platform !== 'win32' && !process.env.BACKUP_BRIDGE_FORCE_KEYFILE && (await saveLinuxSecretTool(passphrase))) {
+  } else if (process.platform !== 'win32' && !forceKeyfile && (await saveLinuxSecretTool(passphrase))) {
     await fsp.rm(getUnixKeyFilePath(), { force: true }).catch(() => {});
     backend = 'linux-secret-service';
   } else {
@@ -187,13 +199,15 @@ export async function saveMasterPassphrase(passphrase: string): Promise<Passphra
 }
 
 export async function loadMasterPassphrase(): Promise<{ passphrase: string; backend: PassphraseStatus['backend'] } | null> {
-  if (process.env.BACKUP_BRIDGE_PASSPHRASE) {
-    return { passphrase: process.env.BACKUP_BRIDGE_PASSPHRASE, backend: 'env' };
+  const envPass = process.env.BACKUPS_PRO_PASSPHRASE || process.env.BACKUP_BRIDGE_PASSPHRASE;
+  if (envPass) {
+    return { passphrase: envPass, backend: 'env' };
   }
-  if (process.platform === 'win32' && !process.env.BACKUP_BRIDGE_FORCE_KEYFILE) {
+  const forceKeyfile = Boolean(process.env.BACKUPS_PRO_FORCE_KEYFILE || process.env.BACKUP_BRIDGE_FORCE_KEYFILE);
+  if (process.platform === 'win32' && !forceKeyfile) {
     const dpapi = await readWindowsDpapi();
     if (dpapi) return { passphrase: dpapi, backend: 'windows-dpapi' };
-  } else if (process.platform !== 'win32' && !process.env.BACKUP_BRIDGE_FORCE_KEYFILE) {
+  } else if (process.platform !== 'win32' && !forceKeyfile) {
     const keyring = await readLinuxSecretTool();
     if (keyring) return { passphrase: keyring, backend: 'linux-secret-service' };
   }
@@ -218,7 +232,9 @@ export async function clearMasterPassphrase(): Promise<void> {
   await fsp.rm(getWindowsDpapiPath(), { force: true }).catch(() => {});
   await fsp.rm(getUnixKeyFilePath(), { force: true }).catch(() => {});
   if (process.platform !== 'win32') {
-    await execFileAsync('secret-tool', ['clear', 'service', 'backup-bridge', 'username', 'passphrase']).catch(() => {});
+    for (const service of ['backups-pro', 'backup-bridge']) {
+      await execFileAsync('secret-tool', ['clear', 'service', service, 'username', 'passphrase']).catch(() => {});
+    }
   }
 }
 

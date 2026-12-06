@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 /**
- * Backup Bridge Native AEAD Envelope (v1):
+ * Backups Pro Native AEAD Envelope (v1):
  *   Bytes  0..3   : Magic "BBX1" (backup archive) or "BBCF" (encrypted config/fleet bundle)
  *   Byte   4      : Version = 1
  *   Byte   5      : KDF ID (1 = scrypt N=65536 r=8 p=1 [universal Node/Electron], 2 = argon2id)
@@ -183,7 +183,7 @@ function buildHeader(
 
 export function parseEnvelopeHeader(buf: Buffer): EnvelopeHeaderInfo {
   if (buf.length < HEADER_LEN) {
-    throw new Error('Buffer too small to contain Backup Bridge encrypted header.');
+    throw new Error('Buffer too small to contain Backups Pro encrypted header.');
   }
   const magic = buf.subarray(0, 4).toString('ascii');
   if (magic !== BBX_MAGIC && magic !== BBCF_MAGIC) {
@@ -210,7 +210,7 @@ export function isEncryptedEnvelopeBuffer(buf: Buffer): boolean {
 }
 
 /**
- * Encrypts an in-memory buffer into a Backup Bridge AEAD envelope (used for .bbcfg config bundles).
+ * Encrypts an in-memory buffer into a Backups Pro AEAD envelope (used for .bbcfg config bundles).
  */
 export function encryptBuffer(
   plaintext: Buffer,
@@ -673,7 +673,7 @@ export function generateEmergencyRecoveryKit(params: {
   const date = params.createdAt ?? new Date().toISOString();
   return [
     '====================================================================',
-    '               BACKUP BRIDGE — OFFLINE RECOVERY KIT                 ',
+    '                BACKUPS PRO — OFFLINE RECOVERY KIT                  ',
     '====================================================================',
     '',
     `Generated:      ${date}`,
@@ -691,17 +691,17 @@ export function generateEmergencyRecoveryKit(params: {
     '  Hint (opt.):  ________________________________________________',
     '',
     '--------------------------------------------------------------------',
-    'HOW TO RESTORE WITHOUT BACKUP BRIDGE INSTALLED (Node.js >= 20)',
+    'HOW TO RESTORE WITHOUT BACKUPS PRO INSTALLED (Node.js >= 20)',
     '--------------------------------------------------------------------',
     '1. Copy your encrypted archive (*.tar.zst.bbx or *.7z.bbx) locally.',
-    '2. Decrypt using the zero-dependency script shipped with Backup Bridge:',
+    '2. Decrypt using the zero-dependency script shipped with Backups Pro:',
     '     node scripts/decrypt-bbx.mjs backup.tar.zst.bbx restored.tar.zst',
     '3. Extract the decrypted archive into a NEW folder:',
     '     tar --zstd -xf restored.tar.zst -C ./restored-projects',
     '   (Or open restored.7z in 7-Zip if using 7-Zip mode.)',
     '',
-    'HOW TO RESTORE WITH BACKUP BRIDGE',
-    '  backup-bridge restore --archive <path> --dest <new-empty-folder>',
+    'HOW TO RESTORE WITH BACKUPS PRO',
+    '  backups-pro restore --archive <path> --dest <new-empty-folder>',
     '====================================================================',
     '',
   ].join('\n');

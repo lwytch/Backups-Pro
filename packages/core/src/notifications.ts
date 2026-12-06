@@ -24,7 +24,7 @@ export async function sendOsToastNotification(
   body: string,
   severity: ToastSeverity = 'info'
 ): Promise<void> {
-  if (process.env.BACKUP_BRIDGE_DISABLE_TOASTS === '1') return;
+  if (process.env.BACKUPS_PRO_DISABLE_TOASTS === '1' || process.env.BACKUP_BRIDGE_DISABLE_TOASTS === '1') return;
 
   try {
     if (process.platform === 'win32') {
@@ -67,7 +67,7 @@ export async function sendOsToastNotification(
     // Linux (notify-send)
     const urgency = severity === 'error' ? 'critical' : severity === 'warning' ? 'normal' : 'low';
     await new Promise<void>((resolve) => {
-      execFile('notify-send', ['-a', 'Backup Bridge', '-u', urgency, title, body], { timeout: 5000 }, () => resolve());
+      execFile('notify-send', ['-a', 'Backups Pro', '-u', urgency, title, body], { timeout: 5000 }, () => resolve());
     });
   } catch {
     // Ignore toast errors silently
@@ -86,9 +86,9 @@ export async function writeDesktopAlertNote(
   } catch {
     return;
   }
-  const filePath = path.join(desktop, `Backup Bridge ${kind}.txt`);
+  const filePath = path.join(desktop, `Backups Pro ${kind}.txt`);
   const content = [
-    `Backup Bridge — ${kind}`,
+    `Backups Pro — ${kind}`,
     '',
     `Time:     ${new Date().toISOString()}`,
     `Machine:  ${machineName}`,
@@ -96,7 +96,7 @@ export async function writeDesktopAlertNote(
     logPath ? `Log:      ${logPath}` : '',
     '',
     'Older verified backups and your master passphrase were NOT modified.',
-    'Open Backup Bridge to inspect details or run a manual backup.',
+    'Open Backups Pro to inspect details or run a manual backup.',
     'This note is removed automatically after the next healthy backup.',
     '',
   ]
@@ -109,6 +109,7 @@ export async function writeDesktopAlertNote(
 export async function clearDesktopAlertNotes(): Promise<void> {
   const desktop = getDesktopDirectory();
   for (const kind of ['FAILED', 'WARNING', 'OVERDUE']) {
+    await fsp.rm(path.join(desktop, `Backups Pro ${kind}.txt`), { force: true }).catch(() => {});
     await fsp.rm(path.join(desktop, `Backup Bridge ${kind}.txt`), { force: true }).catch(() => {});
   }
 }

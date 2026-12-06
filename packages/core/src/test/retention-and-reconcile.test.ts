@@ -141,19 +141,19 @@ test('applyRetentionInDirectory prunes plain-copy folders, protects Base Full vi
 test('plain-copy backups enforce retention automatically, update catalog to pruned, and reconcile manually deleted files safely', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-ret-reconcile-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const prev = snapshotEnv(keys);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
 
     const src = path.join(tmp, 'source');
     const dstOnline = path.join(tmp, 'drive-online');
@@ -174,7 +174,7 @@ test('plain-copy backups enforce retention automatically, update catalog to prun
         type: 'local-folder',
         enabled: true,
         required: true,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 2 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -185,7 +185,7 @@ test('plain-copy backups enforce retention automatically, update catalog to prun
         type: 'local-folder',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',

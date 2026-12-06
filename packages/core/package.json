@@ -1,6 +1,7 @@
 {
-  "name": "@backup-bridge/core",
+  "name": "@backups-pro/core",
   "version": "1.1.0",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

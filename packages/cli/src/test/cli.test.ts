@@ -3,18 +3,18 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadAppConfig, saveAppConfig } from '@backup-bridge/core';
+import { loadAppConfig, saveAppConfig } from '@backups-pro/core';
 import { runCli } from '../index.js';
 
 test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet, and doctor cleanly', async () => {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'bb-cli-test-'));
-  const prevHome = process.env.BACKUP_BRIDGE_HOME;
-  const prevToasts = process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-  const prevForceKey = process.env.BACKUP_BRIDGE_FORCE_KEYFILE;
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  const prevToasts = process.env.BACKUPS_PRO_DISABLE_TOASTS;
+  const prevForceKey = process.env.BACKUPS_PRO_FORCE_KEYFILE;
 
-  process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-  process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-  process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+  process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+  process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
 
   try {
     assert.equal(await runCli(['--help']), 0);
@@ -30,7 +30,7 @@ test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet
     const dstDir = path.join(tmp, 'dst');
     await fsp.mkdir(srcDir, { recursive: true });
     await fsp.mkdir(dstDir, { recursive: true });
-    await fsp.writeFile(path.join(srcDir, 'hello.txt'), 'hello backup bridge\n', 'utf8');
+    await fsp.writeFile(path.join(srcDir, 'hello.txt'), 'hello backups pro\n', 'utf8');
 
     const cfg = await loadAppConfig();
     cfg.machine.sourceBindings = { 'git-projects': [srcDir] };
@@ -42,7 +42,7 @@ test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet
         type: 'local-folder',
         enabled: true,
         required: false,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 3 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -58,12 +58,12 @@ test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet
     assert.equal(await runCli(['fleet', '--json']), 0);
     assert.equal(await runCli(['doctor', '--json']), 0);
   } finally {
-    if (prevHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = prevHome;
-    if (prevToasts === undefined) delete process.env.BACKUP_BRIDGE_DISABLE_TOASTS;
-    else process.env.BACKUP_BRIDGE_DISABLE_TOASTS = prevToasts;
-    if (prevForceKey === undefined) delete process.env.BACKUP_BRIDGE_FORCE_KEYFILE;
-    else process.env.BACKUP_BRIDGE_FORCE_KEYFILE = prevForceKey;
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
+    if (prevToasts === undefined) delete process.env.BACKUPS_PRO_DISABLE_TOASTS;
+    else process.env.BACKUPS_PRO_DISABLE_TOASTS = prevToasts;
+    if (prevForceKey === undefined) delete process.env.BACKUPS_PRO_FORCE_KEYFILE;
+    else process.env.BACKUPS_PRO_FORCE_KEYFILE = prevForceKey;
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });

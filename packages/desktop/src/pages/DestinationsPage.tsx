@@ -13,8 +13,8 @@ import type {
   DestinationType,
   DetectedDestination,
   ResolvedExternalDrive,
-} from '@backup-bridge/core';
-import { formatRetentionPolicy } from '@backup-bridge/core/retention';
+} from '@backups-pro/core';
+import { formatRetentionPolicy } from '@backups-pro/core/retention';
 import { ProviderLogo } from '../components/BrandLogos';
 import { InfoTip } from '../components/InfoTip';
 import { RetentionPolicyControl } from '../components/RetentionPolicyControl';
@@ -25,9 +25,9 @@ const CLOUD_TEMPLATES: Array<{ type: DestinationType; name: string; defaultSplit
   { type: 'google-drive', name: 'Google Drive', defaultSplitMb: 0, hint: 'Auto-detects Google Drive for Desktop (e.g. G:\\My Drive) or Linux custom sync folder' },
   { type: 'onedrive-personal', name: 'OneDrive Personal', defaultSplitMb: 0, hint: 'Files On-Demand safe — never hydrates old archives' },
   { type: 'onedrive-business', name: 'OneDrive for Business', defaultSplitMb: 0, hint: 'Supports multi-tenant business sync folders' },
-  { type: 'dropbox', name: 'Dropbox', defaultSplitMb: 0, hint: 'Auto-detects Windows & Linux Dropbox desktop folders (zero OAuth stored in Backup Bridge)' },
+  { type: 'dropbox', name: 'Dropbox', defaultSplitMb: 0, hint: 'Auto-detects Windows & Linux Dropbox desktop folders (zero OAuth stored in Backups Pro)' },
   { type: 'icloud', name: 'iCloud Drive', defaultSplitMb: 500, hint: '500 MB split volumes recommended for iCloud reliability' },
-  { type: 'nordlocker', name: 'NordLocker', defaultSplitMb: 0, hint: 'Detects locked vault; keeps Backup Bridge encryption ON' },
+  { type: 'nordlocker', name: 'NordLocker', defaultSplitMb: 0, hint: 'Detects locked vault; keeps Backups Pro encryption ON' },
   { type: 'local-folder', name: 'Custom Local / NAS', defaultSplitMb: 0, hint: 'Any local folder, SMB share, or Linux mount point' },
 ];
 
@@ -46,10 +46,10 @@ export const DestinationsPage: React.FC<{
   const [retentionPreviews, setRetentionPreviews] = useState<Record<string, DestinationRetentionApplyResult>>({});
 
   const previewOrApplyRetention = async (destId: string, dryRun: boolean) => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setRetentionBusyId(destId);
     try {
-      const res = await window.backupBridge.applyRetention(destId, dryRun);
+      const res = await window.backupsPro.applyRetention(destId, dryRun);
       if (dryRun) {
         setRetentionPreviews((prev) => ({ ...prev, [destId]: res }));
       } else {
@@ -75,10 +75,10 @@ export const DestinationsPage: React.FC<{
   };
 
   const runDetect = async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     setDetecting(true);
     try {
-      const items = await window.backupBridge.detectDestinations();
+      const items = await window.backupsPro.detectDestinations();
       setDetected(items);
       onToast('Auto-Detect Complete', `Found ${items.length} cloud folder(s) / mounted drive(s) on this device.`, 'info');
     } finally {
@@ -95,7 +95,7 @@ export const DestinationsPage: React.FC<{
       type,
       enabled: true,
       required: false,
-      subpath: 'Backup-Bridge',
+      subpath: 'Backups-Pro',
       retention:
         type === 'external-drive'
           ? { mode: 'gfs', daily: 7, weekly: 4, monthly: 6 }
@@ -118,15 +118,15 @@ export const DestinationsPage: React.FC<{
       },
     };
     await onSaveConfig(next);
-    onToast('Destination Added', `${name} added to your Backup Bridge targets.`, 'success');
+    onToast('Destination Added', `${name} added to your Backups Pro targets.`, 'success');
   };
 
   const registerExternalUsbDrive = async (mountOverride?: string, nameOverride?: string) => {
-    if (!window.backupBridge) return;
-    const mount = mountOverride ?? (await window.backupBridge.pickDirectory('Select External Hard Drive Root (e.g. P:\\)'));
+    if (!window.backupsPro) return;
+    const mount = mountOverride ?? (await window.backupsPro.pickDirectory('Select External Hard Drive Root (e.g. P:\\)'));
     if (!mount) return;
     const friendly = (nameOverride ?? driveNickname).trim() || `External Drive (${mount})`;
-    const entry = await window.backupBridge.registerDrive(mount, friendly);
+    const entry = await window.backupsPro.registerDrive(mount, friendly);
     setDriveNickname('');
     await onRefresh();
     onToast(
@@ -170,7 +170,7 @@ export const DestinationsPage: React.FC<{
       machine: { ...config.machine, destinationBindings: bindings },
     };
     await onSaveConfig(next);
-    onToast('Destination Removed', `Removed "${destName}" from Backup Bridge (existing backups on the drive were not deleted).`, 'info');
+    onToast('Destination Removed', `Removed "${destName}" from Backups Pro (existing backups on the drive were not deleted).`, 'info');
   };
 
   return (
@@ -282,7 +282,7 @@ export const DestinationsPage: React.FC<{
                           !dest.enabled
                             ? 'This destination is turned OFF and will be skipped during backups.'
                             : isExternal && !connected
-                              ? 'This USB drive is currently unplugged. Backup Bridge remembers its identity and will recognize it on any drive letter when reconnected.'
+                              ? 'This USB drive is currently unplugged. Backups Pro remembers its identity and will recognize it on any drive letter when reconnected.'
                               : 'Destination is active and ready to receive verified backups.'
                         }
                       />
@@ -358,7 +358,7 @@ export const DestinationsPage: React.FC<{
                       />
                       <button
                         onClick={async () => {
-                          const picked = await window.backupBridge?.pickDirectory(`Choose ${dest.name} Folder`);
+                          const picked = await window.backupsPro?.pickDirectory(`Choose ${dest.name} Folder`);
                           if (picked) {
                             await updateDest(dest.id, {}, picked);
                             onToast('Destination Folder Updated ✓', `${dest.name} bound to ${picked}.`, 'success');
@@ -376,7 +376,7 @@ export const DestinationsPage: React.FC<{
                 <div className="space-y-1">
                   <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
                     <span>Backup Folder Subpath</span>
-                    <InfoTip text="Subfolder created inside this drive or cloud root where Backup Bridge places machine folders and encrypted snapshots." />
+                    <InfoTip text="Subfolder created inside this drive or cloud root where Backups Pro places machine folders and encrypted snapshots." />
                   </label>
                   <input
                     value={dest.subpath}

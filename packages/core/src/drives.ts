@@ -8,7 +8,8 @@ import { writeFileAtomic } from './paths.js';
 import type { ExternalDriveRegistryEntry } from './types.js';
 
 
-export const DRIVE_MARKER_FILENAME = '.backup-bridge-drive.json';
+export const DRIVE_MARKER_FILENAME = '.backups-pro-drive.json';
+export const LEGACY_DRIVE_MARKER_FILENAME = '.backup-bridge-drive.json';
 
 export interface DriveMarkerFile {
   schemaVersion: 2;
@@ -18,7 +19,7 @@ export interface DriveMarkerFile {
 }
 
 export interface MountedVolumeInfo {
-  mountPoint: string; // e.g. "P:\" or "/media/user/MyPassport"
+  mountPoint: string; // e.g. "P:\" or "/media/user/ExternalDrive"
   label: string;
   driveType: 'removable' | 'fixed' | 'network' | 'unknown';
   filesystem: string;
@@ -35,14 +36,18 @@ export interface ResolvedExternalDrive {
   connected: boolean;
   mountedVolume?: MountedVolumeInfo;
   currentRootPath?: string;
-  backupBridgeRoot?: string;
+  backupRoot?: string;
   isFat32: boolean;
 }
 
 export async function readDriveMarker(mountPoint: string): Promise<DriveMarkerFile | undefined> {
   const candidates = [
+    path.join(mountPoint, 'Backups-Pro', DRIVE_MARKER_FILENAME),
+    path.join(mountPoint, 'Backups-Pro', LEGACY_DRIVE_MARKER_FILENAME),
+    path.join(mountPoint, 'Backup-Bridge', LEGACY_DRIVE_MARKER_FILENAME),
     path.join(mountPoint, 'Backup-Bridge', DRIVE_MARKER_FILENAME),
     path.join(mountPoint, DRIVE_MARKER_FILENAME),
+    path.join(mountPoint, LEGACY_DRIVE_MARKER_FILENAME),
   ];
   for (const file of candidates) {
     try {
@@ -148,11 +153,14 @@ export async function listMountedVolumes(): Promise<MountedVolumeInfo[]> {
       timeout: 8000,
     });
     const parsed = JSON.parse(stdout) as { blockdevices?: Array<Record<string, unknown>> };
-    const visit = async (dev: Record<string, unknown>): Promise<void> => {
+    const visit = async (dev: Record<string, unknown>, parentTran = '', parentRm = false): Promise<void> => {
       const mp = dev.mountpoint ? String(dev.mountpoint) : '';
+      const tran = String(dev.tran ?? parentTran ?? '').toLowerCase();
+      const rm = Boolean(dev.rm) || parentRm;
       if (mp && mp !== '[SWAP]') {
         const fsName = String(dev.fstype ?? '');
-        const isRemovable = Boolean(dev.rm) || String(dev.tran ?? '').toLowerCase() === 'usb' || mp.startsWith('/media/') || mp.startsWith('/run/media/');
+        const isRemovable =
+          rm || tran === 'usb' || mp.startsWith('/media/') || mp.startsWith('/run/media/');
         let freeBytes = 0;
         let totalBytes = Number(dev.size ?? 0);
         try {
@@ -178,7 +186,7 @@ export async function listMountedVolumes(): Promise<MountedVolumeInfo[]> {
       }
       const children = dev.children as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(children)) {
-        for (const c of children) await visit(c);
+        for (const c of children) await visit(c, tran, rm);
       }
     };
     for (const d of parsed.blockdevices ?? []) await visit(d);
@@ -203,7 +211,7 @@ export async function listMountedVolumes(): Promise<MountedVolumeInfo[]> {
 /**
  * Registers an external hard drive with a 3-tier identity:
  *  1) Volume Serial / UUID
- *  2) Anchor marker `<DriveRoot>/Backup-Bridge/.backup-bridge-drive.json`
+ *  2) Anchor marker `<DriveRoot>/Backups-Pro/.backups-pro-drive.json`
  *  3) Friendly nickname + volume label
  * Never deletes or alters existing files on the drive.
  */
@@ -229,7 +237,7 @@ export async function registerExternalDrive(
     registeredAt: existingMarker?.registeredAt ?? now,
   };
 
-  const markerPath = path.join(normalizedMount, 'Backup-Bridge', DRIVE_MARKER_FILENAME);
+  const markerPath = path.join(normalizedMount, 'Backups-Pro', DRIVE_MARKER_FILENAME);
   await writeFileAtomic(markerPath, `${JSON.stringify(marker, null, 2)}\n`);
 
   return {
@@ -268,7 +276,10 @@ export async function resolveRegisteredExternalDrives(
     }
     // Tier 3: Last mount point + matching label fallback (e.g. inside synthetic tests)
     if (!matched && entry.lastMountPoint && fs.existsSync(entry.lastMountPoint)) {
-      const markerAtLast = fs.existsSync(path.join(entry.lastMountPoint, 'Backup-Bridge', DRIVE_MARKER_FILENAME));
+      const markerAtLast =
+        fs.existsSync(path.join(entry.lastMountPoint, 'Backups-Pro', DRIVE_MARKER_FILENAME)) ||
+        fs.existsSync(path.join(entry.lastMountPoint, 'Backup-Bridge', LEGACY_DRIVE_MARKER_FILENAME)) ||
+        fs.existsSync(path.join(entry.lastMountPoint, 'Backup-Bridge', DRIVE_MARKER_FILENAME));
       if (markerAtLast) {
         matched = {
           mountPoint: entry.lastMountPoint,
@@ -297,7 +308,7 @@ export async function resolveRegisteredExternalDrives(
         connected: true,
         mountedVolume: matched,
         currentRootPath: matched.mountPoint,
-        backupBridgeRoot: path.join(matched.mountPoint, 'Backup-Bridge'),
+        backupRoot: path.join(matched.mountPoint, 'Backups-Pro'),
         isFat32: matched.isFat32,
       };
     }

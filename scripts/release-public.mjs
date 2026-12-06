@@ -2,7 +2,7 @@
 /**
  * Clean Open-Source Release Exporter (`npm run release:public`).
  *
- * Exports a clean, squashed, hygiene-verified copy of Backup Bridge into a temporary
+ * Exports a clean, squashed, hygiene-verified copy of Backups Pro into a temporary
  * staging directory (or pushes a squashed release tag to a configured `public` git remote)
  * with ZERO WIP commit history and ZERO personal data.
  *
@@ -42,6 +42,7 @@ const EXCLUDE_TOP = new Set([
   'release',
   'coverage',
   'private',
+  'MIGRATION-LOCAL.md',
 ]);
 
 function copyCleanTree(src, dst) {
@@ -66,7 +67,7 @@ function main() {
     stdio: 'inherit',
   });
 
-  const exportDir = opts.out || fs.mkdtempSync(path.join(os.tmpdir(), 'backup-bridge-public-'));
+  const exportDir = opts.out || fs.mkdtempSync(path.join(os.tmpdir(), 'backups-pro-public-'));
   copyCleanTree(ROOT, exportDir);
   console.log(`[release:public] Exported clean zero-PII snapshot to: ${exportDir}`);
 
@@ -77,7 +78,7 @@ function main() {
     }).trim();
     execFileSync('git', ['init', '-b', 'main'], { cwd: exportDir, stdio: 'inherit' });
     execFileSync('git', ['add', '-A'], { cwd: exportDir, stdio: 'inherit' });
-    execFileSync('git', ['commit', '-m', `chore(release): Backup Bridge ${opts.version}`], {
+    execFileSync('git', ['commit', '-m', `chore(release): Backups Pro ${opts.version}`], {
       cwd: exportDir,
       stdio: 'inherit',
     });

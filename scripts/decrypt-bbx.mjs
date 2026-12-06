@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Standalone Zero-Dependency Offline Decryptor for Backup Bridge AEAD files (.bbx & .bbcfg).
+ * Standalone Zero-Dependency Offline Decryptor for Backups Pro AEAD files (.bbx & .bbcfg).
  *
  * Works on any Windows, Linux, or macOS machine with Node.js >= 20 installed — even without
- * installing Backup Bridge or any npm packages.
+ * installing Backups Pro or any npm packages.
  *
  * Usage:
  *   node scripts/decrypt-bbx.mjs <input.bbx|input.bbcfg|input.bbx.part001> <output-file>
- *   Passphrase is read securely from stdin prompt (or BACKUP_BRIDGE_PASSPHRASE env var).
+ *   Passphrase is read securely from stdin prompt (or BACKUPS_PRO_PASSPHRASE env var).
  *
  * Binary Envelope Format (Version 1):
  *   Bytes  0..3   : Magic "BBX1" (archive) or "BBCF" (config bundle)
@@ -39,7 +39,7 @@ function deriveKey(passphrase, kdfId, salt) {
   }
   if (kdfId === 2) {
     if (typeof crypto.argon2Sync !== 'function') {
-      throw new Error('This file uses Argon2id; please run with Node.js >= 24.7 or Backup Bridge.');
+      throw new Error('This file uses Argon2id; please run with Node.js >= 24.7 or Backups Pro.');
     }
     return Buffer.from(
       crypto.argon2Sync('argon2id', {
@@ -91,7 +91,7 @@ function decryptFile(inputPath, outputPath, passphrase) {
   const parts = resolveSplitParts(inputPath);
   const fullData = Buffer.concat(parts.map((p) => fs.readFileSync(p)));
   if (fullData.length < HEADER_LEN + 4 + TAG_LEN) {
-    throw new Error('File is too small to be a valid Backup Bridge encrypted file.');
+    throw new Error('File is too small to be a valid Backups Pro encrypted file.');
   }
 
   const header = fullData.subarray(0, HEADER_LEN);
@@ -161,12 +161,12 @@ function decryptFile(inputPath, outputPath, passphrase) {
 }
 
 async function promptPassphrase() {
-  if (process.env.BACKUP_BRIDGE_PASSPHRASE) {
-    return process.env.BACKUP_BRIDGE_PASSPHRASE;
+  if (process.env.BACKUPS_PRO_PASSPHRASE || process.env.BACKUP_BRIDGE_PASSPHRASE) {
+    return process.env.BACKUPS_PRO_PASSPHRASE || process.env.BACKUP_BRIDGE_PASSPHRASE;
   }
   const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
   return new Promise((resolve) => {
-    rl.question('Enter Backup Bridge passphrase: ', (answer) => {
+    rl.question('Enter Backups Pro passphrase: ', (answer) => {
       rl.close();
       resolve(answer);
     });

@@ -8,7 +8,8 @@ import { ensureAppDirectories, resolveAppDirectories, writeFileAtomic } from './
 import type { ScannedItem, TreeScanResult } from './scanner.js';
 import type { AppConfig, BackupFormat, SnapshotRecord } from './types.js';
 
-export const DIFF_META_FILENAME = '.backup-bridge-diff.json';
+export const DIFF_META_FILENAME = '.backups-pro-diff.json';
+export const LEGACY_DIFF_META_FILENAME = '.backup-bridge-diff.json';
 
 export interface BaselineItemEntry {
   kind: 'file' | 'dir' | 'symlink';

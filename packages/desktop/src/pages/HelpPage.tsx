@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { AppConfig, AppDirectories } from '@backup-bridge/core';
+import type { AppConfig, AppDirectories } from '@backups-pro/core';
 
 interface HelpSection {
   id: string;
@@ -37,22 +37,22 @@ export const HelpPage: React.FC<{
         title: 'Installing, Running & Setting Up Shortcuts (Windows vs Linux)',
         category: 'Setup & OS',
         icon: <HardDrive className="h-4 w-4 text-bb-success" />,
-        keywords: 'linux windows install setup shortcut start menu desktop entry app menu systemd libsecret notify-send lsblk tray autostart prerequisites ubuntu debian fedora arch',
-        summary: 'Side-by-side setup, full Linux feature parity, prerequisites, application menu shortcuts, and tray auto-start on Windows and Linux.',
+        keywords: 'linux windows install setup shortcut start menu desktop entry app menu systemd libsecret notify-send lsblk tray autostart prerequisites ubuntu debian fedora arch nvm ebadengine node 22',
+        summary: 'Side-by-side setup, full Linux feature parity, automatic Node 22 bootstrap (`setup-linux.sh`), application menu shortcuts, and tray auto-start on Windows and Linux.',
         items: [
           {
-            heading: 'Does Backup Bridge Fully Work on Linux?',
-            body: 'YES — Backup Bridge is built cross-platform from the ground up with full Windows & Linux parity:\n• Core Engine & Headless CLI: Pure Node.js (>= 22.15.0) built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) — zero native C++ build toolchains.\n• External USB 3-Tier Drive Identity: Uses `lsblk -J -b` + `statfs` + `.backup-bridge-drive.json` markers on Linux (matching Windows Volume GUID/Serial detection) so drives mount reliably under `/media/$USER` or `/run/media/$USER`.\n• Credential Store: Uses GNOME/KDE Secret Service (`secret-tool` / `libsecret`) with an automatic `chmod 600` private keyfile fallback on headless Linux.\n• Silent Background Schedules: Registers native `systemd --user` timers (`Persistent=true` + `OnBootSec=2min` catch-up) or falls back to `crontab`.\n• Desktop Notifications & Tray: Native `notify-send` / Electron notifications + `~/.config/autostart/backup-bridge.desktop` tray startup.\n• Cloud Sync: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`), `~/OneDrive`, `~/GoogleDrive`, plus any custom mount (Insync, `abraunegg/onedrive`, SMB/NFS/SSHFS) and optional `rclone` Cloud Pull.',
+            heading: 'Does Backups Pro Fully Work on Linux?',
+            body: 'YES — Backups Pro is built cross-platform from the ground up with full Windows & Linux parity:\n• Core Engine & Headless CLI: Pure Node.js (>= 22.15.0) built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) — zero native C++ build toolchains. On Ubuntu/Debian/Mint/Fedora systems whose default repositories ship older Node 18/20 (which triggers `EBADENGINE`), running `bash scripts/setup-linux.sh` automatically installs Node 22 LTS per-user via `nvm` with zero `sudo`.\n• External USB 3-Tier Drive Identity: Uses `lsblk -J -b` (propagating parent disk transport to partitions) + `statfs` + `.backups-pro-drive.json` markers on Linux (matching Windows Volume GUID/Serial detection) so drives mount reliably under `/media/$USER` or `/run/media/$USER`.\n• Credential Store: Uses GNOME/KDE Secret Service (`secret-tool` / `libsecret`) with an automatic `chmod 600` private keyfile fallback on headless Linux.\n• Silent Background Schedules: Registers native `systemd --user` timers (`Persistent=true` + `OnBootSec=2min` catch-up, pinning your active Node 22 directory into `PATH`) or falls back to `crontab`.\n• Desktop Notifications & Tray: Native `notify-send` / Electron notifications + `~/.config/autostart/backups-pro.desktop` tray startup.\n• Cloud Sync: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`), `~/OneDrive`, `~/GoogleDrive`, plus any custom mount (Insync, `abraunegg/onedrive`, SMB/NFS/SSHFS) and optional `rclone` Cloud Pull.',
           },
           {
             heading: 'Windows Setup & Start Menu Shortcut',
-            body: 'Prerequisites: Node.js >= 22.15.0 and Git for Windows (optional: 7-Zip for `.7z.bbx`). Run from PowerShell in the repo folder to install dependencies, enable the local Git pre-commit hygiene hook, build, launch, and register a Windows Start Menu shortcut:',
+            body: 'Prerequisites: Node.js >= 22.15.0 (`winget install OpenJS.NodeJS.LTS`) and Git for Windows (optional: 7-Zip for `.7z.bbx`). Run from PowerShell in the repo folder to install dependencies, enable the local Git pre-commit hygiene hook, build, launch, and register a Windows Start Menu shortcut:',
             code: `npm ci\nnpm run setup:hooks\nnpm start\n.\\scripts\\install-start-menu.ps1`,
           },
           {
-            heading: 'Linux Setup, Optional Packages & Application Menu Shortcut',
-            body: 'Prerequisites: Node.js >= 22.15.0 and `git`. For native keyring storage and desktop toast popups on Ubuntu/Debian (or equivalent on Fedora/Arch), install `libsecret-tools` and `libnotify-bin` (plus `p7zip-full` only if using `.7z.bbx`). Run `scripts/install-linux-desktop.sh` after building to add Backup Bridge to your Linux application launcher (`~/.local/share/applications/backup-bridge.desktop`, or pass `--uninstall` to remove it):',
-            code: `# Optional desktop keyring & notification packages (Debian/Ubuntu)\nsudo apt install -y libsecret-tools libnotify-bin\n\n# Install, build & launch\nnpm ci\nnpm run setup:hooks\nnpm start\n\n# Add to Linux Applications menu\nbash scripts/install-linux-desktop.sh`,
+            heading: 'Linux One-Command Setup (Fixes EBADENGINE / Old Distro Node) & App Menu Shortcut',
+            body: 'Linux distros often ship Node 18/20 in default apt/dnf repos, causing `npm ci` to fail with `EBADENGINE` (Backups Pro requires Node.js >= 22.15.0 for `node:sqlite` and Zstd). Run `bash scripts/setup-linux.sh` — it auto-detects `apt`/`dnf`/`pacman`/`zypper`, installs Node 22 LTS via per-user `nvm` if needed, runs `npm ci`, `npm run setup:hooks`, `npm run build`, and installs `~/.local/share/applications/backups-pro.desktop` with your Node 22 PATH pinned (`--uninstall` removes the desktop entry):',
+            code: `# Recommended one-command Linux bootstrap (handles Node 22 via nvm, build & app shortcut)\nbash scripts/setup-linux.sh\n\n# Optional native keyring & toast helpers (Debian/Ubuntu; Fedora: libsecret libnotify; Arch: libsecret libnotify)\nsudo apt install -y libsecret-tools libnotify-bin\n\n# Launch from terminal or from your Linux Applications menu\nnpm start`,
           },
           {
             heading: 'Where Each Setting Lives (Logical Tab Layout)',
@@ -70,20 +70,20 @@ export const HelpPage: React.FC<{
         items: [
           {
             heading: 'Split Configuration Files (Zero Secrets in Git)',
-            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention, notifications, global verification defaults) and machine.json (machine-local folder paths, drive mounts, staging folder, friendly machine name, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service or a local keyfile with private permissions. The keyfile fallback contains a recoverable passphrase, so protect the OS account and its files.',
+            body: 'Backups Pro splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention, notifications, global verification defaults) and machine.json (machine-local folder paths, drive mounts, staging folder, friendly machine name, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service or a local keyfile with private permissions. The keyfile fallback contains a recoverable passphrase, so protect the OS account and its files.',
             code: `Current machine (${config.machine.machineName} · ${config.machine.os}):\nConfig Dir:  ${dirs.configDir}\nState Dir:   ${dirs.stateDir}\nStaging Dir: ${dirs.stagingDir}\nLogs Dir:    ${dirs.logsDir}`,
           },
           {
             heading: 'How the 3-2-1 Backup Rule Works With Multiple Backup Groups & Jobs',
-            body: 'If you have multiple Source Groups or Automatic Jobs (for example, "Git Projects" going to USB + OneDrive, and "Personal Photos" going only to USB), Backup Bridge evaluates the 3-2-1 rule INDEPENDENTLY for every enabled Source Group:\n• 3 Copies: Your live source folder (1) + at least 2 verified synced backup destinations.\n• 2+ Media Types: At least 2 distinct media categories (e.g., local-source + external-usb + cloud or nas).\n• 1 Offsite Copy: At least 1 synced copy on a cloud destination (OneDrive, Google Drive, Dropbox, iCloud, or NordLocker).\nThe Dashboard KPI displays `X/Y Groups` passing and shows the **Source Group Protection & 3-2-1 Breakdown** matrix underneath so you can see exactly which group meets 3-2-1 and which one needs another destination. Overall `ALL PASS` requires every enabled group to satisfy 3-2-1.',
+            body: 'If you have multiple Source Groups or Automatic Jobs (for example, "Git Projects" going to USB + OneDrive, and "Personal Photos" going only to USB), Backups Pro evaluates the 3-2-1 rule INDEPENDENTLY for every enabled Source Group:\n• 3 Copies: Your live source folder (1) + at least 2 verified synced backup destinations.\n• 2+ Media Types: At least 2 distinct media categories (e.g., local-source + external-usb + cloud or nas).\n• 1 Offsite Copy: At least 1 synced copy on a cloud destination (OneDrive, Google Drive, Dropbox, iCloud, or NordLocker).\nThe Dashboard KPI displays `X/Y Groups` passing and shows the **Source Group Protection & 3-2-1 Breakdown** matrix underneath so you can see exactly which group meets 3-2-1 and which one needs another destination. Overall `ALL PASS` requires every enabled group to satisfy 3-2-1.',
           },
           {
-            heading: 'Backing Up a Folder That Contains the Backup Bridge Repo',
-            body: 'It is safe to keep the backup-bridge source checkout inside your Git projects root. Backup Bridge reads source folders and keeps staging, SQLite, logs and credentials outside the repository. Destination and staging folders must stay outside the source. Plain copies include the checkout files, dependency folders and build outputs when development exclusions are off.',
+            heading: 'Backing Up a Folder That Contains the Backups Pro Repo',
+            body: 'It is safe to keep the backups-pro source checkout inside your Git projects root. Backups Pro reads source folders and keeps staging, SQLite, logs and credentials outside the repository. Destination and staging folders must stay outside the source. Plain copies include the checkout files, dependency folders and build outputs when development exclusions are off.',
           },
           {
             heading: 'Special Dot-Folders Like .github Inside a Projects Folder',
-            body: 'If you have a cloned GitHub profile or organization repository named ".github" inside your projects root (containing its own .git folder), Backup Bridge scans and backs it up cleanly alongside your other repositories. It does not interfere with sibling repositories.',
+            body: 'If you have a cloned GitHub profile or organization repository named ".github" inside your projects root (containing its own .git folder), Backups Pro scans and backs it up cleanly alongside your other repositories. It does not interfere with sibling repositories.',
           },
         ],
       },
@@ -117,7 +117,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Full vs Differential & Weekly Full + Daily Differential',
-            body: 'Backup Bridge supports self-contained Full snapshots, fast Differential snapshots, and a combined Weekly Full + Daily Differential strategy:\n• Full Snapshot: Complete self-contained archive or folder — serves as a Base Full baseline.\n• Differential (Changed Files Only): Compares the live scan against the local Base Full index (state/baselines/) and packs added or modified files plus a `.backup-bridge-diff.json` deletion record. Archive payloads encrypt this record. Plain differential folders store it as readable metadata.\n• Weekly Full + Daily Differential (in Automatic jobs): Configure ONE daily job, choose your weekly Full day (e.g. Sunday), and Backup Bridge automatically runs a complete Base Full on that day and fast Differentials on the other 6 days (with a 7-day visual preview). If your PC was powered off on the Full day, the next run automatically promotes to Full once the previous Base Full exceeds 7 days.\n• Safety & Auto-Merged Restore: Retention pruning refuses to delete any Base Full archive referenced by a kept Differential snapshot, and clicking Restore... on a Differential archive automatically extracts the Base Full first, overlays the Differential archive, applies deletions, and runs `git fsck` on the merged tree. Dashboard shows your Full vs Diff totals and Base Full age, and Backups lets you filter by Full or Differential.',
+            body: 'Backups Pro supports self-contained Full snapshots, fast Differential snapshots, and a combined Weekly Full + Daily Differential strategy:\n• Full Snapshot: Complete self-contained archive or folder — serves as a Base Full baseline.\n• Differential (Changed Files Only): Compares the live scan against the local Base Full index (state/baselines/) and packs added or modified files plus a `.backups-pro-diff.json` deletion record. Archive payloads encrypt this record. Plain differential folders store it as readable metadata.\n• Weekly Full + Daily Differential (in Automatic jobs): Configure ONE daily job, choose your weekly Full day (e.g. Sunday), and Backups Pro automatically runs a complete Base Full on that day and fast Differentials on the other 6 days (with a 7-day visual preview). If your PC was powered off on the Full day, the next run automatically promotes to Full once the previous Base Full exceeds 7 days.\n• Safety & Auto-Merged Restore: Retention pruning refuses to delete any Base Full archive referenced by a kept Differential snapshot, and clicking Restore... on a Differential archive automatically extracts the Base Full first, overlays the Differential archive, applies deletions, and runs `git fsck` on the merged tree. Dashboard shows your Full vs Diff totals and Base Full age, and Backups lets you filter by Full or Differential.',
           },
           {
             heading: 'Recovering Plain Differential Folders',
@@ -125,11 +125,11 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Retention Policies (Controlling How Many Backups Are Kept)',
-            body: 'You can configure retention per Destination (Destinations page), override per Source Group (Sources & Git), or override per Automatic Job (precedence: Job → Source Group → Destination). Supported modes:\n• Keep last N backups (editable count 1–365)\n• Smart GFS (editable Daily / Weekly / Monthly counts)\n• Keep for N days (age limit, always keeps at least 1 newest backup)\n• Keep forever (manual cleanup)\n• Optional Max GB cap per source group (0 = unlimited)\nRetention runs automatically after each verified backup for BOTH encrypted archives AND Plain File Copy folders, immediately marks pruned copies as PRUNED in the Backups ledger, and ALWAYS protects at least the newest backup plus any Base Full archive or folder needed by kept Differentials. If staging or destination free space is tight before a backup starts, Backup Bridge safely pre-prunes ONLY excess copies strictly beyond your retention limit (never dropping below your retention minimum). You can also click "Preview Retention Cleanup" -> "Prune Now" on any attached destination card or run `backup-bridge backups prune --dry-run`.',
+            body: 'You can configure retention per Destination (Destinations page), override per Source Group (Sources & Git), or override per Automatic Job (precedence: Job → Source Group → Destination). Supported modes:\n• Keep last N backups (editable count 1–365)\n• Smart GFS (editable Daily / Weekly / Monthly counts)\n• Keep for N days (age limit, always keeps at least 1 newest backup)\n• Keep forever (manual cleanup)\n• Optional Max GB cap per source group (0 = unlimited)\nRetention runs automatically after each verified backup for BOTH encrypted archives AND Plain File Copy folders, immediately marks pruned copies as PRUNED in the Backups ledger, and ALWAYS protects at least the newest backup plus any Base Full archive or folder needed by kept Differentials. If staging or destination free space is tight before a backup starts, Backups Pro safely pre-prunes ONLY excess copies strictly beyond your retention limit (never dropping below your retention minimum). You can also click "Preview Retention Cleanup" -> "Prune Now" on any attached destination card or run `backups-pro backups prune --dry-run`.',
           },
           {
             heading: 'Syncing Backups History After Manually Deleting Old Backups',
-            body: 'If you manually delete older backup files or folders from an external drive to free space, open Backups and click "Sync with Drives" (or run `backup-bridge backups sync`). Backup Bridge checks ONLY currently attached/mounted drives using metadata-only existence checks (never hydrates OneDrive/iCloud placeholders, handles USB drive-letter swaps via driveId, and strictly skips detached USB drives so their history is preserved). Missing copies are marked REMOVED (and restored to SYNCED if they reappear). By default, snapshots with zero remaining copies are hidden via "Hide removed (N)", and you can permanently clear dead rows from local catalog.db anytime with "Purge Removed (N)" (never touches any files on disk).',
+            body: 'If you manually delete older backup files or folders from an external drive to free space, open Backups and click "Sync with Drives" (or run `backups-pro backups sync`). Backups Pro checks ONLY currently attached/mounted drives using metadata-only existence checks (never hydrates OneDrive/iCloud placeholders, handles USB drive-letter swaps via driveId, and strictly skips detached USB drives so their history is preserved). Missing copies are marked REMOVED (and restored to SYNCED if they reappear). By default, snapshots with zero remaining copies are hidden via "Hide removed (N)", and you can permanently clear dead rows from local catalog.db anytime with "Purge Removed (N)" (never touches any files on disk).',
           },
           {
             heading: 'Verification Modes (Balanced vs Thorough / Paranoid)',
@@ -151,11 +151,11 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Do I Need to Close IDEs or GitHub Desktop?',
-            body: 'Backup Bridge detects running IDEs (VS Code, Cursor, Antigravity, JetBrains, Visual Studio) and GitHub Desktop, and waits for transient .git/index.lock files before starting. However, if a long backup runs while an IDE, dev server, or GitHub Desktop background fetch actively edits files or runs git gc inside your source folder, files read later in the run may differ from the initial scan hash. Closing GitHub Desktop / build watchers during multi-gigabyte Thorough runs avoids live-mutation verification mismatches.',
+            body: 'Backups Pro detects running IDEs (VS Code, Cursor, Antigravity, JetBrains, Visual Studio) and GitHub Desktop, and waits for transient .git/index.lock files before starting. However, if a long backup runs while an IDE, dev server, or GitHub Desktop background fetch actively edits files or runs git gc inside your source folder, files read later in the run may differ from the initial scan hash. Closing GitHub Desktop / build watchers during multi-gigabyte Thorough runs avoids live-mutation verification mismatches.',
           },
           {
             heading: 'Pinpointing Exact Repos or Files on Verification Failure',
-            body: 'Whenever content verification or git fsck fails, Backup Bridge logs and reports the exact failing repository path(s), git fsck output, whether a repo timed out (timeout is 5 minutes per repo with Windows core.longpaths=true enabled), and whether mismatched files changed live on disk during the run. External Git worktree/submodule pointers outside the archive are warned cleanly instead of causing false failures.',
+            body: 'Whenever content verification or git fsck fails, Backups Pro logs and reports the exact failing repository path(s), git fsck output, whether a repo timed out (timeout is 5 minutes per repo with Windows core.longpaths=true enabled), and whether mismatched files changed live on disk during the run. External Git worktree/submodule pointers outside the archive are warned cleanly instead of causing false failures.',
           },
           {
             heading: 'Live-Changed File Approvals, Auto-Reconcile & Staging Cleanup',
@@ -163,7 +163,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Recovering Halfway / Interrupted Jobs',
-            body: '• Encrypted Archives: Once an archive finishes verification, if delivery fails partway (e.g. USB drive disconnected or cloud offline), Backup Bridge saves a durable checkpoint in state/pending/. Click "Resume All Pending" on the Dashboard (or run `npm run cli -- resume`) to finish copying the verified archive without re-scanning, re-compressing, or re-verifying.\n• Plain File Copies: Plain copies stage into a deterministic `.bb-resume-<group>` folder on the target drive. If interrupted halfway, the next run automatically reuses already-copied files whose size and timestamp match, copies only remaining files, verifies 100% of SHA-256 hashes, and then publishes the completed folder.',
+            body: '• Encrypted Archives: Once an archive finishes verification, if delivery fails partway (e.g. USB drive disconnected or cloud offline), Backups Pro saves a durable checkpoint in state/pending/. Click "Resume All Pending" on the Dashboard (or run `npm run cli -- resume`) to finish copying the verified archive without re-scanning, re-compressing, or re-verifying.\n• Plain File Copies: Plain copies stage into a deterministic `.bb-resume-<group>` folder on the target drive. If interrupted halfway, the next run automatically reuses already-copied files whose size and timestamp match, copies only remaining files, verifies 100% of SHA-256 hashes, and then publishes the completed folder.',
           },
         ],
       },
@@ -177,15 +177,15 @@ export const HelpPage: React.FC<{
         items: [
           {
             heading: 'Should I Create a Separate Private GitHub Repo for Config Sync?',
-            body: 'YES — create ONE separate, empty, PRIVATE repository on GitHub (for example, `backup-bridge-config`) dedicated strictly to encrypted config & fleet heartbeats. Do NOT point config sync at your `backup-bridge` application source repo. Backup Bridge manages its own isolated local clone inside LocalAppData / XDG state (outside your source folders) so plaintext JSON never touches your Git working tree.',
+            body: 'YES — create ONE separate, empty, PRIVATE repository on GitHub (for example, `backups-pro-config`) dedicated strictly to encrypted config & fleet heartbeats. Do NOT point config sync at your `backups-pro` application source repo. Backups Pro manages its own isolated local clone inside LocalAppData / XDG state (outside your source folders) so plaintext JSON never touches your Git working tree.',
           },
           {
             heading: 'Step-by-Step Setup Across 2+ Windows & Linux Machines',
-            body: '1. Create an empty Private repo on GitHub (e.g. `git@github.com:<user>/backup-bridge-config.git` or HTTPS with your existing Git credential helper).\n2. On Machine #1 (Windows): Set your master passphrase in Setup -> Master Encryption Key. Then open the dedicated Config Sync tab, enable "Channel B — Private Config & Fleet Git Repo", paste the private config repo URL, and click "Encrypt & Push".\n3. On Machine #2 (Windows) and Machine #3+ (Linux): Set the EXACT SAME master passphrase in Setup (verify the 8-char Key ID matches!), open Config Sync, enable Channel B, enter the same private config repo URL, and click "Pull & Decrypt".\n4. Adjust each machine’s local folder bindings in Sources & Git and Destinations (stored locally in `machine.json` — Windows paths like `C:\\Path\\To\\Projects` and Linux paths like `~/projects` never overwrite each other).',
+            body: '1. Create an empty Private repo on GitHub (e.g. `git@github.com:<user>/backups-pro-config.git` or HTTPS with your existing Git credential helper).\n2. On Machine #1 (Windows): Set your master passphrase in Setup -> Master Encryption Key. Then open the dedicated Config Sync tab, enable "Channel B — Private Config & Fleet Git Repo", paste the private config repo URL, and click "Encrypt & Push".\n3. On Machine #2 (Windows) and Machine #3+ (Linux): Set the EXACT SAME master passphrase in Setup (verify the 8-char Key ID matches!), open Config Sync, enable Channel B, enter the same private config repo URL, and click "Pull & Decrypt".\n4. Adjust each machine’s local folder bindings in Sources & Git and Destinations (stored locally in `machine.json` — Windows paths like `C:\\Path\\To\\Projects` and Linux paths like `~/projects` never overwrite each other).',
           },
           {
             heading: 'Conflict-Free Merging & Viewing All Scheduled Jobs in One Panel',
-            body: 'When multiple machines edit or sync concurrently, Backup Bridge fetches remote changes first, decrypts `fleet-profile.bbcfg`, merges Source Groups, Destinations, Schedules, Cloud Pull Jobs, and External Drives by stable ID + timestamp (respecting deletions via tombstones), and re-encrypts before pushing — eliminating binary Git conflicts. Each machine writes its own namespaced heartbeat (`fleet/<machine>_<id>.status.bbcfg`) containing BOTH its backup status AND its per-machine OS scheduled job status (last run, next run, healthy/issue) so Dashboard -> Multi-Machine Fleet Status shows every machine at a glance.',
+            body: 'When multiple machines edit or sync concurrently, Backups Pro fetches remote changes first, decrypts `fleet-profile.bbcfg`, merges Source Groups, Destinations, Schedules, Cloud Pull Jobs, and External Drives by stable ID + timestamp (respecting deletions via tombstones), and re-encrypts before pushing — eliminating binary Git conflicts. Each machine writes its own namespaced heartbeat (`fleet/<machine>_<id>.status.bbcfg`) containing BOTH its backup status AND its per-machine OS scheduled job status (last run, next run, healthy/issue) so Dashboard -> Multi-Machine Fleet Status shows every machine at a glance.',
           },
           {
             heading: 'Channel A (Drive/Cloud Vault) vs Channel B (Private Config Git Repo)',
@@ -199,11 +199,11 @@ export const HelpPage: React.FC<{
         category: 'Cloud & Privacy',
         icon: <Cloud className="h-4 w-4 text-bb-success" />,
         keywords: 'cloud encryption tls oauth secrets dropbox google drive onedrive icloud nordlocker linux windows',
-        summary: 'How Backup Bridge protects your backups in transit and at rest on both Windows and Linux without storing OAuth tokens.',
+        summary: 'How Backups Pro protects your backups in transit and at rest on both Windows and Linux without storing OAuth tokens.',
         items: [
           {
             heading: 'Who Handles Cloud Credentials?',
-            body: 'For a destination using a desktop sync folder, Backup Bridge writes an encrypted archive and the configured sync client transfers it. That client manages cloud authentication. Opt-in Cloud Pull uses rclone and its separate local configuration. Clients use credentials or OAuth tokens to authenticate with their intended provider. Backup Bridge does not include the master passphrase or rclone.conf in its config vault. Source files can themselves contain secrets, so choose encrypted archives when confidentiality is required. Plain file copies are readable on the destination. Destination manifests expose archive, machine/group, timestamp, size and verification metadata while omitting source filenames and local paths.',
+            body: 'For a destination using a desktop sync folder, Backups Pro writes an encrypted archive and the configured sync client transfers it. That client manages cloud authentication. Opt-in Cloud Pull uses rclone and its separate local configuration. Clients use credentials or OAuth tokens to authenticate with their intended provider. Backups Pro does not include the master passphrase or rclone.conf in its config vault. Source files can themselves contain secrets, so choose encrypted archives when confidentiality is required. Plain file copies are readable on the destination. Destination manifests expose archive, machine/group, timestamp, size and verification metadata while omitting source filenames and local paths.',
           },
           {
             heading: 'Windows vs Linux Cloud Connections',
@@ -211,7 +211,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Are Connections to Cloud Services Properly Encrypted?',
-            body: 'Native .bbx archives use authenticated AES-256-GCM encryption before delivery, and the encrypted config vault uses the same envelope design. Transport protection depends on the configured client, mount or rclone backend. Use HTTPS/TLS or SSH where available and verify third-party mount settings. A plain local/NAS file copy provides no content encryption through Backup Bridge. A cloud pull downloads readable provider files onto the selected destination unless the remote uses its own encryption scheme.',
+            body: 'Native .bbx archives use authenticated AES-256-GCM encryption before delivery, and the encrypted config vault uses the same envelope design. Transport protection depends on the configured client, mount or rclone backend. Use HTTPS/TLS or SSH where available and verify third-party mount settings. A plain local/NAS file copy provides no content encryption through Backups Pro. A cloud pull downloads readable provider files onto the selected destination unless the remote uses its own encryption scheme.',
           },
         ],
       },
@@ -225,19 +225,19 @@ export const HelpPage: React.FC<{
         items: [
           {
             heading: 'Why rclone & restic Are Disabled by Default (and How to Toggle Them)',
-            body: 'Backup Bridge does NOT need rclone or restic for normal encrypted backups or plain copies. Because rclone can hold cloud API OAuth tokens in its own config file (`rclone.conf`) and could be abused by malware if your OS account were ever compromised, BOTH `rclone` and `restic` are locked OFF by default in Backup Bridge (`Software & Security` and the dedicated `Cloud Pull` page). Enable them ONLY when you explicitly need them, and disable them again immediately afterwards. Updating or installing `rclone` or `restic` NEVER unlocks these kill-switches. For maximum defense-in-depth, encrypt `rclone.conf` with a configuration password (`rclone config` -> Set configuration password) and use read-only scopes where supported (e.g., Google Drive `drive.readonly`).',
+            body: 'Backups Pro does NOT need rclone or restic for normal encrypted backups or plain copies. Because rclone can hold cloud API OAuth tokens in its own config file (`rclone.conf`) and could be abused by malware if your OS account were ever compromised, BOTH `rclone` and `restic` are locked OFF by default in Backups Pro (`Software & Security` and the dedicated `Cloud Pull` page). Enable them ONLY when you explicitly need them, and disable them again immediately afterwards. Updating or installing `rclone` or `restic` NEVER unlocks these kill-switches. For maximum defense-in-depth, encrypt `rclone.conf` with a configuration password (`rclone config` -> Set configuration password) and use read-only scopes where supported (e.g., Google Drive `drive.readonly`).',
           },
           {
             heading: 'Dedicated Cloud Pull Page & Full rclone Command Audit Trail',
-            body: 'Cloud-to-Local Pull has its own sidebar page (`Cloud Pull`) separate from outbound `Destinations`. Backup Bridge enforces a Pull-Only guardrail (blocking local-to-cloud uploads via rclone), displays the exact `rclone` command and flags before execution, and records every invocation (timestamp, exact arguments, source remote, local destination, dry-run flag, duration, and status — including blocked attempts) in `logs/rclone-audit.jsonl`, viewable directly on the `Cloud Pull` page or via `npm run cli -- cloud-pull audit`.',
+            body: 'Cloud-to-Local Pull has its own sidebar page (`Cloud Pull`) separate from outbound `Destinations`. Backups Pro enforces a Pull-Only guardrail (blocking local-to-cloud uploads via rclone), displays the exact `rclone` command and flags before execution, and records every invocation (timestamp, exact arguments, source remote, local destination, dry-run flag, duration, and status — including blocked attempts) in `logs/rclone-audit.jsonl`, viewable directly on the `Cloud Pull` page or via `npm run cli -- cloud-pull audit`.',
           },
           {
             heading: 'How Cloud-to-Local Pull Avoids Hitting Your C: Drive (and Does It Auto-Sync?)',
-            body: 'Unlike Google Drive / OneDrive desktop apps (which mirror or cache files onto `C:`), `rclone sync <remote>: <ExternalDrive>\\Backup-Bridge\\Cloud-Pull\\<provider>\\current --backup-dir ...` downloads files straight from the cloud API over HTTPS in memory buffers and writes directly onto your plugged-in External Hard Drive — zero bytes are mirrored on `C:`. Deleted or overwritten cloud files are moved into `versions/<timestamp>/` instead of being permanently lost. Cloud-to-Local Pull does NOT continuously watch/auto-sync actively changing cloud files; it runs ONLY when you manually click "Pull Now" or run `backup-bridge cloud-pull run` on a schedule while your external drive is attached.',
+            body: 'Unlike Google Drive / OneDrive desktop apps (which mirror or cache files onto `C:`), `rclone sync <remote>: <ExternalDrive>\\Backups-Pro\\Cloud-Pull\\<provider>\\current --backup-dir ...` downloads files straight from the cloud API over HTTPS in memory buffers and writes directly onto your plugged-in External Hard Drive — zero bytes are mirrored on `C:`. Deleted or overwritten cloud files are moved into `versions/<timestamp>/` instead of being permanently lost. Cloud-to-Local Pull does NOT continuously watch/auto-sync actively changing cloud files; it runs ONLY when you manually click "Pull Now" or run `backups-pro cloud-pull run` on a schedule while your external drive is attached.',
           },
           {
             heading: 'Software Update Alerts & One-Click Updates (Git, 7-Zip, rclone, restic)',
-            body: 'Open `Software & Security` and click "Check installed versions & updates" anytime to compare your installed versions against official allowlisted GitHub releases (`rclone/rclone`, `restic/restic`, `git-for-windows/git` / `git/git`, `ip7z/7zip`). On Windows, you can update or install any tool in one click via official `winget` package IDs right from its card (with installer output shown inline and versions refreshed automatically); on Linux, user-writable `rclone`/`restic` binaries support one-click self-update and system packages provide a one-click copyable CLI command alongside Official downloads. The desktop app also checks quietly on startup and shows a toast whenever an installed tool has an update.',
+            body: 'Open `Software & Security` and click "Check installed versions & updates" anytime to compare your installed versions against official allowlisted GitHub releases (`rclone/rclone`, `restic/restic`, `git-for-windows/git` / `git/git`, `ip7z/7zip`). On Windows, you can update or install any tool in one click via official `winget` package IDs right from its card (with installer output shown inline and versions refreshed automatically). On Linux, Backups Pro detects your active distro package manager (`apt` with `7zip || p7zip-full` fallback, `dnf`, `pacman`, or `zypper`) to generate working copyable commands, and only runs `rclone selfupdate` / `restic self-update` when the installed binary is user-writable (never failing on root-owned `/usr/bin` binaries). The desktop app also checks quietly on startup and shows a toast whenever an installed tool has an update.',
           },
         ],
       },
@@ -255,7 +255,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Start in Tray on Sign-In & Native OS Popups (Now in Setup)',
-            body: 'Under Setup -> This Machine, the "Start Backup Bridge in the tray when I sign in" toggle configures Windows `HKCU\\...\\Run` or Linux `~/.config/autostart/backup-bridge.desktop` independently of scheduled tasks. Under Setup -> OS Job Notifications, toggling Job started, Job completed, Warning, Failure, or Desktop notes saves immediately and triggers native Windows 11 / Linux (`notify-send` / desktop) popups even while Backup Bridge is minimized to the tray. Use "Send test popup" to confirm popups appear on your desktop.',
+            body: 'Under Setup -> This Machine, the "Start Backups Pro in the tray when I sign in" toggle configures Windows `HKCU\\...\\Run` or Linux `~/.config/autostart/backups-pro.desktop` independently of scheduled tasks. Under Setup -> OS Job Notifications, toggling Job started, Job completed, Warning, Failure, or Desktop notes saves immediately and triggers native Windows 11 / Linux (`notify-send` / desktop) popups even while Backups Pro is minimized to the tray. Use "Send test popup" to confirm popups appear on your desktop.',
           },
         ],
       },
@@ -284,8 +284,8 @@ export const HelpPage: React.FC<{
             body: 'Press Ctrl+K to open the palette, type to filter, use Up/Down to choose a command, Enter to run it, or Escape to close. Its panel shortcuts stay automatically synced with the sidebar navigation list (including Restore, Config Sync, and Setup). Direct actions include default, Full and Differential backups, force snapshot, selection preview, Sync Backups with Attached Drives, pending delivery resume, refresh, log history and theme switching. Backup commands are disabled while another backup or preview is active. A resume action requires pending deliveries.',
           },
           {
-            heading: 'Preparing a Future Public Release',
-            body: 'Repository visibility is managed on GitHub. Publishing requires a separate deliberate decision. Review tracked files, reachable Git history, dependency advisories and the exported artifact for personal information and credentials. The local hygiene gate checks common secret patterns and agent documentation parity. A clean pattern scan does not certify application security. Runtime settings, credentials, catalogs and logs belong in AppData/XDG outside the application source repo.',
+            heading: 'License, Security Policy & Public Release Hygiene',
+            body: 'Backups Pro is licensed under the GNU General Public License v3.0 (GPLv3 — see LICENSE and SECURITY.md). Runtime settings, credentials, catalogs and logs live strictly outside the source repo in AppData/XDG, and `npm run verify:hygiene` scans tracked files for accidental secrets, PII, personal paths, local `file://` URLs, and gitignored local AI folders before commit.',
           },
         ],
       },
@@ -295,11 +295,11 @@ export const HelpPage: React.FC<{
         category: 'Recovery',
         icon: <KeyRound className="h-4 w-4 text-bb-success" />,
         keywords: 'restore decrypt bbx bbcfg offline recovery kit cli commands doctor',
-        summary: 'Restore a full snapshot or single repo safely — even on a clean machine without Backup Bridge installed.',
+        summary: 'Restore a full snapshot or single repo safely — even on a clean machine without Backups Pro installed.',
         items: [
           {
             heading: 'Safe Restore Rules',
-            body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via the dedicated Restore tab (supports browsing contents, single-repo selective restore, and automatic Differential + Base Full merge) or CLI, verify files, and then move them across. View or export your Offline Recovery Kit anytime under Setup -> Master Encryption Key.',
+            body: 'Backups Pro ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via the dedicated Restore tab (supports browsing contents, single-repo selective restore, and automatic Differential + Base Full merge) or CLI, verify files, and then move them across. View or export your Offline Recovery Kit anytime under Setup -> Master Encryption Key.',
             code: `npm run cli -- doctor\nnpm run cli -- dry-run [--mode full|differential] [--format tar-zst-bbx|7z-bbx|plain-copy]\nnpm run cli -- run [--mode full|differential] [--format <fmt>] [--destinations <id1,id2>]\nnpm run cli -- backups sync [--purge]\nnpm run cli -- backups prune [--dest <id>] [--dry-run]\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
           },
         ],
@@ -329,7 +329,7 @@ export const HelpPage: React.FC<{
             Help &amp; Architecture Guide
           </h1>
           <p className="text-xs text-slate-400">
-            Complete searchable offline reference for Windows &amp; Linux — kept synchronized with every Backup Bridge feature.
+            Complete searchable offline reference for Windows &amp; Linux — kept synchronized with every Backups Pro feature.
           </p>
         </div>
 

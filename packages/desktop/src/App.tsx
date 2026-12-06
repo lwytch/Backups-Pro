@@ -17,8 +17,8 @@ import {
   Sun,
   Terminal,
 } from 'lucide-react';
-import type { AppConfig, LiveRunState, SoftwareStatus } from '@backup-bridge/core';
-import { BackupBridgeLogo } from './components/BrandLogos';
+import type { AppConfig, LiveRunState, SoftwareStatus } from '@backups-pro/core';
+import { BackupsProLogo } from './components/BrandLogos';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { LogDrawer } from './components/LogDrawer';
 import { ToastContainer } from './components/ToastContainer';
@@ -71,7 +71,7 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try { return localStorage.getItem('backup-bridge-theme') === 'light' ? 'light' : 'dark'; }
+    try { return (localStorage.getItem('backups-pro-theme') ?? localStorage.getItem('backup-bridge-theme')) === 'light' ? 'light' : 'dark'; }
     catch { return 'dark'; }
   });
   const [restoreArchivePath, setRestoreArchivePath] = useState<string | undefined>(undefined);
@@ -88,14 +88,14 @@ export const App: React.FC = () => {
   );
 
   const refresh = useCallback(async () => {
-    if (!window.backupBridge) {
+    if (!window.backupsPro) {
       setError(
-        'Backup Bridge is a local desktop application (not a browser website). Launch it with `npm start` or `npm run dev:desktop`, or open Backup Bridge from your Start menu / system tray.'
+        'Backups Pro is a local desktop application (not a browser website). Launch it with `npm start` or `npm run dev:desktop`, or open Backups Pro from your Start menu / system tray.'
       );
       return;
     }
     try {
-      const payload = await window.backupBridge.getBootstrap();
+      const payload = await window.backupsPro.getBootstrap();
       setData(payload);
       setError(null);
     } catch (err) {
@@ -116,7 +116,7 @@ export const App: React.FC = () => {
       html.classList.add('dark');
       html.classList.remove('light');
     }
-    try { localStorage.setItem('backup-bridge-theme', theme); } catch { /* Storage may be unavailable. */ }
+    try { localStorage.setItem('backups-pro-theme', theme); } catch { /* Storage may be unavailable. */ }
   }, [theme]);
 
   useEffect(() => {
@@ -131,17 +131,17 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!window.backupBridge) return;
-    const u1 = window.backupBridge.onLiveState((state: LiveRunState) => {
+    if (!window.backupsPro) return;
+    const u1 = window.backupsPro.onLiveState((state: LiveRunState) => {
       setData((prev) => (prev ? { ...prev, liveState: state } : prev));
     });
-    const u2 = window.backupBridge.onToast((t) => {
+    const u2 = window.backupsPro.onToast((t) => {
       pushToast(t.title, t.body, (t.severity as UiToast['severity']) || 'info');
     });
-    const u3 = window.backupBridge.onCatalogUpdated(() => {
+    const u3 = window.backupsPro.onCatalogUpdated(() => {
       void refresh();
     });
-    const u4 = window.backupBridge.onDriveAttached(() => {
+    const u4 = window.backupsPro.onDriveAttached(() => {
       void refresh();
     });
     return () => {
@@ -154,9 +154,9 @@ export const App: React.FC = () => {
 
   const handleSaveConfig = useCallback(
     async (next: AppConfig) => {
-      if (!window.backupBridge) return;
+      if (!window.backupsPro) return;
       try {
-        const res = await window.backupBridge.saveConfig(next);
+        const res = await window.backupsPro.saveConfig(next);
         const persisted = res?.config ?? next;
         setData((prev) => (prev ? { ...prev, config: persisted } : prev));
       } catch (err) {
@@ -169,10 +169,10 @@ export const App: React.FC = () => {
 
   const handleRunBackup = useCallback(
     async (opts?: boolean | { sourceGroupIds?: string[]; force?: boolean; backupModeOverride?: 'full' | 'differential' }) => {
-      if (!window.backupBridge) return;
+      if (!window.backupsPro) return;
       const runOpts = typeof opts === 'boolean' ? { force: opts } : (opts ?? {});
       try {
-        await window.backupBridge.runBackup(runOpts);
+        await window.backupsPro.runBackup(runOpts);
         await refresh();
       } catch (err) {
         pushToast('Backup Failed', err instanceof Error ? err.message : String(err), 'error');
@@ -182,9 +182,9 @@ export const App: React.FC = () => {
   );
 
   const handleDryRun = useCallback(async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     try {
-      const res = await window.backupBridge.runBackup({ dryRun: true });
+      const res = await window.backupsPro.runBackup({ dryRun: true });
       const totalFiles = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.fileCount, 0);
       const totalRepos = (res.dryRunPreviews ?? []).reduce((s, p) => s + p.gitRepoCount, 0);
       const excludedDirs = (res.dryRunPreviews ?? []).reduce((s, p) => s + (p.excludedDirCount ?? 0), 0);
@@ -204,13 +204,13 @@ export const App: React.FC = () => {
     }
   }, [pushToast, refresh]);
 
-  useEffect(() => window.backupBridge?.onTriggerDryRun(() => void handleDryRun()), [handleDryRun]);
+  useEffect(() => window.backupsPro?.onTriggerDryRun(() => void handleDryRun()), [handleDryRun]);
 
   const handleVerifyArchive = useCallback(
     async (archivePath: string) => {
-      if (!window.backupBridge) return;
+      if (!window.backupsPro) return;
       try {
-        const res = await window.backupBridge.verifyArchive(archivePath);
+        const res = await window.backupsPro.verifyArchive(archivePath);
         pushToast('Cryptographic Verification Passed ✓', res.details, 'success');
       } catch (err) {
         pushToast('Verification Failed', err instanceof Error ? err.message : String(err), 'error');
@@ -220,9 +220,9 @@ export const App: React.FC = () => {
   );
 
   const resumePending = useCallback(async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     try {
-      const result = await window.backupBridge.resumePendingDelivery();
+      const result = await window.backupsPro.resumePendingDelivery();
       pushToast('Pending deliveries', `Resumed ${result.resumed}. Remaining: ${result.remaining}.`, result.warnings.length ? 'warning' : 'success');
       await refresh();
     } catch (error) {
@@ -231,9 +231,9 @@ export const App: React.FC = () => {
   }, [pushToast, refresh]);
 
   const reconcileDrives = useCallback(async () => {
-    if (!window.backupBridge) return;
+    if (!window.backupsPro) return;
     try {
-      const res = await window.backupBridge.reconcileBackups(false);
+      const res = await window.backupsPro.reconcileBackups(false);
       await refresh();
       const parts = [
         `Checked ${res.checkedCopies} cop${res.checkedCopies === 1 ? 'y' : 'ies'} across ${res.checkedDestinations.length} attached drive(s)`,
@@ -297,8 +297,8 @@ export const App: React.FC = () => {
       {/* Top Bar */}
       <header className="h-12 border-b border-slate-800/80 px-4 flex items-center justify-between shrink-0 bg-bb-surface/90">
         <div className="flex items-center gap-2.5">
-          <BackupBridgeLogo className="h-7 w-7" />
-          <span className="font-semibold tracking-tight text-sm">Backup Bridge</span>
+          <BackupsProLogo className="h-7 w-7" />
+          <span className="font-semibold tracking-tight text-sm">Backups Pro</span>
         </div>
 
         <div className="flex items-center gap-2.5 min-w-0">
@@ -361,12 +361,12 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto p-6">
           {error ? (
             <div className="bb-card border-rose-500/40 p-6 max-w-xl mx-auto mt-10 space-y-2">
-              <div className="text-sm font-semibold text-bb-danger">Open Backup Bridge in the Desktop App</div>
+              <div className="text-sm font-semibold text-bb-danger">Open Backups Pro in the Desktop App</div>
               <p className="text-xs font-mono text-slate-300">{error}</p>
             </div>
           ) : !data ? (
             <div className="flex h-full items-center justify-center text-xs font-mono text-slate-500">
-              Loading Backup Bridge catalog &amp; OS diagnostics...
+              Loading Backups Pro catalog &amp; OS diagnostics...
             </div>
           ) : (
             <>

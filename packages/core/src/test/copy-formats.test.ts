@@ -77,19 +77,19 @@ test('7-Zip restores exactly the scanned members for single and multiple source 
 test('plain copies publish verified, versioned files with exclusions and reject cloud destinations', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-files-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const previous = keys.map((k) => process.env[k]);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'test-desktop');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'test-desktop');
     const src = path.join(tmp, 'source'),
       dst = path.join(tmp, 'destination');
     await fs.mkdir(path.join(src, 'target'), { recursive: true });

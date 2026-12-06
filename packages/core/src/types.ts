@@ -175,7 +175,7 @@ export interface CloudPullJobConfig {
   rcloneRemote: string; // e.g. "gdrive:" or "onedrive-biz:"
   remoteSubpath: string;
   targetDestinationId: string; // external-drive or local-folder
-  targetSubfolder: string; // under Backup-Bridge/Cloud-Pull/
+  targetSubfolder: string; // under Backups-Pro/Cloud-Pull/
   versionDeletedFiles: boolean; // --backup-dir
   encryptAtRest: boolean;
   bandwidthLimit?: string; // e.g. "10M"
@@ -425,7 +425,7 @@ export interface ExternalScheduleInfo {
   os: PlatformOS;
   engine: 'windows-task-scheduler' | 'systemd-user' | 'cron';
   taskName: string;
-  isManagedByBackupBridge: boolean;
+  isManagedByBackupsPro: boolean;
   isLegacyTask: boolean;
   enabled: boolean;
   state: string;

@@ -23,7 +23,7 @@ import type {
   SnapshotRecord,
   StagingItemInfo,
   TarListItem,
-} from '@backup-bridge/core';
+} from '@backups-pro/core';
 
 export interface BootstrapPayload {
   config: AppConfig;
@@ -61,7 +61,7 @@ export interface UiToast {
   ts: string;
 }
 
-export interface BackupBridgeApi {
+export interface BackupsProApi {
   getBootstrap: () => Promise<BootstrapPayload>;
   saveConfig: (config: AppConfig) => Promise<{ ok: boolean; config?: AppConfig }>;
   runBackup: (opts?: {
@@ -130,7 +130,7 @@ export interface BackupBridgeApi {
 
 declare global {
   interface Window {
-    backupBridge?: BackupBridgeApi;
+    backupsPro?: BackupsProApi;
   }
 }
 

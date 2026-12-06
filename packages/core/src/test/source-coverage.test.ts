@@ -9,19 +9,19 @@ import { validateSchedule } from '../scheduler.js';
 test('scheduled plain copies include all files by default and selection changes invalidate daily skips', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-source-coverage-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const previous = keys.map((key) => process.env[key]);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
     const source = path.join(tmp, 'source');
     const destination = path.join(tmp, 'destination');
     await fs.mkdir(destination);
@@ -56,7 +56,7 @@ test('scheduled plain copies include all files by default and selection changes 
         type: 'local-folder',
         enabled: true,
         required: true,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -111,19 +111,19 @@ test('scheduled plain copies include all files by default and selection changes 
 test('manual and automatic file selections agree, including unsaved job previews and explicit job overrides', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-selection-parity-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const previous = keys.map((key) => process.env[key]);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
     const source = path.join(tmp, 'source');
     const otherSource = path.join(tmp, 'other-source');
     const destination = path.join(tmp, 'destination');
@@ -162,7 +162,7 @@ test('manual and automatic file selections agree, including unsaved job previews
         type: 'local-folder',
         enabled: true,
         required: true,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',

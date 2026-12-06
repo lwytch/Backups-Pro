@@ -71,8 +71,8 @@ test('log pages expose the complete history and append complete or partial UTF-8
 
 test('long log records and the file list remain accessible beyond the previous byte and file limits', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-log-list-'));
-  const oldHome = process.env.BACKUP_BRIDGE_HOME;
-  process.env.BACKUP_BRIDGE_HOME = tmp;
+  const oldHome = process.env.BACKUPS_PRO_HOME;
+  process.env.BACKUPS_PRO_HOME = tmp;
   try {
     const logs = path.join(tmp, 'state', 'logs');
     await fs.mkdir(logs, { recursive: true });
@@ -92,8 +92,8 @@ test('long log records and the file list remain accessible beyond the previous b
     assert.equal(previous.start, 0);
     assert.equal(previous.hasEarlier, false);
   } finally {
-    if (oldHome === undefined) delete process.env.BACKUP_BRIDGE_HOME;
-    else process.env.BACKUP_BRIDGE_HOME = oldHome;
+    if (oldHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = oldHome;
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

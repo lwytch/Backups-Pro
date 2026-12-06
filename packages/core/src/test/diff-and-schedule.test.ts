@@ -35,19 +35,19 @@ function restoreEnv(keys: string[], prev: Array<string | undefined>): void {
 test('differential encrypted backup packs only delta and executeSafeRestore auto-merges Base Full + Diff + deletions', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-diff-enc-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const prev = snapshotEnv(keys);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    process.env.BACKUP_BRIDGE_PASSPHRASE = 'diff-test-passphrase-2026!';
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    process.env.BACKUPS_PRO_PASSPHRASE = 'diff-test-passphrase-2026!';
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
 
     const src = path.join(tmp, 'source');
     const dst = path.join(tmp, 'destination');
@@ -88,7 +88,7 @@ test('differential encrypted backup packs only delta and executeSafeRestore auto
         type: 'local-folder',
         enabled: true,
         required: true,
-        subpath: 'Backup-Bridge',
+        subpath: 'Backups-Pro',
         retention: { mode: 'count', keepCount: 5 },
         splitVolumeMb: 0,
         encryptionOverride: 'inherit',
@@ -133,7 +133,7 @@ test('differential encrypted backup packs only delta and executeSafeRestore auto
     // Resolve delivered differential archive path on destination
     const syncedCopy = diffSnap.copies.find((c) => c.status === 'synced' && c.mountPath);
     assert.ok(syncedCopy?.mountPath);
-    const diffArchivePath = path.join(syncedCopy.mountPath, 'Backup-Bridge', syncedCopy.relativePath);
+    const diffArchivePath = path.join(syncedCopy.mountPath, 'Backups-Pro', syncedCopy.relativePath);
 
     // Restore differential snapshot -> must auto-merge Base Full + Diff + Deletions!
     const restored = await executeSafeRestore({
@@ -204,19 +204,19 @@ test('applyRetentionInDirectory protects Base Full archives referenced by kept D
 test('schedule overrides control format, differential mode, and target destinations for plain-copy jobs', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-sched-ovr-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const prev = snapshotEnv(keys);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
 
     const src = path.join(tmp, 'source');
     const dstA = path.join(tmp, 'dest-a');
@@ -328,19 +328,19 @@ test('schedule overrides control format, differential mode, and target destinati
 test('weekly-full-daily-diff runs Full on configured Full day, Diff on other days, and decodes Windows task results', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-weekly-diff-'));
   const keys = [
-    'BACKUP_BRIDGE_HOME',
-    'BACKUP_BRIDGE_PASSPHRASE',
-    'BACKUP_BRIDGE_FORCE_KEYFILE',
-    'BACKUP_BRIDGE_DISABLE_TOASTS',
-    'BACKUP_BRIDGE_DESKTOP',
+    'BACKUPS_PRO_HOME',
+    'BACKUPS_PRO_PASSPHRASE',
+    'BACKUPS_PRO_FORCE_KEYFILE',
+    'BACKUPS_PRO_DISABLE_TOASTS',
+    'BACKUPS_PRO_DESKTOP',
   ];
   const prev = snapshotEnv(keys);
   try {
-    process.env.BACKUP_BRIDGE_HOME = path.join(tmp, 'home');
-    delete process.env.BACKUP_BRIDGE_PASSPHRASE;
-    process.env.BACKUP_BRIDGE_FORCE_KEYFILE = '1';
-    process.env.BACKUP_BRIDGE_DISABLE_TOASTS = '1';
-    process.env.BACKUP_BRIDGE_DESKTOP = path.join(tmp, 'desktop');
+    process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+    delete process.env.BACKUPS_PRO_PASSPHRASE;
+    process.env.BACKUPS_PRO_FORCE_KEYFILE = '1';
+    process.env.BACKUPS_PRO_DISABLE_TOASTS = '1';
+    process.env.BACKUPS_PRO_DESKTOP = path.join(tmp, 'desktop');
 
     assert.equal(decodeWindowsTaskResult('0x0'), 'Success (0x0)');
     assert.equal(decodeWindowsTaskResult('0x41303'), 'Not run yet (0x41303)');
