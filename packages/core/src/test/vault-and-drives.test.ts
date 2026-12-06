@@ -209,7 +209,7 @@ test('3-tier External Drive identity survives drive-letter reassignment and dete
   try {
     const driveMount = path.join(tmp, 'SimDriveP');
     await fsp.mkdir(driveMount, { recursive: true });
-    const entry = await registerExternalDrive(driveMount, 'My Passport 5TB');
+    const entry = await registerExternalDrive(driveMount, 'External Backup Drive 5TB');
     assert.ok(entry.driveId);
 
     // Simulate drive moved to a totally different mount letter (E:\) carrying the same marker!
@@ -219,7 +219,7 @@ test('3-tier External Drive identity survives drive-letter reassignment and dete
     const simulatedSwappedVolumes: MountedVolumeInfo[] = [
       {
         mountPoint: 'E:\\',
-        label: 'My Passport',
+        label: 'External Backup Drive',
         driveType: 'removable',
         filesystem: 'NTFS',
         totalBytes: 5_000_000_000_000,
@@ -239,7 +239,7 @@ test('3-tier External Drive identity survives drive-letter reassignment and dete
     await fsp.rm(driveMount, { recursive: true, force: true });
     const resolvedDetached = await resolveRegisteredExternalDrives([entry], []);
     assert.equal(resolvedDetached[0]?.connected, false);
-    assert.equal(resolvedDetached[0]?.registry.friendlyName, 'My Passport 5TB');
+    assert.equal(resolvedDetached[0]?.registry.friendlyName, 'External Backup Drive 5TB');
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true });
   }

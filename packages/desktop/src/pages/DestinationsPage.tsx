@@ -156,6 +156,7 @@ export const DestinationsPage: React.FC<{
   };
 
   const deleteDest = async (id: string) => {
+    const destName = config.profile.destinations.find((d) => d.id === id)?.name ?? id;
     const nowIso = new Date().toISOString();
     const bindings = { ...config.machine.destinationBindings };
     delete bindings[id];
@@ -169,6 +170,7 @@ export const DestinationsPage: React.FC<{
       machine: { ...config.machine, destinationBindings: bindings },
     };
     await onSaveConfig(next);
+    onToast('Destination Removed', `Removed "${destName}" from Backup Bridge (existing backups on the drive were not deleted).`, 'info');
   };
 
   return (
@@ -295,7 +297,17 @@ export const DestinationsPage: React.FC<{
 
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => void updateDest(dest.id, { enabled: !dest.enabled })}
+                    onClick={() => {
+                      const nextEnabled = !dest.enabled;
+                      void updateDest(dest.id, { enabled: nextEnabled }).then(() =>
+                        onToast(
+                          nextEnabled ? 'Destination Enabled ✓' : 'Destination Paused',
+                          `"${dest.name}" is now ${nextEnabled ? 'ON and active for backups' : 'OFF (paused)'}.`,
+                          nextEnabled ? 'success' : 'info'
+                        )
+                      );
+                    }}
+                    title={dest.enabled ? 'Turn destination OFF (pause backups to this target)' : 'Turn destination ON'}
                     className={`rounded border px-2 py-0.5 text-[11px] font-mono ${
                       dest.enabled
                         ? 'border-emerald-500/40 text-bb-success'
@@ -333,8 +345,9 @@ export const DestinationsPage: React.FC<{
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 {!isExternal && (
                   <div className="space-y-1">
-                    <label className="text-[10px] font-mono text-slate-400 block">
-                      Local Root Path ({config.machine.machineName})
+                    <label className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                      <span>Local Root Path ({config.machine.machineName})</span>
+                      <InfoTip text="Stored locally in machine.json so each Windows or Linux PC can point to its own local sync folder mount path." />
                     </label>
                     <div className="flex gap-1">
                       <input
@@ -346,7 +359,10 @@ export const DestinationsPage: React.FC<{
                       <button
                         onClick={async () => {
                           const picked = await window.backupBridge?.pickDirectory(`Choose ${dest.name} Folder`);
-                          if (picked) void updateDest(dest.id, {}, picked);
+                          if (picked) {
+                            await updateDest(dest.id, {}, picked);
+                            onToast('Destination Folder Updated ✓', `${dest.name} bound to ${picked}.`, 'success');
+                          }
                         }}
                         className="rounded border border-slate-700 px-2 hover:bg-slate-800"
                         title="Browse folder"
@@ -395,7 +411,9 @@ export const DestinationsPage: React.FC<{
                     delete copy[dest.id];
                     return copy;
                   });
-                  void updateDest(dest.id, { retention: next });
+                  void updateDest(dest.id, { retention: next }).then(() =>
+                    onToast('Retention Policy Saved ✓', `${dest.name}: ${formatRetentionPolicy(next)}.`, 'success')
+                  );
                 }}
               />
 

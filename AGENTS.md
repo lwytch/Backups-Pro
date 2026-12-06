@@ -9,8 +9,8 @@ This file is the **single source of truth** for all AI coding agents working in 
 ### Monorepo Structure
 - `packages/core`: Shared TypeScript backup engine, Full & Differential (auto-merged restore + retention-protected Base Full) AEAD/7-Zip/opt-in Restic/Bundle format drivers, opt-in verified resumable plain folder copies for local/USB/NAS destinations, OS keyring/DPAPI credential store, SQLite provenance catalog (`node:sqlite`), encrypted config vault (`.bbcfg`) with conflict-free multi-machine profile merging, 3-tier USB drive identity registry, cloud sync adapters (including Dropbox on Windows & Linux), opt-in audited pull-only `rclone` cloud-to-local engine, unlimited multi-machine fleet & per-machine schedule status, resumable pending deliveries, silent OS scheduler inspector/manager (with per-schedule format/mode/destination overrides), and cross-platform notification dispatcher.
 - `packages/cli`: Lightweight headless Node.js CLI invoked by terminals, Windows Task Scheduler, Linux `systemd --user` timers, or `cron` (never requires Electron/GUI).
-- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI, in-app Help & Architecture Guide (`HelpPage.tsx`), and system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI. The Automatic jobs page registers the standalone Node CLI with the OS scheduler. Start-at-login controls Windows & Linux tray autostart independently. Software update checks use allowlisted upstream releases and opt-in kill-switches gate `rclone`/`restic`.
-- `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
+- `packages/desktop`: Electron + React + TypeScript + Tailwind CSS developer GUI (`Dashboard`, `Backups`, `Restore`, `Sources & Git`, `Destinations`, `Cloud Pull`, `Automatic jobs`, `Config Sync`, `Setup`, `Software & Security`, `Help & Guide`), and system tray app. It starts manual backups in a separate Node process and reads the same OS AppData/XDG state and SQLite catalog as the CLI. The Automatic jobs page registers the standalone Node CLI with the OS scheduler. Setup controls the master passphrase, local machine identity/staging, Windows & Linux tray autostart, OS job notifications, and global backup safety defaults independently. Software update checks use allowlisted upstream releases and opt-in kill-switches gate `rclone`/`restic`.
+- `scripts/`: Zero-dependency utilities — `check-repo-hygiene.mjs` (secret/PII/`file://`/doc-parity gate), `decrypt-bbx.mjs` (standalone offline AEAD decryptor), `install-start-menu.ps1` (Windows Start Menu shortcut), `install-linux-desktop.sh` (Linux Application Menu `.desktop` shortcut), `release-public.mjs` (clean squashed public release exporter), `setup-hooks.mjs` (installs `.githooks/pre-commit`).
 
 ## 2. Non-Negotiable Security & Privacy Invariants
 
@@ -34,6 +34,7 @@ npm run build                # Build core, cli, and desktop bundles
 npm run verify:all           # Run hygiene + typecheck + test + build
 npm start                    # Build the workspaces and launch the desktop app
 .\scripts\install-start-menu.ps1  # Add the built app to the Windows user Start menu (PowerShell)
+bash scripts/install-linux-desktop.sh # Add the built app to the Linux Applications menu (.desktop)
 npm run dev:desktop          # Launch desktop GUI in development mode
 npm run cli -- --help        # Run headless CLI directly
 npm run release:public       # Audit & export clean open-source release snapshot

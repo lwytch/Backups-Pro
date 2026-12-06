@@ -156,15 +156,24 @@ export const CloudPullPage: React.FC<{
             <input
               type="checkbox"
               checked={rcloneAllowed}
-              onChange={(e) =>
+              onChange={(e) => {
+                const allowRclone = e.target.checked;
                 void onSaveConfig({
                   ...config,
                   profile: {
                     ...config.profile,
-                    toolSecurity: { ...config.profile.toolSecurity, allowRclone: e.target.checked },
+                    toolSecurity: { ...config.profile.toolSecurity, allowRclone },
                   },
-                })
-              }
+                }).then(() =>
+                  onToast(
+                    allowRclone ? 'rclone Enabled on This Machine' : 'rclone Locked OFF ✓',
+                    allowRclone
+                      ? 'Audited one-way Cloud-to-Local Pull commands are now permitted on this device.'
+                      : 'Backup Bridge will block all rclone invocations until unlocked again.',
+                    allowRclone ? 'warning' : 'success'
+                  )
+                );
+              }}
             />
             <span>
               <strong>Allow rclone pull execution on this machine</strong> (one-way Cloud → Local only; every command is audited below)

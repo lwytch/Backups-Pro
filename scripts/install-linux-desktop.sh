@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Install or remove a per-user Linux desktop application menu shortcut for this built checkout.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+APP_DIR="${ROOT}/packages/desktop"
+ELECTRON_BIN="${ROOT}/node_modules/electron/dist/electron"
+ICON_PATH="${APP_DIR}/assets/bridge.png"
+APPS_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
+DESKTOP_FILE="${APPS_DIR}/backup-bridge.desktop"
+
+if [[ "${1:-}" == "--uninstall" || "${1:-}" == "-u" ]]; then
+  rm -f "${DESKTOP_FILE}"
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
+  fi
+  echo "Removed Backup Bridge desktop shortcut (${DESKTOP_FILE})."
+  exit 0
+fi
+
+for required in \
+  "${ELECTRON_BIN}" \
+  "${APP_DIR}/dist/index.html" \
+  "${APP_DIR}/dist-electron/main.js" \
+  "${APP_DIR}/dist-electron/backup-worker.js"
+do
+  if [[ ! -f "${required}" ]]; then
+    echo "Error: missing build artifact: ${required}" >&2
+    echo "Run 'npm ci && npm run build' before installing the Linux desktop shortcut." >&2
+    exit 1
+  fi
+done
+
+mkdir -p "${APPS_DIR}"
+
+cat > "${DESKTOP_FILE}" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Backup Bridge
+GenericName=Encrypted Backup Engine
+Comment=Cross-platform encrypted backup engine for Git repositories, local folders, cloud sync drives, and USB drives
+Exec="${ELECTRON_BIN}" "${APP_DIR}" %U
+Path=${ROOT}
+Icon=${ICON_PATH}
+Terminal=false
+Categories=Utility;Archiving;Development;
+Keywords=backup;git;encryption;aead;sync;restore;
+StartupWMClass=Backup Bridge
+EOF
+
+chmod 644 "${DESKTOP_FILE}"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
+fi
+
+echo "Installed Backup Bridge in your Linux application menu: ${DESKTOP_FILE}"
+echo "Tip: Pass --uninstall to remove it, or enable 'Start in tray on sign-in' inside Setup."

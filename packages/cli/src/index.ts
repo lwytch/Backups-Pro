@@ -453,7 +453,7 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       console.log('Registered External Drives:');
       if (resolved.length === 0) {
-        console.log('  (none registered — use `backup-bridge drives register <P:\\> --name "My Passport"`)');
+        console.log('  (none registered — use `backup-bridge drives register <P:\\> --name "External Backup Drive"`)');
       } else {
         console.log(
           renderTable(

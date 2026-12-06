@@ -9,8 +9,10 @@ import {
   Command,
   Download,
   FolderGit2,
+  GitPullRequest,
   LayoutDashboard,
   Moon,
+  RotateCcw,
   Settings,
   Sun,
   Terminal,
@@ -23,29 +25,43 @@ import { ToastContainer } from './components/ToastContainer';
 import { SoftwareStatusPane } from './components/SoftwareStatusPane';
 import { BackupsPage } from './pages/BackupsPage';
 import { CloudPullPage } from './pages/CloudPullPage';
+import { ConfigSyncPage } from './pages/ConfigSyncPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DestinationsPage } from './pages/DestinationsPage';
 import { HelpPage } from './pages/HelpPage';
-import { RestoreSettingsPage } from './pages/RestoreSettingsPage';
+import { RestorePage } from './pages/RestorePage';
+import { SetupPage } from './pages/SetupPage';
 import { SoftwarePage } from './pages/SoftwarePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
 import type { BootstrapPayload, UiToast } from './types/bridge';
 
-type TabId = 'dashboard' | 'backups' | 'sources' | 'destinations' | 'cloud-pull' | 'schedules' | 'software' | 'settings' | 'help';
-
+type TabId =
+  | 'dashboard'
+  | 'backups'
+  | 'restore'
+  | 'sources'
+  | 'destinations'
+  | 'cloud-pull'
+  | 'schedules'
+  | 'config-sync'
+  | 'setup'
+  | 'software'
+  | 'help';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: 'backups', label: 'Backups', icon: <Archive className="h-4 w-4" /> },
-    { id: 'sources', label: 'Sources & Git', icon: <FolderGit2 className="h-4 w-4" /> },
-    { id: 'destinations', label: 'Destinations', icon: <Cloud className="h-4 w-4" /> },
-    { id: 'cloud-pull', label: 'Cloud Pull', icon: <CloudDownload className="h-4 w-4" /> },
-    { id: 'schedules', label: 'Automatic jobs', icon: <CalendarClock className="h-4 w-4" /> },
-    { id: 'software', label: 'Software & Security', icon: <Download className="h-4 w-4" /> },
-    { id: 'settings', label: 'Restore & Vault', icon: <Settings className="h-4 w-4" /> },
-    { id: 'help', label: 'Help & Guide', icon: <BookOpen className="h-4 w-4" /> },
-  ];
+  { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { id: 'backups', label: 'Backups', icon: <Archive className="h-4 w-4" /> },
+  { id: 'restore', label: 'Restore', icon: <RotateCcw className="h-4 w-4" /> },
+  { id: 'sources', label: 'Sources & Git', icon: <FolderGit2 className="h-4 w-4" /> },
+  { id: 'destinations', label: 'Destinations', icon: <Cloud className="h-4 w-4" /> },
+  { id: 'cloud-pull', label: 'Cloud Pull', icon: <CloudDownload className="h-4 w-4" /> },
+  { id: 'schedules', label: 'Automatic jobs', icon: <CalendarClock className="h-4 w-4" /> },
+  { id: 'config-sync', label: 'Config Sync', icon: <GitPullRequest className="h-4 w-4" /> },
+  { id: 'setup', label: 'Setup', icon: <Settings className="h-4 w-4" /> },
+  { id: 'software', label: 'Software & Security', icon: <Download className="h-4 w-4" /> },
+  { id: 'help', label: 'Help & Guide', icon: <BookOpen className="h-4 w-4" /> },
+];
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('dashboard');
@@ -214,6 +230,33 @@ export const App: React.FC = () => {
     }
   }, [pushToast, refresh]);
 
+  const reconcileDrives = useCallback(async () => {
+    if (!window.backupBridge) return;
+    try {
+      const res = await window.backupBridge.reconcileBackups(false);
+      await refresh();
+      const parts = [
+        `Checked ${res.checkedCopies} cop${res.checkedCopies === 1 ? 'y' : 'ies'} across ${res.checkedDestinations.length} attached drive(s)`,
+      ];
+      if (res.markedRemoved > 0) parts.push(`${res.markedRemoved} marked removed`);
+      if (res.restoredSynced > 0) parts.push(`${res.restoredSynced} found again`);
+      if (res.skippedOfflineDestinations.length > 0) {
+        parts.push(`${res.skippedOfflineDestinations.length} offline drive(s) preserved`);
+      }
+      pushToast('Catalog Synced with Drives ✓', `${parts.join(' · ')}.`, res.markedRemoved > 0 ? 'warning' : 'success');
+    } catch (error) {
+      pushToast('Drive Sync Failed', error instanceof Error ? error.message : String(error), 'error');
+    }
+  }, [pushToast, refresh]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((value) => {
+      const next = value === 'dark' ? 'light' : 'dark';
+      pushToast('Theme Switched', `Switched appearance to ${next === 'dark' ? 'Dark' : 'Light'} mode.`, 'info');
+      return next;
+    });
+  }, [pushToast]);
+
   const handleToolStatus = (software: SoftwareStatus[]) => {
     setData(previous => previous ? { ...previous, tools: {
       ...previous.tools,
@@ -234,14 +277,20 @@ export const App: React.FC = () => {
       { id: 'diff', label: 'Run Differential Backup', category: 'Action', disabled: runDisabled, hint: runHint ?? 'Changes since Base Full', run: () => void handleRunBackup({ backupModeOverride: 'differential' }) },
       { id: 'force', label: 'Force New Snapshot', category: 'Action', disabled: runDisabled, hint: runHint ?? 'Ignore unchanged detection', run: () => void handleRunBackup(true) },
       { id: 'dry', label: 'Preview Backup Selection', category: 'Action', disabled: runDisabled, hint: runHint ?? 'Files, exclusions and destinations', run: () => void handleDryRun() },
+      { id: 'reconcile', label: 'Sync Backups with Attached Drives', category: 'Action', disabled: runDisabled, hint: runHint ?? 'Reconcile deleted files on mounted drives', run: () => void reconcileDrives() },
       { id: 'resume', label: 'Resume Pending Deliveries', category: 'Action', disabled: runDisabled || !data?.pendingDeliveries.length, hint: runHint ?? `${data?.pendingDeliveries.length ?? 0} pending`, run: () => void resumePending() },
-      { id: 'refresh', label: 'Refresh Dashboard and Software Status', category: 'Action', run: () => void refresh() },
+      {
+        id: 'refresh',
+        label: 'Refresh Dashboard and Software Status',
+        category: 'Action',
+        run: () => void refresh().then(() => pushToast('Refreshed ✓', 'Reloaded catalog, drives, schedules, and tool status.', 'info')),
+      },
       { id: 'approvals', label: 'Review Pending Approvals and Staging', category: 'Navigate', run: () => setTab('dashboard') },
       { id: 'logs', label: 'Toggle Terminal Log History', category: 'View', run: () => setLogsOpen(value => !value) },
-      { id: 'theme', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, category: 'View', run: () => setTheme(value => value === 'dark' ? 'light' : 'dark') },
+      { id: 'theme', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, category: 'View', run: toggleTheme },
       ...NAV_ITEMS.map(item => ({ id: 'nav-' + item.id, label: 'Open ' + item.label, category: 'Navigate', run: () => setTab(item.id) })),
     ];
-  }, [data, handleDryRun, handleRunBackup, refresh, resumePending, theme]);
+  }, [data, handleDryRun, handleRunBackup, pushToast, reconcileDrives, refresh, resumePending, theme, toggleTheme]);
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden">
@@ -275,9 +324,9 @@ export const App: React.FC = () => {
             <kbd className="text-[10px] text-slate-500">Ctrl+K</kbd>
           </button>
           <button
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onClick={toggleTheme}
             className="rounded-md border border-slate-800 p-1.5 text-slate-400 hover:text-bb-info"
-            title="Toggle Dark / Light Theme"
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`}
           >
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -339,9 +388,16 @@ export const App: React.FC = () => {
                   onVerifyArchive={handleVerifyArchive}
                   onStartRestore={(arch) => {
                     setRestoreArchivePath(arch);
-                    setTab('settings');
+                    setTab('restore');
                   }}
                   onRefresh={refresh}
+                  onToast={pushToast}
+                />
+              )}
+              {tab === 'restore' && (
+                <RestorePage
+                  initialRestoreArchive={restoreArchivePath}
+                  onNavigate={(t) => setTab(t as TabId)}
                   onToast={pushToast}
                 />
               )}
@@ -377,27 +433,39 @@ export const App: React.FC = () => {
               {tab === 'schedules' && (
                 <SchedulesPage
                   config={data.config}
-                  liveState={data.liveState} runs={data.runs}
+                  liveState={data.liveState}
+                  runs={data.runs}
                   externalSchedules={data.externalSchedules}
-                  onSaveConfig={handleSaveConfig}
                   onRefresh={refresh}
+                  onNavigate={(t) => setTab(t as TabId)}
                   onOpenLogs={() => setLogsOpen(true)}
+                  onToast={pushToast}
                 />
               )}
-              {tab === 'software' && (
-                <SoftwarePage config={data.config} onSaveConfig={handleSaveConfig} onToolStatus={handleToolStatus} />
+              {tab === 'config-sync' && (
+                <ConfigSyncPage
+                  config={data.config}
+                  passStatus={data.passStatus}
+                  onSaveConfig={handleSaveConfig}
+                  onRefresh={refresh}
+                  onNavigate={(t) => setTab(t as TabId)}
+                  onToast={pushToast}
+                />
               )}
-              {tab === 'settings' && (
-                <RestoreSettingsPage
+              {tab === 'setup' && (
+                <SetupPage
                   config={data.config}
                   passStatus={data.passStatus}
                   freeStagingBytes={data.freeStagingBytes}
                   stagingDir={data.dirs.stagingDir}
-                  initialRestoreArchive={restoreArchivePath}
                   onSaveConfig={handleSaveConfig}
                   onRefresh={refresh}
+                  onNavigate={(t) => setTab(t as TabId)}
                   onToast={pushToast}
                 />
+              )}
+              {tab === 'software' && (
+                <SoftwarePage config={data.config} onSaveConfig={handleSaveConfig} onToolStatus={handleToolStatus} />
               )}
               {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} />}
             </>

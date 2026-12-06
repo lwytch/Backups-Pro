@@ -8,8 +8,10 @@ import type {
   Compliance321Summary,
   DestinationCopyRecord,
   FleetMachineStatus,
+  GroupCompliance321Summary,
   LiveRunState,
   SnapshotRecord,
+  SourceGroupConfig,
 } from './types.js';
 
 function processHasExited(pid: number): boolean {
@@ -614,6 +616,78 @@ export class BackupCatalog {
       details: compliant
         ? `3-2-1 compliant: ${totalCopies} copies across ${media.size} media types including offsite cloud.`
         : `Needs attention: ${totalCopies}/3 copies, ${media.size}/2 media types, offsite=${hasOffsite ? 'yes' : 'no'}.`,
+    };
+  }
+
+  evaluate321ComplianceForProfile(sourceGroups: SourceGroupConfig[]): Compliance321Summary {
+    if (sourceGroups.length === 0) {
+      return {
+        ...this.evaluate321Compliance(),
+        compliantGroupCount: 0,
+        totalEnabledGroups: 0,
+        groups: [],
+      };
+    }
+
+    const groupSummaries: GroupCompliance321Summary[] = sourceGroups.map((group) => {
+      const snaps = this.listSnapshots({ sourceGroupId: group.id, limit: 25 });
+      const latest = snaps.find((s) => s.copies.some((c) => c.status === 'synced')) ?? snaps[0];
+      const base = this.evaluate321Compliance(group.id);
+      return {
+        sourceGroupId: group.id,
+        sourceGroupName: group.name,
+        enabled: group.enabled,
+        compliant: base.compliant,
+        totalCopies: base.totalCopies,
+        mediaTypes: base.mediaTypes,
+        hasOffsiteCopy: base.hasOffsiteCopy,
+        latestSnapshotAt: latest?.createdAt,
+        latestBackupMode: latest?.backupMode,
+        latestFormat: latest?.format,
+        latestFileCount: latest?.fileCount,
+        latestTotalBytes: latest?.totalBytes,
+        details: base.details,
+      };
+    });
+
+    const enabledGroups = groupSummaries.filter((g) => g.enabled);
+    if (enabledGroups.length === 0) {
+      const fallback = this.evaluate321Compliance();
+      return {
+        ...fallback,
+        compliantGroupCount: 0,
+        totalEnabledGroups: 0,
+        groups: groupSummaries,
+        details: 'All source groups are currently paused.',
+      };
+    }
+
+    const compliantGroupCount = enabledGroups.filter((g) => g.compliant).length;
+    const totalEnabledGroups = enabledGroups.length;
+    const allCompliant = compliantGroupCount === totalEnabledGroups;
+    const minCopies = Math.min(...enabledGroups.map((g) => g.totalCopies));
+    const allMedia = new Set<string>();
+    for (const g of enabledGroups) {
+      for (const m of g.mediaTypes) allMedia.add(m);
+    }
+    const allHaveOffsite = enabledGroups.every((g) => g.hasOffsiteCopy);
+
+    const details =
+      totalEnabledGroups === 1
+        ? enabledGroups[0]!.details
+        : allCompliant
+          ? `3-2-1 compliant across all ${totalEnabledGroups} enabled backup groups (every group has ≥3 copies across ≥2 media types including offsite cloud).`
+          : `${compliantGroupCount}/${totalEnabledGroups} enabled backup groups meet the 3-2-1 rule (weakest group has ${minCopies}/3 copies).`;
+
+    return {
+      compliant: allCompliant,
+      totalCopies: minCopies,
+      mediaTypes: [...allMedia],
+      hasOffsiteCopy: allHaveOffsite,
+      details,
+      compliantGroupCount,
+      totalEnabledGroups,
+      groups: groupSummaries,
     };
   }
 }

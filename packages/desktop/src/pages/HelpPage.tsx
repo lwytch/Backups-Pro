@@ -33,17 +33,49 @@ export const HelpPage: React.FC<{
   const sections: HelpSection[] = useMemo(
     () => [
       {
+        id: 'install-windows-linux',
+        title: 'Installing, Running & Setting Up Shortcuts (Windows vs Linux)',
+        category: 'Setup & OS',
+        icon: <HardDrive className="h-4 w-4 text-bb-success" />,
+        keywords: 'linux windows install setup shortcut start menu desktop entry app menu systemd libsecret notify-send lsblk tray autostart prerequisites ubuntu debian fedora arch',
+        summary: 'Side-by-side setup, full Linux feature parity, prerequisites, application menu shortcuts, and tray auto-start on Windows and Linux.',
+        items: [
+          {
+            heading: 'Does Backup Bridge Fully Work on Linux?',
+            body: 'YES — Backup Bridge is built cross-platform from the ground up with full Windows & Linux parity:\n• Core Engine & Headless CLI: Pure Node.js (>= 22.15.0) built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) — zero native C++ build toolchains.\n• External USB 3-Tier Drive Identity: Uses `lsblk -J -b` + `statfs` + `.backup-bridge-drive.json` markers on Linux (matching Windows Volume GUID/Serial detection) so drives mount reliably under `/media/$USER` or `/run/media/$USER`.\n• Credential Store: Uses GNOME/KDE Secret Service (`secret-tool` / `libsecret`) with an automatic `chmod 600` private keyfile fallback on headless Linux.\n• Silent Background Schedules: Registers native `systemd --user` timers (`Persistent=true` + `OnBootSec=2min` catch-up) or falls back to `crontab`.\n• Desktop Notifications & Tray: Native `notify-send` / Electron notifications + `~/.config/autostart/backup-bridge.desktop` tray startup.\n• Cloud Sync: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`), `~/OneDrive`, `~/GoogleDrive`, plus any custom mount (Insync, `abraunegg/onedrive`, SMB/NFS/SSHFS) and optional `rclone` Cloud Pull.',
+          },
+          {
+            heading: 'Windows Setup & Start Menu Shortcut',
+            body: 'Prerequisites: Node.js >= 22.15.0 and Git for Windows (optional: 7-Zip for `.7z.bbx`). Run from PowerShell in the repo folder to install dependencies, enable the local Git pre-commit hygiene hook, build, launch, and register a Windows Start Menu shortcut:',
+            code: `npm ci\nnpm run setup:hooks\nnpm start\n.\\scripts\\install-start-menu.ps1`,
+          },
+          {
+            heading: 'Linux Setup, Optional Packages & Application Menu Shortcut',
+            body: 'Prerequisites: Node.js >= 22.15.0 and `git`. For native keyring storage and desktop toast popups on Ubuntu/Debian (or equivalent on Fedora/Arch), install `libsecret-tools` and `libnotify-bin` (plus `p7zip-full` only if using `.7z.bbx`). Run `scripts/install-linux-desktop.sh` after building to add Backup Bridge to your Linux application launcher (`~/.local/share/applications/backup-bridge.desktop`, or pass `--uninstall` to remove it):',
+            code: `# Optional desktop keyring & notification packages (Debian/Ubuntu)\nsudo apt install -y libsecret-tools libnotify-bin\n\n# Install, build & launch\nnpm ci\nnpm run setup:hooks\nnpm start\n\n# Add to Linux Applications menu\nbash scripts/install-linux-desktop.sh`,
+          },
+          {
+            heading: 'Where Each Setting Lives (Logical Tab Layout)',
+            body: '• Dashboard: Health hero, multi-group 3-2-1 Compliance & Protection Breakdown, Full/Diff snapshot & volume totals, Pending Approvals, Staging cleanup, Multi-Machine Fleet Status, Destinations, and Recent Runs.\n• Backups: Complete snapshot provenance ledger, Backup Coverage reports, Sync with Drives, Hide removed, and Purge Removed.\n• Restore: Dedicated Safe Verified Restore Wizard (with single-repo TOC browsing and automatic Differential merge).\n• Sources & Git: Source Groups (Backup Method, Full/Diff Mode, File Selection, Group Retention, Multi-Select Destinations, Bound Folders) + Read-Only Git Repository Health.\n• Destinations: Outbound cloud sync folders, registered USB drives, and per-destination Retention + Preview Cleanup.\n• Cloud Pull: Opt-in audited one-way `rclone` Cloud → External Drive transfers.\n• Automatic jobs: Silent OS schedules (Weekly Full + Daily Diff, File Selection & Retention overrides, live OS task verification).\n• Config Sync: Channel A (Drive/Cloud `.bbcfg` Vault) + Channel B (Private Config & Fleet Git Repo) + step-by-step multi-machine walkthrough.\n• Setup: Master Encryption Key + Offline Recovery Kit, This Machine (Friendly Name, Staging Folder, Start in Tray on Sign-In), OS Job Notifications, and Global Backup Safety Defaults.\n• Software & Security: Per-machine `rclone`/`restic` kill-switches, version checks, and one-click tool updates.',
+          },
+        ],
+      },
+      {
         id: 'architecture',
-        title: 'Where Settings, Logs & Backups Live (Windows & Linux)',
+        title: 'Where Settings, Logs & Backups Live + Multi-Group 3-2-1 Rule',
         category: 'Basics',
         icon: <HardDrive className="h-4 w-4 text-bb-info" />,
-        keywords: 'appdata xdg config profile machine catalog sqlite logs self backup repo folder',
-        summary: 'All runtime state lives outside this Git repository so backing up your code folder is always safe.',
+        keywords: 'appdata xdg config profile machine catalog sqlite logs self backup repo folder 321 3-2-1 multiple groups jobs compliance',
+        summary: 'Runtime storage outside Git, split profile vs machine files, and how 3-2-1 compliance evaluates multiple backup groups.',
         items: [
           {
             heading: 'Split Configuration Files (Zero Secrets in Git)',
-            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention) and machine.json (machine-local folder paths, drive mounts, staging folder, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service or a local keyfile with private permissions. The keyfile fallback contains a recoverable passphrase, so protect the OS account and its files.',
+            body: 'Backup Bridge splits configuration into two files stored strictly in OS AppData (Windows) or XDG (Linux): profile.json (shared backup groups, destinations, schedules, retention, notifications, global verification defaults) and machine.json (machine-local folder paths, drive mounts, staging folder, friendly machine name, tool paths). Your master passphrase is NEVER stored in either JSON file — it lives only in Windows DPAPI or Linux Secret Service or a local keyfile with private permissions. The keyfile fallback contains a recoverable passphrase, so protect the OS account and its files.',
             code: `Current machine (${config.machine.machineName} · ${config.machine.os}):\nConfig Dir:  ${dirs.configDir}\nState Dir:   ${dirs.stateDir}\nStaging Dir: ${dirs.stagingDir}\nLogs Dir:    ${dirs.logsDir}`,
+          },
+          {
+            heading: 'How the 3-2-1 Backup Rule Works With Multiple Backup Groups & Jobs',
+            body: 'If you have multiple Source Groups or Automatic Jobs (for example, "Git Projects" going to USB + OneDrive, and "Personal Photos" going only to USB), Backup Bridge evaluates the 3-2-1 rule INDEPENDENTLY for every enabled Source Group:\n• 3 Copies: Your live source folder (1) + at least 2 verified synced backup destinations.\n• 2+ Media Types: At least 2 distinct media categories (e.g., local-source + external-usb + cloud or nas).\n• 1 Offsite Copy: At least 1 synced copy on a cloud destination (OneDrive, Google Drive, Dropbox, iCloud, or NordLocker).\nThe Dashboard KPI displays `X/Y Groups` passing and shows the **Source Group Protection & 3-2-1 Breakdown** matrix underneath so you can see exactly which group meets 3-2-1 and which one needs another destination. Overall `ALL PASS` requires every enabled group to satisfy 3-2-1.',
           },
           {
             heading: 'Backing Up a Folder That Contains the Backup Bridge Repo',
@@ -127,7 +159,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Live-Changed File Approvals, Auto-Reconcile & Staging Cleanup',
-            body: 'When a file changes live on disk mid-backup (for example, a Git reflog or open IDE save) while 0 files are missing and 0 files are corrupted, you control what happens under Restore & Vault -> Security & Vault -> "Files Modified Live During Backup":\n• Ask my approval before publishing (Default): Holds the completed staged copy on Dashboard -> Pending Approvals, lists every changed file, and lets you click "Approve, Re-verify & Publish" (re-verifies only those changed files against live disk SHA-256 and finishes in seconds) or "Discard & Clear".\n• Auto-reconcile & verify up to limit: Automatically re-copies and SHA-256 verifies up to N live-changed files (default 25) and finishes with a warning; above your limit it still asks for your approval.\n• Strict: Always fails immediately on any mid-run file change.\nGenuine storage corruption (where a copied file does NOT match live disk) ALWAYS fails hard and is never bypassed.\n\nUse Dashboard -> Staging Data & Failed-Job Cleanup (or `npm run cli -- staging list --sizes` / `staging clear --all`) to inspect local staging folders and destination `.bb-resume-*` folders, measure their disk usage, or wipe failed staging data cleanly (published snapshots and source folders can never be deleted).',
+            body: 'When a file changes live on disk mid-backup (for example, a Git reflog or open IDE save) while 0 files are missing and 0 files are corrupted, you control what happens under Setup -> Global Backup Safety Defaults -> "Files Modified Live During Backup" (inherited by all groups and automatic jobs; individual Source Groups can also customize compression & verification depth via their Preset):\n• Ask my approval before publishing (Default): Holds the completed staged copy on Dashboard -> Pending Approvals, lists every changed file, and lets you click "Approve, Re-verify & Publish" (re-verifies only those changed files against live disk SHA-256 and finishes in seconds) or "Discard & Clear".\n• Auto-reconcile & verify up to limit: Automatically re-copies and SHA-256 verifies up to N live-changed files (default 25) and finishes with a warning; above your limit it still asks for your approval.\n• Strict: Always fails immediately on any mid-run file change.\nGenuine storage corruption (where a copied file does NOT match live disk) ALWAYS fails hard and is never bypassed.\n\nUse Dashboard -> Staging Data & Failed-Job Cleanup (or `npm run cli -- staging list --sizes` / `staging clear --all`) to inspect local staging folders and destination `.bb-resume-*` folders, measure their disk usage, or wipe failed staging data cleanly (published snapshots and source folders can never be deleted).',
           },
           {
             heading: 'Recovering Halfway / Interrupted Jobs',
@@ -149,7 +181,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Step-by-Step Setup Across 2+ Windows & Linux Machines',
-            body: '1. Create an empty Private repo on GitHub (e.g. `git@github.com:<user>/backup-bridge-config.git` or HTTPS with your existing Git credential helper).\n2. On Machine #1 (Windows): Set your master passphrase in Restore & Vault -> Security & Vault. Enable "Channel B — Private Config Git Repo", paste the private config repo URL, and click "Encrypt & Push".\n3. On Machine #2 (Windows) and Machine #3+ (Linux): Set the EXACT SAME master passphrase (verify the 8-char Key ID matches!), enable Channel B, enter the same private config repo URL, and click "Pull & Decrypt".\n4. Adjust each machine’s local folder bindings in Sources & Git and Destinations (stored locally in `machine.json` — Windows paths like `C:\\Path\\To\\Projects` and Linux paths like `~/projects` never overwrite each other).',
+            body: '1. Create an empty Private repo on GitHub (e.g. `git@github.com:<user>/backup-bridge-config.git` or HTTPS with your existing Git credential helper).\n2. On Machine #1 (Windows): Set your master passphrase in Setup -> Master Encryption Key. Then open the dedicated Config Sync tab, enable "Channel B — Private Config & Fleet Git Repo", paste the private config repo URL, and click "Encrypt & Push".\n3. On Machine #2 (Windows) and Machine #3+ (Linux): Set the EXACT SAME master passphrase in Setup (verify the 8-char Key ID matches!), open Config Sync, enable Channel B, enter the same private config repo URL, and click "Pull & Decrypt".\n4. Adjust each machine’s local folder bindings in Sources & Git and Destinations (stored locally in `machine.json` — Windows paths like `C:\\Path\\To\\Projects` and Linux paths like `~/projects` never overwrite each other).',
           },
           {
             heading: 'Conflict-Free Merging & Viewing All Scheduled Jobs in One Panel',
@@ -222,8 +254,8 @@ export const HelpPage: React.FC<{
             body: 'In Automatic jobs, pick a Backup Strategy — including "Weekly Full + Daily Diff" (choose one Full day per week and run fast Differentials on the other 6 days, previewed on the 7-day strip) — plus optional Backup Method override and Source Groups (automatically inheriting each group’s destinations, with an optional collapsed Advanced destination override). Click "Save & apply jobs" to push every change directly into Windows Task Scheduler or Linux `systemd --user` timers / `cron`. On Windows, tasks launch via a silent `wscript.exe` background wrapper (`state/run-scheduled-hidden.vbs`) with zero Command Prompt popups and live Top Bar / Watch Live Log tracing. Each job card also displays the exact trigger registered in your OS and explains any "Ready (Attention)" warning inline (such as legacy console-window tasks, schedule time drift, or decoded Windows exit codes like `0x0` Success or `0x41303` Not run yet).',
           },
           {
-            heading: 'Start in Tray on Sign-In & Native OS Popups (Windows & Linux)',
-            body: 'The "Start Backup Bridge in the tray when I sign in" toggle configures Windows `HKCU\\...\\Run` or Linux `~/.config/autostart/backup-bridge.desktop` independently of scheduled tasks. Under Job notifications, toggling Job started, Job completed, Warning, or Failure saves immediately and triggers native Windows 11 / Linux (`notify-send` / desktop) popups even while Backup Bridge is minimized to the tray. Use "Send test notification" to confirm popups appear on your desktop.',
+            heading: 'Start in Tray on Sign-In & Native OS Popups (Now in Setup)',
+            body: 'Under Setup -> This Machine, the "Start Backup Bridge in the tray when I sign in" toggle configures Windows `HKCU\\...\\Run` or Linux `~/.config/autostart/backup-bridge.desktop` independently of scheduled tasks. Under Setup -> OS Job Notifications, toggling Job started, Job completed, Warning, Failure, or Desktop notes saves immediately and triggers native Windows 11 / Linux (`notify-send` / desktop) popups even while Backup Bridge is minimized to the tray. Use "Send test popup" to confirm popups appear on your desktop.',
           },
         ],
       },
@@ -249,7 +281,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Command Palette',
-            body: 'Press Ctrl+K to open the palette, type to filter, use Up/Down to choose a command, Enter to run it, or Escape to close. Its panel shortcuts use the same navigation list as the sidebar. Actions include default, Full and Differential backups, force snapshot, selection preview, pending delivery resume, refresh, log history and theme switching. Backup commands are disabled while another backup or preview is active. A resume action requires pending deliveries.',
+            body: 'Press Ctrl+K to open the palette, type to filter, use Up/Down to choose a command, Enter to run it, or Escape to close. Its panel shortcuts stay automatically synced with the sidebar navigation list (including Restore, Config Sync, and Setup). Direct actions include default, Full and Differential backups, force snapshot, selection preview, Sync Backups with Attached Drives, pending delivery resume, refresh, log history and theme switching. Backup commands are disabled while another backup or preview is active. A resume action requires pending deliveries.',
           },
           {
             heading: 'Preparing a Future Public Release',
@@ -267,8 +299,8 @@ export const HelpPage: React.FC<{
         items: [
           {
             heading: 'Safe Restore Rules',
-            body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via Restore & Vault -> Restore Wizard (supports browsing contents and single-repo selective restore) or CLI, verify files, and then move them across.',
-            code: `npm run cli -- doctor\nnpm run cli -- dry-run [--mode full|differential] [--format tar-zst-bbx|7z-bbx|plain-copy]\nnpm run cli -- run [--mode full|differential] [--format <fmt>] [--destinations <id1,id2>]\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
+            body: 'Backup Bridge ALWAYS refuses to extract directly over a live source directory. Restore into a fresh empty folder via the dedicated Restore tab (supports browsing contents, single-repo selective restore, and automatic Differential + Base Full merge) or CLI, verify files, and then move them across. View or export your Offline Recovery Kit anytime under Setup -> Master Encryption Key.',
+            code: `npm run cli -- doctor\nnpm run cli -- dry-run [--mode full|differential] [--format tar-zst-bbx|7z-bbx|plain-copy]\nnpm run cli -- run [--mode full|differential] [--format <fmt>] [--destinations <id1,id2>]\nnpm run cli -- backups sync [--purge]\nnpm run cli -- backups prune [--dest <id>] [--dry-run]\nnpm run cli -- resume\nnpm run cli -- approvals list\nnpm run cli -- staging list --sizes\nnpm run cli -- staging clear --all\nnpm run cli -- fleet\nnpm run cli -- schedule inspect\nnpm run cli -- restore --archive <path.bbx> --dest <empty-folder>\nnode scripts/decrypt-bbx.mjs <backup.tar.zst.bbx> restored.tar.zst`,
           },
         ],
       },

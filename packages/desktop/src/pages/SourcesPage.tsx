@@ -120,6 +120,7 @@ export const SourcesPage: React.FC<{
       },
     };
     await onSaveConfig(next);
+    onToast('Folder Unbound', `Removed ${folder} from this source group (files on disk were not touched).`, 'info');
   };
 
   const updateGroupFormat = async (groupId: string, format: BackupFormat) => {
@@ -165,12 +166,21 @@ export const SourcesPage: React.FC<{
     });
   };
 
-  const saveSelection = (groupId: string, selection: FileSelectionDraft) => changeGroup(groupId, {
-    fileSelection: selection.mode === 'inherit' ? undefined : selection.mode,
-    useDefaultExcludes: selection.mode === 'development',
-    excludeDirectories: selection.excludeDirectories,
-    excludeFileNames: selection.excludeFileNames,
-  });
+  const saveSelection = async (groupId: string, selection: FileSelectionDraft) => {
+    await changeGroup(groupId, {
+      fileSelection: selection.mode === 'inherit' ? undefined : selection.mode,
+      useDefaultExcludes: selection.mode === 'development',
+      excludeDirectories: selection.excludeDirectories,
+      excludeFileNames: selection.excludeFileNames,
+    });
+    const label =
+      selection.mode === 'all'
+        ? 'All files (complete)'
+        : selection.mode === 'development'
+          ? 'Development exclusions'
+          : 'Custom exclusions';
+    onToast('File Selection Saved ✓', `Updated file selection to "${label}".`, 'success');
+  };
 
   const previewSelection = async (groupId: string, selection: FileSelectionDraft) => {
     if (!window.backupBridge) return;
@@ -188,6 +198,7 @@ export const SourcesPage: React.FC<{
   };
 
   const deleteGroup = async (groupId: string) => {
+    const groupName = config.profile.sourceGroups.find((g) => g.id === groupId)?.name ?? groupId;
     const nowIso = new Date().toISOString();
     const nextBindings = { ...config.machine.sourceBindings };
     delete nextBindings[groupId];
@@ -201,6 +212,7 @@ export const SourcesPage: React.FC<{
       machine: { ...config.machine, sourceBindings: nextBindings },
     };
     await onSaveConfig(next);
+    onToast('Source Group Deleted', `Removed "${groupName}" from your backup profile (existing snapshots remain intact).`, 'info');
   };
 
   const inspectSubfolders = async () => {
@@ -305,7 +317,16 @@ export const SourcesPage: React.FC<{
                     <input
                       type="checkbox"
                       checked={group.enabled}
-                      onChange={(e) => void changeGroup(group.id, { enabled: e.target.checked })}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        void changeGroup(group.id, { enabled }).then(() =>
+                          onToast(
+                            enabled ? 'Source Group Enabled ✓' : 'Source Group Paused',
+                            `"${group.name}" will ${enabled ? 'be included in' : 'be skipped by'} manual and automatic backups.`,
+                            enabled ? 'success' : 'info'
+                          )
+                        );
+                      }}
                       title="Enable or pause this source group"
                     />
                     <FolderGit2 className="h-4 w-4 text-bb-info shrink-0" />
@@ -415,7 +436,12 @@ export const SourcesPage: React.FC<{
                         <select
                           className={`${selectCls} w-full`}
                           value={group.backupPreset ?? 'inherit'}
-                          onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
+                          onChange={(e) => {
+                            const preset = e.target.value as typeof group.backupPreset;
+                            void changeGroup(group.id, { backupPreset: preset }).then(() =>
+                              onToast('Verification Preset Saved ✓', `${group.name}: preset set to "${preset}".`, 'success')
+                            );
+                          }}
                         >
                           <option value="inherit">Use profile settings</option>
                           <option value="fast">Fast · low compression</option>
@@ -436,7 +462,12 @@ export const SourcesPage: React.FC<{
                     <select
                       className={`${selectCls} w-full`}
                       value={group.backupPreset ?? 'inherit'}
-                      onChange={(e) => void changeGroup(group.id, { backupPreset: e.target.value as typeof group.backupPreset })}
+                      onChange={(e) => {
+                        const preset = e.target.value as typeof group.backupPreset;
+                        void changeGroup(group.id, { backupPreset: preset }).then(() =>
+                          onToast('Verification Preset Saved ✓', `${group.name}: preset set to "${preset}".`, 'success')
+                        );
+                      }}
                     >
                       <option value="inherit">Use profile settings</option>
                       <option value="fast">Fast · low compression</option>
@@ -458,16 +489,19 @@ export const SourcesPage: React.FC<{
                 )}
               </div>
 
-              <FileSelectionControl
-                value={{ mode: resolveSourceSelection(config.profile, group).mode, excludeDirectories: group.excludeDirectories, excludeFileNames: group.excludeFileNames }}
-                defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
-                onChange={selection => saveSelection(group.id, selection)}
-                onPreview={selection => previewSelection(group.id, selection)}
-                previewing={previewGroup === group.id}
-                disabled={liveActive || !group.enabled || boundPaths.length === 0 || Boolean(previewGroup)}
-              />
-              {previewErrors[group.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[group.id]}</p>}
-              {previews[group.id] && <BackupPreview result={previews[group.id]!} />}
+              {/* File Selection Card (matches Backup Method & Retention card styling) */}
+              <div className="bb-elevated rounded-lg p-3 space-y-2.5">
+                <FileSelectionControl
+                  value={{ mode: resolveSourceSelection(config.profile, group).mode, excludeDirectories: group.excludeDirectories, excludeFileNames: group.excludeFileNames }}
+                  defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
+                  onChange={selection => void saveSelection(group.id, selection)}
+                  onPreview={selection => previewSelection(group.id, selection)}
+                  previewing={previewGroup === group.id}
+                  disabled={liveActive || !group.enabled || boundPaths.length === 0 || Boolean(previewGroup)}
+                />
+                {previewErrors[group.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[group.id]}</p>}
+                {previews[group.id] && <BackupPreview result={previews[group.id]!} />}
+              </div>
 
               <RetentionPolicyControl
                 allowInherit
@@ -483,7 +517,15 @@ export const SourcesPage: React.FC<{
                 })()}
                 tooltip="Leave on Inherit to use each destination's retention setting, or override here (for example, set Keep last 2 on a large 25 GB Plain Copy group)."
                 value={group.retentionOverride}
-                onChange={(next) => void changeGroup(group.id, { retentionOverride: next })}
+                onChange={(next) =>
+                  void changeGroup(group.id, { retentionOverride: next }).then(() =>
+                    onToast(
+                      'Group Retention Saved ✓',
+                      `${group.name}: ${next ? formatRetentionPolicy(next) : 'Inheriting each destination policy'}.`,
+                      'success'
+                    )
+                  )
+                }
               />
 
               {/* Multi-Select Destinations */}
@@ -509,7 +551,9 @@ export const SourcesPage: React.FC<{
                         onClick={() =>
                           void changeGroup(group.id, {
                             destinationIds: config.profile.destinations.filter((d) => d.enabled).map((d) => d.id),
-                          })
+                          }).then(() =>
+                            onToast('All Enabled Destinations Selected ✓', `Pinned all enabled destinations for "${group.name}".`, 'success')
+                          )
                         }
                         className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-slate-800"
                       >
@@ -517,7 +561,11 @@ export const SourcesPage: React.FC<{
                       </button>
                       <button
                         type="button"
-                        onClick={() => void changeGroup(group.id, { destinationIds: [] })}
+                        onClick={() =>
+                          void changeGroup(group.id, { destinationIds: [] }).then(() =>
+                            onToast('Auto Destinations Enabled ✓', `"${group.name}" will target every enabled destination automatically.`, 'info')
+                          )
+                        }
                         className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
                         title="Use every enabled destination automatically"
                       >
@@ -579,7 +627,10 @@ export const SourcesPage: React.FC<{
 
               {/* Bound Local Folders */}
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-slate-300">Folders bound on {config.machine.machineName}</div>
+                <div className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
+                  <span>Folders bound on {config.machine.machineName}</span>
+                  <InfoTip text="Local directory paths are stored in machine.json so Windows (e.g. C:\Path\To\Projects) and Linux (e.g. ~/projects) stay independent while sharing the same Source Group definition via Config Sync." />
+                </div>
                 {boundPaths.length === 0 ? (
                   <div className="bb-elevated rounded p-2.5 text-[11px] font-mono text-slate-500">
                     No folders bound on this machine yet. Click &quot;Add Folder&quot; below.

@@ -160,6 +160,12 @@ function checkContent(files) {
       }
     }
 
+    // Detect private local file:// URLs accidentally pasted into docs/code
+    const fileUrlRe = /\bfile:\/\/[^\s)"'`<>]+/gi;
+    for (const match of text.matchAll(fileUrlRe)) {
+      errors.push(`Local file:// URL ("${match[0]}") detected in ${rel}`);
+    }
+
     // Detect personal email addresses (allow example.com, example.org, users.noreply.github.com, git@github.com SSH URLs)
     const emailRe = /\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g;
     for (const match of text.matchAll(emailRe)) {

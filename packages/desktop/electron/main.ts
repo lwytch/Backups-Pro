@@ -462,7 +462,7 @@ function registerIpcHandlers(): void {
 
       const snapshots = catalog.listSnapshots({ limit: 150 });
       const runs = catalog.listRuns(40);
-      const compliance = catalog.evaluate321Compliance();
+      const compliance = catalog.evaluate321ComplianceForProfile(config.profile.sourceGroups);
 
       return {
         config,

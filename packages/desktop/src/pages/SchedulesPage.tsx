@@ -7,6 +7,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Settings,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -17,7 +18,6 @@ import type {
   BackupRunRecord,
   ExternalScheduleInfo,
   LiveRunState,
-  NotificationSettings,
   ScheduleBackupStrategy,
   ScheduleConfig,
 } from '@backup-bridge/core';
@@ -36,14 +36,6 @@ const btn = 'rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium 
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const localTime = (v?: string) => (v ? new Date(v).toLocaleString() : '—');
-const alertLabels = {
-  toastOnStart: 'Job started',
-  toastOnSuccess: 'Job completed',
-  toastOnWarning: 'Warning',
-  toastOnFailure: 'Failure or interruption',
-  desktopNoteOnFailure: 'Write failure note to Desktop',
-  desktopNoteOnWarning: 'Write warning note to Desktop',
-} as const;
 
 function strategyLabel(strategy?: ScheduleBackupStrategy): string {
   switch (strategy) {
@@ -63,24 +55,25 @@ export function SchedulesPage({
   externalSchedules,
   liveState,
   runs,
-  onSaveConfig,
   onRefresh,
+  onNavigate,
   onOpenLogs,
+  onToast,
 }: {
   config: AppConfig;
   externalSchedules: ExternalScheduleInfo[];
   liveState: LiveRunState;
   runs: BackupRunRecord[];
-  onSaveConfig: (next: AppConfig) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onNavigate?: (tab: string) => void;
   onOpenLogs?: () => void;
+  onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
 }) {
   const [jobs, setJobs] = useState(config.profile.schedules);
   const [tasks, setTasks] = useState(externalSchedules);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [startup, setStartup] = useState<boolean | null>(null);
   const [inspected, setInspected] = useState(false);
   const [previewJob, setPreviewJob] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Record<string, BackupExecutionResult>>({});
@@ -110,10 +103,6 @@ export function SchedulesPage({
 
   useEffect(() => {
     void inspect();
-    void bridge
-      .startup()
-      .then(setStartup)
-      .catch((e) => setError(String(e)));
     const timer = setInterval(() => void inspect(), 60000);
     return () => clearInterval(timer);
   }, []);
@@ -149,7 +138,7 @@ export function SchedulesPage({
     }
   };
 
-  const add = () =>
+  const add = () => {
     setJobs((prev) => [
       ...prev,
       {
@@ -171,6 +160,8 @@ export function SchedulesPage({
         maxRuntimeHours: 6,
       },
     ]);
+    onToast?.('Draft Job Added', 'Configure the schedule below, then click "Save & apply changes to OS".', 'info');
+  };
 
   const action = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -179,7 +170,9 @@ export function SchedulesPage({
     try {
       await work();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      onToast?.('Automatic Job Error', msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -191,18 +184,9 @@ export function SchedulesPage({
       setJobs(result.schedules);
       await onRefresh();
       await inspect();
-      setMessage(
-        `Saved & applied to ${result.engine} (${result.synced.length} active silent background job${result.synced.length === 1 ? '' : 's'}).`
-      );
-    });
-
-  const alertChange = (key: keyof NotificationSettings, checked: boolean) =>
-    action(async () => {
-      await onSaveConfig({
-        ...config,
-        profile: { ...config.profile, notifications: { ...config.profile.notifications, [key]: checked } },
-      });
-      setMessage(`Notification setting "${alertLabels[key as keyof typeof alertLabels] ?? key}" ${checked ? 'enabled' : 'disabled'}.`);
+      const summary = `Saved & applied to ${result.engine} (${result.synced.length} active silent background job${result.synced.length === 1 ? '' : 's'}).`;
+      setMessage(summary);
+      onToast?.('Automatic Jobs Applied ✓', summary, 'success');
     });
 
   const resolveGroupDestinationsLabel = (destIds: string[]): string => {
@@ -219,7 +203,7 @@ export function SchedulesPage({
         <div>
           <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
             <CalendarClock className="h-5 w-5 text-bb-info" />
-            Automatic Jobs &amp; Notifications
+            Automatic Jobs
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             {windows
@@ -397,7 +381,10 @@ export function SchedulesPage({
                   />
                   <button
                     type="button"
-                    onClick={() => setJobs((prev) => prev.filter((s) => s.id !== job.id))}
+                    onClick={() => {
+                      setJobs((prev) => prev.filter((s) => s.id !== job.id));
+                      onToast?.('Job Marked for Removal', `Removed "${job.name}" from draft. Click "Save & apply changes to OS" to unregister it.`, 'warning');
+                    }}
                     className="p-1.5 rounded text-slate-500 hover:text-bb-danger hover:bg-rose-500/10"
                     title="Remove this automatic job"
                   >
@@ -581,35 +568,11 @@ export function SchedulesPage({
               </div>
 
               {/* Section 2: Source Groups Included */}
-              <div className="bb-elevated rounded-lg p-3.5 space-y-3">
-                <FileSelectionControl
-                  allowInherit
-                  value={{ mode: job.fileSelectionOverride ?? 'inherit', excludeDirectories: job.excludeDirectoriesOverride ?? [], excludeFileNames: job.excludeFileNamesOverride ?? [] }}
-                  defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
-                  onChange={selection => edit(job.id, selectionPatch(selection))}
-                  onPreview={selection => previewSelection(job, selection)}
-                  previewing={previewJob === job.id}
-                  disabled={liveState.active || busy}
-                />
-                <p className="text-xs text-slate-400">Preview uses this job's current method, strategy for today, groups, file selection and destinations. Save &amp; apply jobs to activate changes.</p>
-                {previewErrors[job.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[job.id]}</p>}
-                {previews[job.id] && <BackupPreview result={previews[job.id]!} />}
-              </div>
-
-              <RetentionPolicyControl
-                allowInherit
-                label="Retention limit for this job"
-                inheritLabel="Use group / destination retention policy (Inherit)"
-                tooltip="Controls how many backups are kept when this automatic job runs. Precedence: Job override → Source Group override → Destination policy."
-                value={job.retentionOverride}
-                disabled={busy}
-                onChange={(next) => edit(job.id, { retentionOverride: next })}
-              />
-
               <div className="space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                    2. Source Groups Included ({job.sourceGroupIds.length === 0 ? 'All enabled groups' : `${job.sourceGroupIds.length} selected`})
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
+                    <span>2. Source Groups Included ({job.sourceGroupIds.length === 0 ? 'All enabled groups' : `${job.sourceGroupIds.length} selected`})</span>
+                    <InfoTip text="Choose which Source Groups this automatic job backs up. Leave unchecked/all-enabled to include every active Source Group automatically." />
                   </span>
                   {job.sourceGroupIds.length > 0 && (
                     <button
@@ -734,6 +697,37 @@ export function SchedulesPage({
                 )}
               </div>
 
+              {/* Section 3: File Selection Override */}
+              <div className="bb-elevated rounded-lg p-3.5 space-y-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
+                  <span>3. File Selection Override</span>
+                  <InfoTip text="Leave on Inherit to use each Source Group's file selection, or override exclusions specifically for this automatic job." />
+                </div>
+                <FileSelectionControl
+                  allowInherit
+                  value={{ mode: job.fileSelectionOverride ?? 'inherit', excludeDirectories: job.excludeDirectoriesOverride ?? [], excludeFileNames: job.excludeFileNamesOverride ?? [] }}
+                  defaults={{ directories: config.profile.defaultExcludeDirectories, filenames: config.profile.defaultExcludeFileNames }}
+                  onChange={selection => edit(job.id, selectionPatch(selection))}
+                  onPreview={selection => previewSelection(job, selection)}
+                  previewing={previewJob === job.id}
+                  disabled={liveState.active || busy}
+                />
+                <p className="text-xs text-slate-400">Preview uses this job&apos;s current method, strategy for today, groups, file selection and destinations. Save &amp; apply jobs to activate changes.</p>
+                {previewErrors[job.id] && <p role="alert" className="text-xs text-bb-danger">{previewErrors[job.id]}</p>}
+                {previews[job.id] && <BackupPreview result={previews[job.id]!} />}
+              </div>
+
+              {/* Section 4: Retention Limit Override */}
+              <RetentionPolicyControl
+                allowInherit
+                label="4. Retention Limit Override"
+                inheritLabel="Use group / destination retention policy (Inherit)"
+                tooltip="Controls how many backups are kept when this automatic job runs. Precedence: Job override → Source Group override → Destination policy."
+                value={job.retentionOverride}
+                disabled={busy}
+                onChange={(next) => edit(job.id, { retentionOverride: next })}
+              />
+
               {/* Section 3: Catch-up Options, OS Verification & Action Footer */}
               <div className="pt-3 border-t border-slate-800/80 space-y-3">
                 <div className="flex flex-wrap gap-4 text-xs">
@@ -802,7 +796,9 @@ export function SchedulesPage({
                     onClick={() =>
                       void action(async () => {
                         await bridge.testSchedule(job.id);
-                        setMessage('Run requested from the operating system — watch the Top Bar or Logs to trace it live.');
+                        const note = 'Run requested from the operating system — watch the Top Bar or Logs to trace it live.';
+                        setMessage(note);
+                        onToast?.('OS Task Triggered ✓', note, 'info');
                         await inspect();
                       })
                     }
@@ -817,7 +813,7 @@ export function SchedulesPage({
         })}
       </div>
 
-      {/* Bottom 2-Column Row: OS Registrations + Notifications & Tray Startup */}
+      {/* Bottom 2-Column Row: OS Registrations + Setup Policy Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bb-card p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -825,7 +821,14 @@ export function SchedulesPage({
               <h2 className="text-sm font-semibold">Operating System Registrations</h2>
               <InfoTip text="Live readout straight from Windows Task Scheduler or Linux systemd/cron. Any mismatch between your saved settings and what the OS actually has registered is flagged here." />
             </div>
-            <button className={btn} onClick={() => void inspect()}>
+            <button
+              className={btn}
+              onClick={() =>
+                void inspect().then(() =>
+                  onToast?.('OS Tasks Inspected', 'Refreshed live OS scheduler status.', 'info')
+                )
+              }
+            >
               <RefreshCw className="h-3 w-3" />
               Refresh
             </button>
@@ -856,6 +859,7 @@ export function SchedulesPage({
                 void action(async () => {
                   await bridge.removeLegacySchedules();
                   await inspect();
+                  onToast?.('Legacy Schedule Removed ✓', 'Old scheduled task removed from OS scheduler.', 'success');
                 })
               }
             >
@@ -864,68 +868,45 @@ export function SchedulesPage({
           )}
         </div>
 
-        <div className="space-y-4">
-          <div className="bb-card p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold">Job Notifications ({windows ? 'Windows' : 'Linux'} OS Popups)</h2>
-                <p className="text-[11px] text-slate-400">
-                  Saves immediately when toggled. Appears even when minimized to the system tray.
-                </p>
+        <div className="bb-card p-4 space-y-3 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Settings className="h-4 w-4 text-bb-info" />
+                <h2 className="text-sm font-semibold">Notifications, Tray Startup &amp; Safety Defaults</h2>
               </div>
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => {
-                    await bridge.testToast();
-                    setMessage('Sent test OS notification.');
-                  })
-                }
-              >
-                Send test popup
-              </button>
+              <StatusBadge label="IN SETUP" tone="sky" dot={false} />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              {(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map((key) => (
-                <label key={key} className="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    disabled={busy}
-                    checked={Boolean(config.profile.notifications[key])}
-                    onChange={(e) => void alertChange(key, e.target.checked)}
-                  />
-                  <span>{alertLabels[key]}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="bb-card p-4 space-y-1.5">
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium">
-              <input
-                type="checkbox"
-                disabled={busy || startup === null}
-                checked={startup ?? false}
-                onChange={(e) => {
-                  const enabled = e.target.checked;
-                  void action(async () => {
-                    const verified = await bridge.startup(enabled);
-                    setStartup(verified);
-                    setMessage(
-                      verified
-                        ? `Enabled: Backup Bridge will start minimized in the tray when you sign in to ${windows ? 'Windows' : 'Linux'}.`
-                        : 'Disabled tray auto-start on sign-in.'
-                    );
-                  });
-                }}
-              />
-              <span>Start Backup Bridge in the tray when I sign in to {windows ? 'Windows' : 'Linux'}</span>
-            </label>
-            <p className="text-[11px] text-slate-400">
-              Status: <span className="font-mono text-slate-300">{startup === null ? 'Checking OS login item…' : startup ? 'Active in OS startup' : 'Off'}</span> — independent of background scheduled jobs.
+            <p className="text-xs text-slate-400 leading-relaxed">
+              OS popup alerts, sign-in tray startup, staging folder, and global verification/live-change policies are managed centrally in{' '}
+              <strong>Setup</strong> and inherited automatically by every scheduled job.
             </p>
+            <div className="bb-elevated rounded-lg p-3 space-y-1.5 text-xs font-mono">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Verification default</span>
+                <span className="text-slate-200">{config.profile.verificationMode}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Live-changed files</span>
+                <span className="text-slate-200">{config.profile.liveChangePolicy ?? 'ask-approval'}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Active OS alerts</span>
+                <span className="text-bb-info">
+                  {Object.values(config.profile.notifications).filter(Boolean).length} / 6 enabled
+                </span>
+              </div>
+            </div>
           </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('setup')}
+              className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 text-xs font-mono text-bb-info self-start"
+            >
+              Configure Alerts, Tray &amp; Safety in Setup →
+            </button>
+          )}
         </div>
       </div>
     </div>

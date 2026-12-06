@@ -60,6 +60,13 @@ export const DashboardPage: React.FC<{
     try {
       const items = await window.backupBridge.inspectStaging(true);
       setMeasuredStaging(items);
+      onToast?.(
+        'Staging Scan Complete',
+        items.length === 0
+          ? 'Staging folder and connected drives have zero leftover temporary folders.'
+          : `Measured ${items.length} staging/resume item(s).`,
+        'info'
+      );
     } catch (err) {
       onToast?.('Staging Inspection Failed', err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -72,6 +79,7 @@ export const DashboardPage: React.FC<{
     setStagingBusy(true);
     try {
       await window.backupBridge.clearStaging(item.path);
+      onToast?.('Staging Item Cleared ✓', `Removed ${item.label}.`, 'success');
       onRefresh();
     } catch (err) {
       onToast?.('Could Not Clear Staging', err instanceof Error ? err.message : String(err), 'error');
@@ -84,7 +92,12 @@ export const DashboardPage: React.FC<{
     if (!window.backupBridge) return;
     setStagingBusy(true);
     try {
-      await window.backupBridge.clearAllStaging();
+      const res = await window.backupBridge.clearAllStaging();
+      onToast?.(
+        'Staging Cleared ✓',
+        `Cleared ${res.cleared} temporary staging item(s)${res.errors.length ? ` (${res.errors.length} error(s))` : ''}.`,
+        res.errors.length ? 'warning' : 'success'
+      );
       onRefresh();
     } catch (err) {
       onToast?.('Could Not Clear Staging', err instanceof Error ? err.message : String(err), 'error');
@@ -126,6 +139,8 @@ export const DashboardPage: React.FC<{
   const activeSnapshots = snapshots.filter((s) =>
     s.copies.some((c) => c.status === 'synced' || c.status === 'offline-pending' || c.status === 'queued-outbox')
   );
+  const removedOnlyCount = snapshots.length - activeSnapshots.length;
+  const totalLiveArchiveBytes = activeSnapshots.reduce((sum, s) => sum + (s.archiveBytes || s.totalBytes || 0), 0);
   const latest = activeSnapshots[0];
   const fullSnapshotsCount = activeSnapshots.filter((s) => (s.backupMode ?? 'full') === 'full').length;
   const diffSnapshotsCount = activeSnapshots.filter((s) => s.backupMode === 'differential').length;
@@ -133,6 +148,9 @@ export const DashboardPage: React.FC<{
   const diffsSinceLatestFull = latestFull
     ? activeSnapshots.filter((s) => s.backupMode === 'differential' && s.baseSnapshotId === latestFull.id).length
     : 0;
+  const groupComplianceList = compliance.groups ?? [];
+  const enabledGroupCount = compliance.totalEnabledGroups ?? config.profile.sourceGroups.filter((g) => g.enabled).length;
+  const compliantGroupCount = compliance.compliantGroupCount ?? (compliance.compliant ? enabledGroupCount : 0);
   const hasLegacyTask = externalSchedules.some((s) => s.isLegacyTask);
   const attentionTasks = externalSchedules.filter((s) => s.isManagedByBackupBridge && !s.healthy && !s.isLegacyTask);
   const lowStaging = freeStagingBytes !== null && freeStagingBytes < 25 * 1024 * 1024 * 1024;
@@ -208,7 +226,11 @@ export const DashboardPage: React.FC<{
 
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={onRefresh}
+              onClick={() => {
+                onRefresh();
+                onToast?.('Dashboard Refreshed', 'Reloaded live catalog, attached drives, fleet status, and schedules.', 'info');
+              }}
+              title="Reload catalog, drive status, OS schedules, and multi-machine fleet status"
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 flex items-center gap-1.5"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -217,6 +239,7 @@ export const DashboardPage: React.FC<{
             <button
               onClick={onDryRun}
               disabled={liveState.active}
+              title="Simulate a backup without writing any files — previews file counts, exclusions, Git health, and destinations"
               className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-800/80 disabled:opacity-50 flex items-center gap-1.5"
             >
               <TestTube2 className="h-3.5 w-3.5 text-bb-info" />
@@ -234,6 +257,7 @@ export const DashboardPage: React.FC<{
             <button
               onClick={() => onRunBackup(false)}
               disabled={liveState.active || missingKey}
+              title="Run all enabled Source Groups now using each group's configured method, mode, and destinations"
               className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3.5 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-sky-500/20"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -267,10 +291,10 @@ export const DashboardPage: React.FC<{
                 <div className="text-slate-400 mt-0.5">Set your offline master passphrase before creating encrypted backups.</div>
               </div>
               <button
-                onClick={() => onNavigate('settings')}
+                onClick={() => onNavigate('setup')}
                 className="rounded border border-rose-500/40 px-2.5 py-1 text-xs font-mono text-bb-danger hover:bg-rose-500/15"
               >
-                Configure
+                Open Setup
               </button>
             </div>
           )}
@@ -301,7 +325,7 @@ export const DashboardPage: React.FC<{
                 <div className="text-slate-400 mt-0.5 font-mono truncate max-w-md">{data.dirs.stagingDir}</div>
               </div>
               <button
-                onClick={() => onNavigate('settings')}
+                onClick={() => onNavigate('setup')}
                 className="rounded border border-amber-500/40 px-2.5 py-1 text-xs font-mono text-bb-warning hover:bg-amber-500/15"
               >
                 Change Staging
@@ -358,22 +382,27 @@ export const DashboardPage: React.FC<{
         </div>
       )}
 
-      {/* KPI Row: 3-2-1 Rule + Full & Differential Chain + OS Schedules + Staging & Policy */}
+      {/* KPI Row: 3-2-1 Rule (Multi-Group) + Live Snapshots & Volume + OS Schedules + Staging & Policy */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="inline-flex items-center gap-1">
               3-2-1 Backup Rule
-              <InfoTip text="Best-practice resilience: 3 copies of data (original + 2 backups), across 2 different media types (e.g. external USB + cloud), with at least 1 offsite copy." align="left" />
+              <InfoTip
+                text="Evaluated independently for every enabled Source Group: 3+ total copies (live source + 2 verified destinations), across 2+ distinct media types (e.g. local + external USB + cloud), with at least 1 offsite copy. Overall PASS requires every enabled group to pass."
+                align="left"
+              />
             </span>
             <StatusBadge
-              label={compliance.compliant ? 'PASS' : 'PARTIAL'}
-              tone={compliance.compliant ? 'emerald' : 'amber'}
+              label={enabledGroupCount === 0 ? 'NO GROUPS' : compliance.compliant ? 'ALL PASS' : 'PARTIAL'}
+              tone={enabledGroupCount === 0 ? 'slate' : compliance.compliant ? 'emerald' : 'amber'}
               tooltip={compliance.details}
             />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">
-            {compliance.totalCopies} Copies · {compliance.mediaTypes.length} Media
+            {enabledGroupCount > 1
+              ? `${compliantGroupCount}/${enabledGroupCount} Groups`
+              : `${compliance.totalCopies} Copies · ${compliance.mediaTypes.length} Media`}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">{compliance.details}</div>
         </div>
@@ -381,8 +410,8 @@ export const DashboardPage: React.FC<{
         <div className="bb-card p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="inline-flex items-center gap-1">
-              Snapshots (Full &amp; Diff)
-              <InfoTip text="Shows total Full baseline snapshots vs Differential snapshots. Differentials depend on their Base Full (protected automatically from retention pruning and auto-merged on restore)." />
+              Live Backups &amp; Size
+              <InfoTip text="Counts live snapshots that still exist on at least one destination (excluding pruned/removed records). Differentials automatically protect their Base Full from retention pruning." />
             </span>
             <CheckCircle2 className="h-4 w-4 text-bb-success" />
           </div>
@@ -391,8 +420,16 @@ export const DashboardPage: React.FC<{
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
             {latestFull
-              ? `Base Full ${formatTimeAgo(latestFull.createdAt)}${diffsSinceLatestFull > 0 ? ` · ${diffsSinceLatestFull} diff since` : ''}`
-              : 'No Base Full snapshot yet'}
+              ? `${formatBytesUi(totalLiveArchiveBytes)} stored · Base Full ${formatTimeAgo(latestFull.createdAt)}${diffsSinceLatestFull > 0 ? ` (+${diffsSinceLatestFull} diff)` : ''}`
+              : 'No Base Full snapshot recorded yet'}
+            {removedOnlyCount > 0 && (
+              <button
+                onClick={() => onNavigate('backups')}
+                className="ml-1.5 text-bb-info hover:underline font-mono"
+              >
+                ({removedOnlyCount} removed)
+              </button>
+            )}
           </div>
         </div>
 
@@ -415,10 +452,15 @@ export const DashboardPage: React.FC<{
           <div className="mt-2 text-xl font-mono font-semibold">
             {externalSchedules.filter((s) => s.isManagedByBackupBridge && s.enabled).length} Active
           </div>
-          <div className="mt-1 text-[11px] text-slate-400 truncate font-mono">
-            {externalSchedules[0]?.nextRunAt
-              ? `Next: ${externalSchedules[0].nextRunAt.slice(0, 16).replace('T', ' ')}`
-              : `${config.profile.schedules.filter((s) => s.enabled).length} configured (sync OS task)`}
+          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+            <span className="truncate">
+              {externalSchedules[0]?.nextRunAt
+                ? `Next: ${externalSchedules[0].nextRunAt.slice(0, 16).replace('T', ' ')}`
+                : `${config.profile.schedules.filter((s) => s.enabled).length} configured`}
+            </span>
+            <button onClick={() => onNavigate('schedules')} className="text-bb-info hover:underline shrink-0">
+              Jobs →
+            </button>
           </div>
         </div>
 
@@ -426,16 +468,123 @@ export const DashboardPage: React.FC<{
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="inline-flex items-center gap-1">
               Staging &amp; Policy
-              <InfoTip text="Temporary space available for packing and thorough restore verification, plus your active verification depth and live-changed file policy." align="right" />
+              <InfoTip text="Temporary space available for packing and thorough restore verification, plus your active profile safety defaults from Setup." align="right" />
             </span>
             <HardDrive className="h-4 w-4 text-bb-accent" />
           </div>
           <div className="mt-2 text-xl font-mono font-semibold">{formatBytesUi(freeStagingBytes)}</div>
-          <div className="mt-1 text-[11px] text-slate-400 font-mono">
-            {config.profile.verificationMode} · live: {config.profile.liveChangePolicy ?? 'ask-approval'}
+          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+            <span className="truncate">
+              {config.profile.verificationMode} · {config.profile.liveChangePolicy ?? 'ask-approval'}
+            </span>
+            <button onClick={() => onNavigate('setup')} className="text-bb-info hover:underline shrink-0">
+              Setup →
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Per-Group 3-2-1 & Backup Coverage Matrix */}
+      {groupComplianceList.length > 0 && (
+        <div className="bb-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold flex items-center gap-1.5">
+                <span>Source Group Protection &amp; 3-2-1 Breakdown</span>
+                <InfoTip text="Shows how each Source Group independently satisfies the 3-2-1 backup rule (3 copies, 2+ media types, 1+ offsite copy). If you run multiple backup jobs or groups, every group's health is tracked here." />
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Per-group snapshot freshness, backup method, copy count, media diversity, and offsite coverage across all {groupComplianceList.length} configured group(s)
+              </p>
+            </div>
+            <button
+              onClick={() => onNavigate('sources')}
+              className="text-xs font-mono text-bb-info hover:underline"
+            >
+              Manage Groups →
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {groupComplianceList.map((g) => (
+              <div key={g.sourceGroupId} className="bb-elevated rounded-lg p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`text-xs font-semibold truncate ${g.enabled ? 'text-slate-100' : 'line-through text-slate-500'}`}>
+                      {g.sourceGroupName}
+                    </span>
+                    {g.latestBackupMode && (
+                      <StatusBadge
+                        label={g.latestBackupMode === 'differential' ? 'DIFF' : 'FULL'}
+                        tone={g.latestBackupMode === 'differential' ? 'violet' : 'slate'}
+                        dot={false}
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <StatusBadge
+                      label={!g.enabled ? 'PAUSED' : g.compliant ? '3-2-1 PASS' : 'NEEDS ATTENTION'}
+                      tone={!g.enabled ? 'slate' : g.compliant ? 'emerald' : 'amber'}
+                      tooltip={g.details}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  <span
+                    className={`rounded px-1.5 py-0.5 border ${
+                      g.totalCopies >= 3
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-bb-success'
+                        : 'border-amber-500/35 bg-amber-500/10 text-bb-warning'
+                    }`}
+                    title="3-2-1 requires at least 3 total copies: your live folder + 2 verified backup destinations."
+                  >
+                    Copies: {g.totalCopies}/3
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 border ${
+                      g.mediaTypes.length >= 2
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-bb-success'
+                        : 'border-amber-500/35 bg-amber-500/10 text-bb-warning'
+                    }`}
+                    title={`Distinct storage media: ${g.mediaTypes.join(', ')}`}
+                  >
+                    Media: {g.mediaTypes.length}/2 ({g.mediaTypes.join(', ')})
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 border ${
+                      g.hasOffsiteCopy
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-bb-success'
+                        : 'border-amber-500/35 bg-amber-500/10 text-bb-warning'
+                    }`}
+                    title="Offsite means at least one synced copy resides on a cloud sync destination (OneDrive, Google Drive, Dropbox, iCloud, or NordLocker)."
+                  >
+                    Offsite: {g.hasOffsiteCopy ? 'Yes' : 'No'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span className="truncate font-mono">
+                    {g.latestSnapshotAt
+                      ? `Last ${formatTimeAgo(g.latestSnapshotAt)}${g.latestFormat ? ` · ${formatBackupMethod(g.latestFormat)}` : ''}${g.latestFileCount !== undefined ? ` · ${g.latestFileCount.toLocaleString()} files` : ''}`
+                      : 'No verified backup yet for this group'}
+                  </span>
+                  {g.enabled && (
+                    <button
+                      disabled={liveState.active || missingKey}
+                      onClick={() => onRunBackup({ sourceGroupIds: [g.sourceGroupId] })}
+                      className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2 py-0.5 text-[10px] font-mono text-bb-info shrink-0"
+                      title={`Run a backup for "${g.sourceGroupName}" right now`}
+                    >
+                      Back Up Group
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Pending Verification Approvals (Live-Changed Files During Backup) */}
       {pendingApprovals.length > 0 && (
@@ -451,10 +600,10 @@ export const DashboardPage: React.FC<{
               </p>
             </div>
             <button
-              onClick={() => onNavigate('settings')}
+              onClick={() => onNavigate('setup')}
               className="text-[11px] font-mono text-bb-info hover:text-bb-info"
             >
-              Change Policy →
+              Change Policy in Setup →
             </button>
           </div>
           <div className="space-y-2.5">
@@ -534,7 +683,14 @@ export const DashboardPage: React.FC<{
             </div>
             <button
               onClick={async () => {
-                await window.backupBridge?.resumePendingDelivery();
+                const res = await window.backupBridge?.resumePendingDelivery();
+                if (res) {
+                  onToast?.(
+                    'Pending Deliveries Resumed ✓',
+                    `Resumed ${res.resumed} delivery checkpoint(s). Remaining: ${res.remaining}.`,
+                    res.warnings.length ? 'warning' : 'success'
+                  );
+                }
                 onRefresh();
               }}
               className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3 py-1.5 text-xs"
@@ -552,7 +708,14 @@ export const DashboardPage: React.FC<{
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={async () => {
-                      await window.backupBridge?.resumePendingDelivery(cp.id);
+                      const res = await window.backupBridge?.resumePendingDelivery(cp.id);
+                      if (res) {
+                        onToast?.(
+                          'Pending Delivery Resumed ✓',
+                          `Delivered "${cp.sourceGroupName}". Remaining: ${res.remaining}.`,
+                          res.warnings.length ? 'warning' : 'success'
+                        );
+                      }
                       onRefresh();
                     }}
                     className="rounded border border-sky-500/40 px-2 py-0.5 text-[11px] text-bb-info hover:bg-sky-500/15"
@@ -562,6 +725,7 @@ export const DashboardPage: React.FC<{
                   <button
                     onClick={async () => {
                       await window.backupBridge?.discardPendingDelivery(cp.id);
+                      onToast?.('Pending Delivery Discarded', `Removed checkpoint for "${cp.sourceGroupName}".`, 'info');
                       onRefresh();
                     }}
                     className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400 hover:text-bb-danger"
@@ -683,9 +847,12 @@ export const DashboardPage: React.FC<{
         <div className="bb-card p-4">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h2 className="text-sm font-semibold">Multi-Machine Fleet Status</h2>
+              <h2 className="text-sm font-semibold flex items-center gap-1.5">
+                <span>Multi-Machine Fleet Status</span>
+                <InfoTip text="Shows backup freshness and scheduled-job health for every Windows & Linux computer linked via Channel A (shared drives) or Channel B (Private Config Git Repo)." />
+              </h2>
               <p className="text-[11px] text-slate-400">
-                Backup &amp; scheduled job status across all your Windows and Linux machines via shared drives and Private Config Git Repo
+                Backup &amp; scheduled job status across all your Windows and Linux machines via shared drives and Config Sync
               </p>
             </div>
             <StatusBadge label={`${fleet.length} machine(s)`} tone="sky" dot={false} />
@@ -755,7 +922,10 @@ export const DashboardPage: React.FC<{
         <div className="bb-card p-4">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h2 className="text-sm font-semibold">Destinations & External Drives</h2>
+              <h2 className="text-sm font-semibold flex items-center gap-1.5">
+                <span>Destinations &amp; External Drives</span>
+                <InfoTip text="Every configured cloud sync destination and anchored USB hard drive. External drives stay listed with their last-seen timestamp even when detached." />
+              </h2>
               <p className="text-[11px] text-slate-400">
                 Cloud drives and registered external hard drives (visible even when detached)
               </p>

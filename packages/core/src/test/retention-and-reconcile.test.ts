@@ -17,6 +17,8 @@ import {
   selectSnapshotsToPrune,
   validateRetentionPolicy,
   type SnapshotFileEntry,
+  type SnapshotRecord,
+  type SourceGroupConfig,
 } from '../index.js';
 
 function snapshotEnv(keys: string[]): Array<string | undefined> {
@@ -271,6 +273,153 @@ test('plain-copy backups enforce retention automatically, update catalog to prun
     }
   } finally {
     restoreEnv(keys, prev);
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('evaluate321ComplianceForProfile evaluates every enabled source group independently', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-321-groups-'));
+  try {
+    const catalog = new BackupCatalog(path.join(tmp, 'catalog.db'));
+    try {
+      const mkGroup = (id: string, name: string, enabled = true): SourceGroupConfig => ({
+        id,
+        name,
+        enabled,
+        format: 'tar-zst-bbx',
+        backupMode: 'full',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: [],
+      });
+
+      const mkSnap = (id: string, groupId: string, groupName: string, copies: SnapshotRecord['copies']): SnapshotRecord => ({
+        id,
+        runId: `run-${id}`,
+        createdAt: new Date().toISOString(),
+        machineId: 'machine-1',
+        machineName: 'DEV-WORKSTATION',
+        os: 'linux',
+        originVolumeId: 'vol-root',
+        originPaths: ['/home/dev/projects'],
+        sourceGroupId: groupId,
+        sourceGroupName: groupName,
+        format: 'tar-zst-bbx',
+        backupMode: 'full',
+        encryption: 'scrypt-aes-256-gcm',
+        keyId: 'deadbeef',
+        archiveFile: `${id}.tar.zst.bbx`,
+        splitParts: [`${id}.tar.zst.bbx`],
+        archiveBytes: 2048,
+        archiveSha256: 'a'.repeat(64),
+        contentSha256: 'b'.repeat(64),
+        fileCount: 42,
+        directoryCount: 3,
+        symlinkCount: 0,
+        totalBytes: 4096,
+        gitRepoCount: 1,
+        gitFsck: 'passed',
+        verification: 'passed-full',
+        status: 'success',
+        copies,
+      });
+
+      // Group A has USB + OneDrive -> 3 copies, 3 media types, offsite = PASS
+      catalog.insertSnapshot(
+        mkSnap('snap-a', 'grp-a', 'Git Projects', [
+          {
+            id: 'copy-a-usb',
+            snapshotId: 'snap-a',
+            destinationId: 'usb-1',
+            destinationName: 'USB Drive',
+            destinationType: 'external-drive',
+            relativePath: 'DEV-WORKSTATION/Git-Projects/snap-a.tar.zst.bbx',
+            status: 'synced',
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            id: 'copy-a-cloud',
+            snapshotId: 'snap-a',
+            destinationId: 'cloud-1',
+            destinationName: 'OneDrive',
+            destinationType: 'onedrive-personal',
+            relativePath: 'DEV-WORKSTATION/Git-Projects/snap-a.tar.zst.bbx',
+            status: 'synced',
+            updatedAt: new Date().toISOString(),
+          },
+        ])
+      );
+
+      // Group B has only USB -> 2 copies, no offsite = PARTIAL
+      catalog.insertSnapshot(
+        mkSnap('snap-b', 'grp-b', 'Documents', [
+          {
+            id: 'copy-b-usb',
+            snapshotId: 'snap-b',
+            destinationId: 'usb-1',
+            destinationName: 'USB Drive',
+            destinationType: 'external-drive',
+            relativePath: 'DEV-WORKSTATION/Documents/snap-b.tar.zst.bbx',
+            status: 'synced',
+            updatedAt: new Date().toISOString(),
+          },
+        ])
+      );
+
+      const groups = [
+        mkGroup('grp-a', 'Git Projects', true),
+        mkGroup('grp-b', 'Documents', true),
+        mkGroup('grp-paused', 'Archived Scratch', false),
+      ];
+
+      const partial = catalog.evaluate321ComplianceForProfile(groups);
+      assert.equal(partial.compliant, false);
+      assert.equal(partial.compliantGroupCount, 1);
+      assert.equal(partial.totalEnabledGroups, 2);
+      assert.equal(partial.totalCopies, 2);
+      assert.equal(partial.hasOffsiteCopy, false);
+      assert.equal(partial.groups?.length, 3);
+      assert.equal(partial.groups?.find((g) => g.sourceGroupId === 'grp-a')?.compliant, true);
+      assert.equal(partial.groups?.find((g) => g.sourceGroupId === 'grp-b')?.compliant, false);
+      assert.equal(partial.groups?.find((g) => g.sourceGroupId === 'grp-paused')?.enabled, false);
+
+      // Now add a cloud copy to Group B -> both enabled groups PASS (paused group with 0 backups does not block PASS)
+      catalog.insertSnapshot(
+        mkSnap('snap-b2', 'grp-b', 'Documents', [
+          {
+            id: 'copy-b2-usb',
+            snapshotId: 'snap-b2',
+            destinationId: 'usb-1',
+            destinationName: 'USB Drive',
+            destinationType: 'external-drive',
+            relativePath: 'DEV-WORKSTATION/Documents/snap-b2.tar.zst.bbx',
+            status: 'synced',
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            id: 'copy-b2-cloud',
+            snapshotId: 'snap-b2',
+            destinationId: 'cloud-2',
+            destinationName: 'Dropbox',
+            destinationType: 'dropbox',
+            relativePath: 'DEV-WORKSTATION/Documents/snap-b2.tar.zst.bbx',
+            status: 'synced',
+            updatedAt: new Date().toISOString(),
+          },
+        ])
+      );
+
+      const passing = catalog.evaluate321ComplianceForProfile(groups);
+      assert.equal(passing.compliant, true);
+      assert.equal(passing.compliantGroupCount, 2);
+      assert.equal(passing.totalEnabledGroups, 2);
+      assert.equal(passing.totalCopies, 3);
+      assert.equal(passing.hasOffsiteCopy, true);
+    } finally {
+      catalog.close();
+    }
+  } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

@@ -542,10 +542,29 @@ export interface FleetMachineStatus {
   discoveredVia?: string;
 }
 
+export interface GroupCompliance321Summary {
+  sourceGroupId: string;
+  sourceGroupName: string;
+  enabled: boolean;
+  compliant: boolean;
+  totalCopies: number;
+  mediaTypes: string[];
+  hasOffsiteCopy: boolean;
+  latestSnapshotAt?: string;
+  latestBackupMode?: BackupMode;
+  latestFormat?: BackupFormat;
+  latestFileCount?: number;
+  latestTotalBytes?: number;
+  details: string;
+}
+
 export interface Compliance321Summary {
   compliant: boolean;
   totalCopies: number;
   mediaTypes: string[];
   hasOffsiteCopy: boolean;
   details: string;
+  compliantGroupCount?: number;
+  totalEnabledGroups?: number;
+  groups?: GroupCompliance321Summary[];
 }
