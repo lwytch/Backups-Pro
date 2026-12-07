@@ -104,13 +104,13 @@ npm start
 
 Many Linux distros (Ubuntu 22.04/24.04, Debian 12, Linux Mint) ship older Node.js 18/20 in default `apt` repos, which causes `npm ci` to fail with `EBADENGINE` (Backups Pro requires Node.js `>= 22.15.0` for built-in `node:sqlite` and Zstd).
 
-Use the included **`scripts/setup-linux.sh`** bootstrapper — it automatically checks your Node version, installs **Node.js 22 LTS per-user via `nvm` (zero `sudo` required)** if your system Node is outdated, detects your distro package manager (`apt`/`dnf`/`pacman`/`zypper`) to advise on optional desktop helpers, runs `npm ci`, `npm run setup:hooks`, `npm run build`, and installs your Linux Applications menu entry with your Node 22 `PATH` pinned:
+Use the included **`scripts/setup-linux.sh`** bootstrapper — it automatically checks your Node version, installs **Node.js 22 LTS per-user via `nvm` (zero `sudo` required)** if your system Node is outdated, detects your distro package manager (`apt`/`dnf`/`pacman`/`zypper`) to advise on optional desktop helpers, runs `npm ci`, `npm run setup:hooks`, `npm run build`, configures the **Ubuntu 24.04+ / Linux Electron sandbox** (installing a targeted `/etc/apparmor.d/backups-pro` profile that survives future `npm ci` runs, or falling back to `chrome-sandbox` `4755` on non-AppArmor hardened kernels), and installs your Linux Applications menu entry with your Node 22 `PATH` pinned:
 
 ```bash
 git clone https://github.com/<owner>/Backups-Pro.git
 cd Backups-Pro
 
-# One-command Linux setup (auto-installs Node 22 LTS via nvm if needed, builds, adds app launcher)
+# One-command Linux setup (Node 22 via nvm if needed, build, Electron sandbox, app launcher)
 bash scripts/setup-linux.sh
 
 # Optional: native GNOME/KDE keyring & desktop notification helpers
@@ -123,7 +123,7 @@ bash scripts/setup-linux.sh
 npm start
 ```
 
-> To remove the Linux Applications menu entry later, run `bash scripts/install-linux-desktop.sh --uninstall`. Enable **Start Backups Pro in the tray when I sign in to Linux** under **Setup → This Machine** to register `~/.config/autostart/backups-pro.desktop`. Headless scheduled backups run independently via `systemd --user` timers (`Persistent=true`, with your Node 22 binary directory pinned into `PATH`) or `cron`.
+> To remove the Linux Applications menu entry later, run `bash scripts/install-linux-desktop.sh --uninstall` (and optionally `bash scripts/setup-linux.sh --remove-sandbox-profile` to remove `/etc/apparmor.d/backups-pro`). If you move the checkout or re-run `npm ci` on a non-AppArmor hardened kernel, run `bash scripts/setup-linux.sh --fix-sandbox` to refresh the Electron sandbox. Enable **Start Backups Pro in the tray when I sign in to Linux** under **Setup → This Machine** to register `~/.config/autostart/backups-pro.desktop`. Headless scheduled backups run independently via `systemd --user` timers (`Persistent=true`, with your Node 22 binary directory pinned into `PATH`) or `cron`.
 
 ### Windows vs Linux Parity Matrix
 
@@ -264,7 +264,8 @@ node scripts/decrypt-bbx.mjs path/to/backup.tar.zst.bbx restored.tar.zst
 
 | Symptom | Fix |
 | :--- | :--- |
-| Linux `npm ci` fails with `EBADENGINE` (unsupported Node/npm version) | Linux distro repos often ship Node 18/20. Run `bash scripts/setup-linux.sh` — it automatically installs Node.js 22 LTS per-user via `nvm` (zero `sudo`), builds the workspace, and installs the Applications menu launcher with Node 22 pinned in `PATH`. |
+| Linux `npm ci` fails with `EBADENGINE` (unsupported Node/npm version) | Linux distro repos often ship Node 18/20. Run `bash scripts/setup-linux.sh` — it automatically installs Node.js 22 LTS per-user via `nvm` (zero `sudo`), builds the workspace, configures the Electron sandbox, and installs the Applications menu launcher with Node 22 pinned in `PATH`. |
+| Ubuntu 24.04+ / Linux fails to launch Electron (`chrome-sandbox` / `setuid_sandbox_host.cc`) | Ubuntu 23.10+/24.04+ restricts unprivileged user namespaces via AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`). Run `bash scripts/setup-linux.sh --fix-sandbox` to install a targeted `/etc/apparmor.d/backups-pro` profile (keeps Chromium's full sandbox active and survives future `npm ci` runs) or configure `chrome-sandbox` (`root:root 4755`) automatically on non-AppArmor hardened kernels. |
 | Linux software update command failed (`7zip` not found or `rclone selfupdate` permission denied) | Backups Pro auto-detects `apt` (`7zip \|\| p7zip-full`), `dnf`, `pacman`, and `zypper`, and only runs `rclone selfupdate` / `restic self-update` when the binary is user-writable. Re-open **Software & Security** and click **Check installed versions & updates** to refresh your distro commands. |
 | Backup paused with "Awaiting Live-Change Approval" | An open IDE, dev server, or GitHub Desktop modified file(s) mid-backup while 0 files were missing or corrupted. Inspect the changed file list on **Dashboard → Pending Approvals** and click **Approve, Re-verify & Publish** (finishes in seconds), or adjust the policy under **Setup → Global Backup Safety Defaults**. |
 | Automatic job shows `Ready (Attention)` in orange | Hover the badge or read the inline yellow **Why this scheduled task needs attention** box on **Automatic jobs** (common causes: unsaved schedule drift or legacy console task), then click **Save & apply jobs**. |
@@ -292,7 +293,7 @@ Backups-Pro/
 │   └── screenshots/   # Hero banner & sanitized blank-config desktop screenshots
 ├── scripts/
 │   ├── check-node-version.mjs   # Friendly Node.js >= 22.15.0 preflight check
-│   ├── setup-linux.sh           # One-command Linux bootstrapper (auto-installs Node 22 via nvm)
+│   ├── setup-linux.sh           # One-command Linux bootstrapper (Node 22 via nvm, Ubuntu/Linux Electron sandbox, app menu)
 │   ├── check-repo-hygiene.mjs   # Zero-dependency secret, PII, file:// URL & version parity gate
 │   ├── decrypt-bbx.mjs          # Standalone zero-dependency offline AEAD decryptor
 │   ├── install-start-menu.ps1   # Per-user Windows Start Menu shortcut installer
@@ -353,6 +354,10 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 <a id="release-notes"></a>
 <details>
 <summary><strong>Release Notes</strong></summary>
+
+### Unreleased
+
+- **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Setup:** Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile (keeping Chromium's full sandbox enabled and surviving future `npm ci` reinstalls) with an automatic `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels, plus clear remediation guidance in `packages/desktop/launch.mjs` if Electron fails to launch before sandbox setup.
 
 ### Release v1.1.1 (2026-12-07)
 

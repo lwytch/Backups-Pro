@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+### Fixed
+
+- **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Configuration**:
+  - Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1` / `kernel.unprivileged_userns_clone=0`) and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile for the canonical Electron binary path (preserving Chromium's native sandbox and surviving future `npm ci` reinstalls), with an automatic SUID `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels.
+  - Upgraded `packages/desktop/launch.mjs` to detect Linux user-namespace sandbox launch failures without false positives and print the exact one-command remediation (`bash scripts/setup-linux.sh --fix-sandbox` or `chrome-sandbox` permissions), and updated `scripts/install-linux-desktop.sh` to resolve canonical paths and hint cleanup on `--uninstall`.
+
 ## [v1.1.1] - 2026-12-07
 
 ### Added

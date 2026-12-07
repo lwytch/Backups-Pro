@@ -37,7 +37,7 @@ export const HelpPage: React.FC<{
         title: 'Installing, Running & Setting Up Shortcuts (Windows vs Linux)',
         category: 'Setup & OS',
         icon: <HardDrive className="h-4 w-4 text-bb-success" />,
-        keywords: 'linux windows install setup shortcut start menu desktop entry app menu systemd libsecret notify-send lsblk tray autostart prerequisites ubuntu debian fedora arch nvm ebadengine node 22',
+        keywords: 'linux windows install setup shortcut start menu desktop entry app menu systemd libsecret notify-send lsblk tray autostart prerequisites ubuntu debian fedora arch nvm ebadengine node 22 apparmor chrome-sandbox sandbox setuid fix-sandbox',
         summary: 'Side-by-side setup, full Linux feature parity, automatic Node 22 bootstrap (`setup-linux.sh`), application menu shortcuts, and tray auto-start on Windows and Linux.',
         items: [
           {
@@ -50,9 +50,9 @@ export const HelpPage: React.FC<{
             code: `npm ci\nnpm run setup:hooks\nnpm start\n.\\scripts\\install-start-menu.ps1`,
           },
           {
-            heading: 'Linux One-Command Setup (Fixes EBADENGINE / Old Distro Node) & App Menu Shortcut',
-            body: 'Linux distros often ship Node 18/20 in default apt/dnf repos, causing `npm ci` to fail with `EBADENGINE` (Backups Pro requires Node.js >= 22.15.0 for `node:sqlite` and Zstd). Run `bash scripts/setup-linux.sh` — it auto-detects `apt`/`dnf`/`pacman`/`zypper`, installs Node 22 LTS via per-user `nvm` if needed, runs `npm ci`, `npm run setup:hooks`, `npm run build`, and installs `~/.local/share/applications/backups-pro.desktop` with your Node 22 PATH pinned (`--uninstall` removes the desktop entry):',
-            code: `# Recommended one-command Linux bootstrap (handles Node 22 via nvm, build & app shortcut)\nbash scripts/setup-linux.sh\n\n# Optional native keyring & toast helpers (Debian/Ubuntu; Fedora: libsecret libnotify; Arch: libsecret libnotify)\nsudo apt install -y libsecret-tools libnotify-bin\n\n# Launch from terminal or from your Linux Applications menu\nnpm start`,
+            heading: 'Linux One-Command Setup (Node 22, Ubuntu 24.04+ Electron Sandbox & App Menu)',
+            body: 'Linux distros often ship Node 18/20 in default apt/dnf repos (causing `npm ci` to fail with `EBADENGINE`), and Ubuntu 23.10+/24.04+ restricts unprivileged user namespaces via AppArmor (`chrome-sandbox` / `setuid_sandbox_host.cc` launch errors). Run `bash scripts/setup-linux.sh` — it auto-detects `apt`/`dnf`/`pacman`/`zypper`, installs Node 22 LTS via per-user `nvm` if needed, runs `npm ci`, `npm run setup:hooks`, `npm run build`, installs a targeted `/etc/apparmor.d/backups-pro` profile that keeps Chromium’s full sandbox active and survives future `npm ci` runs (falling back to `chrome-sandbox` `root:root 4755` on non-AppArmor hardened kernels), and installs `~/.local/share/applications/backups-pro.desktop` with your Node 22 PATH pinned (`--fix-sandbox` refreshes only the sandbox; `--remove-sandbox-profile` removes the AppArmor profile):',
+            code: `# Recommended one-command Linux bootstrap (Node 22 via nvm, build, Electron sandbox & app shortcut)\nbash scripts/setup-linux.sh\n\n# Refresh only the Ubuntu/Linux Electron sandbox (e.g. after moving the repo or running npm ci on non-AppArmor kernels)\nbash scripts/setup-linux.sh --fix-sandbox\n\n# Optional native keyring & toast helpers (Debian/Ubuntu; Fedora: libsecret libnotify; Arch: libsecret libnotify)\nsudo apt install -y libsecret-tools libnotify-bin\n\n# Launch from terminal or from your Linux Applications menu\nnpm start`,
           },
           {
             heading: 'Where Each Setting Lives (Logical Tab Layout)',

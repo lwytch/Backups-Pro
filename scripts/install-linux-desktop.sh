@@ -2,8 +2,8 @@
 # Install or remove a per-user Linux desktop application menu shortcut for this built Backups Pro checkout.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd -P)"
 APP_DIR="${ROOT}/packages/desktop"
 ELECTRON_BIN="${ROOT}/node_modules/electron/dist/electron"
 ICON_PATH="${APP_DIR}/assets/backups-pro.png"
@@ -17,6 +17,10 @@ if [[ "${1:-}" == "--uninstall" || "${1:-}" == "-u" ]]; then
     update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
   fi
   echo "Removed Backups Pro desktop shortcut (${DESKTOP_FILE})."
+  if [[ -f /etc/apparmor.d/backups-pro ]]; then
+    echo "Tip: To also remove the AppArmor Electron sandbox profile, run:"
+    echo "  bash \"${ROOT}/scripts/setup-linux.sh\" --remove-sandbox-profile"
+  fi
   exit 0
 fi
 
