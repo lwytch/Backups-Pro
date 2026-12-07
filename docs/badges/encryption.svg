@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="20" viewBox="0 0 222 20" role="img" aria-label="Encryption: scrypt + AES-256-GCM">
+  <title>Encryption: scrypt + AES-256-GCM</title>
+  <linearGradient id="s" x2="0" y2="100%">
+    <stop offset="0" stop-color="#fff" stop-opacity=".12"/>
+    <stop offset="1" stop-color="#000" stop-opacity=".12"/>
+  </linearGradient>
+  <clipPath id="r">
+    <rect width="222" height="20" rx="3" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="74" height="20" fill="#334155"/>
+    <rect x="74" width="148" height="20" fill="#059669"/>
+    <rect width="222" height="20" fill="url(#s)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text aria-hidden="true" x="37" y="15" fill="#010101" fill-opacity=".3">Encryption</text>
+    <text x="37" y="14">Encryption</text>
+    <text aria-hidden="true" x="148" y="15" fill="#010101" fill-opacity=".3">scrypt + AES-256-GCM</text>
+    <text x="148" y="14">scrypt + AES-256-GCM</text>
+  </g>
+</svg>

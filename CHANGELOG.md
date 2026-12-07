@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+### Added
+
+- **Cross-Platform Custom Desktop Title Bar (Windows & Linux)**:
+  - Replaced the duplicate OS window frame and default Electron menu bar (`File | Edit | View | Window | Help`) with a unified frameless custom title bar (`packages/desktop/src/components/TitleBar.tsx`, `frame: false`, `thickFrame: true`, `Menu.setApplicationMenu(null)`).
+  - Features a single **`B`** brand header with active section indicator, draggable window region, live job trace pill, Command Palette (`Ctrl+K`), Dark/Light theme toggle with native window background sync, and synchronized Minimize, Maximize/Restore, and Close-to-tray controls across Windows and Linux (X11 & Wayland).
+
+### Fixed
+
+- **README Top Status Badges & Release Notes Anchor**:
+  - Replaced external `img.shields.io` badge URLs (which broke intermittently on GitHub due to percent-encoded path characters and Camo proxy caching) with crisp self-hosted SVG badges under `docs/badges/`, and added an explicit `<a id="release-notes"></a>` anchor so the Release badge jumps directly to Release Notes.
+
 ## [v1.1.0] - 2026-12-06
 
 ### Added

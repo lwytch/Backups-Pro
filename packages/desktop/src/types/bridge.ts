@@ -61,6 +61,13 @@ export interface UiToast {
   ts: string;
 }
 
+export interface WindowChromeState {
+  isMaximized: boolean;
+  isFullScreen: boolean;
+  isFocused: boolean;
+  platform: string;
+}
+
 export interface BackupsProApi {
   getBootstrap: () => Promise<BootstrapPayload>;
   saveConfig: (config: AppConfig) => Promise<{ ok: boolean; config?: AppConfig }>;
@@ -121,6 +128,12 @@ export interface BackupsProApi {
   listLogs: () => Promise<BootstrapPayload['recentLogs']>;
   readLogPage: (logPath: string, options?: LogPageOptions) => Promise<LogPage>;
   openPath: (targetPath: string) => Promise<void>;
+  getWindowState: () => Promise<WindowChromeState>;
+  minimizeWindow: () => Promise<void>;
+  toggleMaximizeWindow: () => Promise<boolean>;
+  closeWindow: () => Promise<void>;
+  setWindowTheme: (theme: 'dark' | 'light') => Promise<void>;
+  onWindowState: (cb: (state: WindowChromeState) => void) => () => void;
   onLiveState: (cb: (state: LiveRunState) => void) => () => void;
   onToast: (cb: (toast: { title: string; body: string; severity: string; ts: string }) => void) => () => void;
   onCatalogUpdated: (cb: () => void) => () => void;

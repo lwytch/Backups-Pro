@@ -261,15 +261,19 @@ export const HelpPage: React.FC<{
       },
       {
         id: 'interface-logs-palette',
-        title: 'Theme, Software Status, Full Log History & Command Palette',
+        title: 'Custom Title Bar, Theme, Software Status, Log History & Command Palette',
         category: 'Using the App',
         icon: <BookOpen className="h-4 w-4 text-bb-info" />,
-        keywords: 'night light dark theme software node runtime versions green disabled terminal history logs earlier command palette ctrl k keyboard',
-        summary: 'Read consistent software status, browse a complete saved log, and reach current panels and actions.',
+        keywords: 'title bar titlebar frameless window controls minimize maximize restore close tray menu bar night light dark theme software node runtime versions green disabled terminal history logs earlier command palette ctrl k keyboard',
+        summary: 'Use the unified Windows/Linux custom title bar, theme toggle, software status, full log history, and command palette.',
         items: [
           {
+            heading: 'Unified Custom Title Bar (Windows & Linux)',
+            body: 'Backups Pro uses a single frameless custom title bar on both Windows and Linux with the default Electron menu bar removed — eliminating duplicate logos and menu chrome. Drag anywhere along the top bar to move the window, double-click it (or click Maximize/Restore) to expand, click Minimize to send to the taskbar/dock, or click Close to hide Backups Pro into the system tray while background monitoring and notifications stay active. Pressing F11 toggles fullscreen, and Light/Dark theme switches synchronize the native window background cleanly.',
+          },
+          {
             heading: 'Light and Dark Appearance',
-            body: 'Use the Sun/Moon button in the header or Switch Theme in the command palette. The choice applies to navigation, panels, forms, tooltips and logs, and is saved locally for the next desktop launch.',
+            body: 'Use the Sun/Moon button in the custom title bar or Switch Theme in the command palette. The choice applies to the title bar, navigation, panels, forms, tooltips and logs, and is saved locally for the next desktop launch.',
           },
           {
             heading: 'Machine and Software Status',

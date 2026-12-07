@@ -1,16 +1,14 @@
 <p align="center"><img src="docs/screenshots/00-hero-banner.png" alt="Backups Pro — Zero-trust encrypted backups for Git repositories, local folders, cloud drives & USB storage on Windows and Linux" width="100%"></p>
 
-<div align="center">
-
-  [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0ea5e9)](#installation--shortcuts-windows-vs-linux)
-  [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.15.0-22c55e)](#requirements)
-  [![Encryption](https://img.shields.io/badge/Encryption-scrypt%20%2B%20AES--256--GCM-10b981)](#backup-formats--encryption)
-  [![Zero Native Addons](https://img.shields.io/badge/Native_C%2B%2B_Deps-None-8b5cf6)](#architecture)
-  [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
-  [![Security Policy](https://img.shields.io/badge/Security-SECURITY.md-14b8a6)](SECURITY.md)
-  [![Release](https://img.shields.io/badge/Release-v1.1.0-f59e0b)](#release-notes)
-
-</div>
+<p align="center">
+  <a href="#installation--shortcuts-windows-vs-linux"><img src="docs/badges/platform.svg" alt="Platform: Windows | Linux" height="20"></a>
+  <a href="#requirements"><img src="docs/badges/node.svg" alt="Node.js: >=22.15.0" height="20"></a>
+  <a href="#backup-formats--encryption"><img src="docs/badges/encryption.svg" alt="Encryption: scrypt + AES-256-GCM" height="20"></a>
+  <a href="#architecture"><img src="docs/badges/native-deps.svg" alt="Native C++ Deps: None" height="20"></a>
+  <a href="LICENSE"><img src="docs/badges/license.svg" alt="License: GPLv3" height="20"></a>
+  <a href="SECURITY.md"><img src="docs/badges/security.svg" alt="Security: SECURITY.md" height="20"></a>
+  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.0" height="20"></a>
+</p>
 
 **Backups Pro** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter and mount changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
 
@@ -136,6 +134,7 @@ npm start
 | **USB Drive Identity** | Volume GUID/Serial + `.backups-pro-drive.json` | `lsblk -J -b` (parent transport inheritance) + `statfs` + `.backups-pro-drive.json` |
 | **Background Scheduler** | Task Scheduler + hidden `wscript.exe` (zero console popup) | `systemd --user` timers (`Persistent=true`, `PATH`-pinned) or `crontab` |
 | **Desktop Notifications** | Native Windows Toast Popups | Native `notify-send` / Electron desktop notifications |
+| **Desktop Window Chrome** | Unified frameless custom title bar (`B` logo, drag/snap, Min/Max/Close-to-tray, zero Electron menu bar) | Unified frameless custom title bar (X11 & Wayland CSD, drag/maximize, Min/Max/Close-to-tray, zero menu bar) |
 | **App Menu Shortcut** | `.\scripts\install-start-menu.ps1` | `bash scripts/install-linux-desktop.sh` |
 | **Tray Sign-In Auto-Start** | `HKCU\...\Run` (toggle in **Setup**) | `~/.config/autostart/backups-pro.desktop` (toggle in **Setup**) |
 | **Software Install/Update** | One-click official `winget` commands | Auto-detected `apt`/`dnf`/`pacman`/`zypper` commands + writable self-updates |
@@ -288,7 +287,9 @@ Backups-Pro/
 │   │                  # config vault, fleet sync, OS scheduler, notifications
 │   ├── cli/           # @backups-pro/cli: headless `backups-pro` CLI for terminals, Task Scheduler, systemd & cron
 │   └── desktop/       # @backups-pro/desktop: Electron + React + TypeScript + Tailwind GUI & system tray app
-├── docs/screenshots/  # Hero banner & sanitized blank-config desktop screenshots
+├── docs/
+│   ├── badges/        # Self-hosted README status badges (zero external proxy/Camo dependency)
+│   └── screenshots/   # Hero banner & sanitized blank-config desktop screenshots
 ├── scripts/
 │   ├── check-node-version.mjs   # Friendly Node.js >= 22.15.0 preflight check
 │   ├── setup-linux.sh           # One-command Linux bootstrapper (auto-installs Node 22 via nvm)
@@ -349,6 +350,7 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 
 ---
 
+<a id="release-notes"></a>
 <details>
 <summary><strong>Release Notes</strong></summary>
 

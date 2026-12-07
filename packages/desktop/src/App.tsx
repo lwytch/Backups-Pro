@@ -1,26 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   Archive,
   BookOpen,
   CalendarClock,
   Cloud,
   CloudDownload,
-  Command,
   Download,
   FolderGit2,
   GitPullRequest,
   LayoutDashboard,
-  Moon,
   RotateCcw,
   Settings,
-  Sun,
-  Terminal,
 } from 'lucide-react';
 import type { AppConfig, LiveRunState, SoftwareStatus } from '@backups-pro/core';
-import { BackupsProLogo } from './components/BrandLogos';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { LogDrawer } from './components/LogDrawer';
+import { TitleBar } from './components/TitleBar';
 import { ToastContainer } from './components/ToastContainer';
 import { SoftwareStatusPane } from './components/SoftwareStatusPane';
 import { BackupsPage } from './pages/BackupsPage';
@@ -34,7 +29,7 @@ import { SetupPage } from './pages/SetupPage';
 import { SoftwarePage } from './pages/SoftwarePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
-import type { BootstrapPayload, UiToast } from './types/bridge';
+import type { BootstrapPayload, UiToast, WindowChromeState } from './types/bridge';
 
 type TabId =
   | 'dashboard'
@@ -75,6 +70,12 @@ export const App: React.FC = () => {
     catch { return 'dark'; }
   });
   const [restoreArchivePath, setRestoreArchivePath] = useState<string | undefined>(undefined);
+  const [windowState, setWindowState] = useState<WindowChromeState>({
+    isMaximized: false,
+    isFullScreen: false,
+    isFocused: true,
+    platform: 'win32',
+  });
 
   const pushToast = useCallback(
     (title: string, body: string, severity: UiToast['severity'] = 'info') => {
@@ -117,7 +118,22 @@ export const App: React.FC = () => {
       html.classList.remove('light');
     }
     try { localStorage.setItem('backups-pro-theme', theme); } catch { /* Storage may be unavailable. */ }
+    void window.backupsPro?.setWindowTheme?.(theme);
   }, [theme]);
+
+  useEffect(() => {
+    const api = window.backupsPro;
+    if (!api?.getWindowState || !api?.onWindowState) return;
+    let active = true;
+    void api.getWindowState().then((st) => {
+      if (active) setWindowState(st);
+    }).catch(() => {});
+    const unsub = api.onWindowState((st) => setWindowState(st));
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -292,46 +308,34 @@ export const App: React.FC = () => {
     ];
   }, [data, handleDryRun, handleRunBackup, pushToast, reconcileDrives, refresh, resumePending, theme, toggleTheme]);
 
-  return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden">
-      {/* Top Bar */}
-      <header className="h-12 border-b border-slate-800/80 px-4 flex items-center justify-between shrink-0 bg-bb-surface/90">
-        <div className="flex items-center gap-2.5">
-          <BackupsProLogo className="h-7 w-7" />
-          <span className="font-semibold tracking-tight text-sm">Backups Pro</span>
-        </div>
+  const activeTabLabel = useMemo(
+    () => NAV_ITEMS.find((item) => item.id === tab)?.label ?? 'Dashboard',
+    [tab]
+  );
 
-        <div className="flex items-center gap-2.5 min-w-0">
-          {data?.liveState.active && (
-            <button
-              onClick={() => setLogsOpen(true)}
-              className="rounded-md border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-bb-info flex items-center gap-1.5 max-w-md truncate"
-              title="Open live log drawer to trace this running job"
-            >
-              <Activity className="h-3.5 w-3.5 text-bb-info animate-pulse shrink-0" />
-              <span className="truncate">
-                {data.liveState.trigger === 'scheduled-os' ? 'Scheduled' : 'Running'} · {data.liveState.stage}: {data.liveState.message}
-              </span>
-              <Terminal className="h-3 w-3 text-bb-info shrink-0" />
-            </button>
-          )}
-          <button
-            onClick={() => setPaletteOpen(true)}
-            className="rounded-md border border-slate-800 bg-slate-900/70 hover:border-slate-700 px-3 py-1 text-xs font-mono text-slate-400 flex items-center gap-2"
-          >
-            <Command className="h-3 w-3 text-bb-info" />
-            <span>Command Palette</span>
-            <kbd className="text-[10px] text-slate-500">Ctrl+K</kbd>
-          </button>
-          <button
-            onClick={toggleTheme}
-            className="rounded-md border border-slate-800 p-1.5 text-slate-400 hover:text-bb-info"
-            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`}
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-        </div>
-      </header>
+  const hasWindowControls = Boolean(window.backupsPro?.minimizeWindow);
+  const isExpandedWindow = windowState.isMaximized || windowState.isFullScreen;
+
+  return (
+    <div
+      className={`h-screen w-screen flex flex-col overflow-hidden bg-bb-canvas ${
+        hasWindowControls && !isExpandedWindow ? 'border border-slate-800/80' : ''
+      }`}
+    >
+      {/* Unified Cross-Platform Custom Title Bar */}
+      <TitleBar
+        activeTabLabel={activeTabLabel}
+        liveState={data?.liveState}
+        theme={theme}
+        windowState={windowState}
+        hasWindowControls={hasWindowControls}
+        onOpenLogs={() => setLogsOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onToggleTheme={toggleTheme}
+        onMinimize={() => void window.backupsPro?.minimizeWindow()}
+        onToggleMaximize={() => void window.backupsPro?.toggleMaximizeWindow()}
+        onClose={() => void window.backupsPro?.closeWindow()}
+      />
 
       {/* Main Split: Left Nav Rail + Content */}
       <div className="flex-1 flex min-h-0">

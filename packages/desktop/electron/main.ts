@@ -91,6 +91,30 @@ let isQuitting = false;
 let lastObservedRunId: string | undefined;
 let lastObservedActive = false;
 let connectedDriveIds = new Set<string>();
+let lastSentWindowState = '';
+
+function getWindowChromeState(): {
+  isMaximized: boolean;
+  isFullScreen: boolean;
+  isFocused: boolean;
+  platform: string;
+} {
+  return {
+    isMaximized: mainWindow?.isMaximized() ?? false,
+    isFullScreen: mainWindow?.isFullScreen() ?? false,
+    isFocused: mainWindow?.isFocused() ?? true,
+    platform: process.platform,
+  };
+}
+
+function sendWindowState(force = false): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const state = getWindowChromeState();
+  const key = `${state.isMaximized}:${state.isFullScreen}:${state.isFocused}`;
+  if (!force && key === lastSentWindowState) return;
+  lastSentWindowState = key;
+  mainWindow.webContents.send('bb:window-state', state);
+}
 
 function createTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'backups-pro.png'));
@@ -115,6 +139,7 @@ function showWindow(): void {
   if (mainWindow?.isMinimized()) mainWindow.restore();
   mainWindow?.show();
   mainWindow?.focus();
+  sendWindowState(true);
 }
 
 function showDesktopToast(title: string, body: string, severity: 'success' | 'warning' | 'error' | 'info' = 'info'): void {
@@ -208,12 +233,17 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
 }
 
 function createWindow(): void {
+  lastSentWindowState = '';
   mainWindow = new BrowserWindow({
     show: !process.argv.includes('--start-in-tray'),
     width: 1360,
     height: 860,
     minWidth: 1040,
     minHeight: 680,
+    frame: false,
+    thickFrame: true,
+    autoHideMenuBar: true,
+    hasShadow: true,
     backgroundColor: '#0a0c10',
     title: 'Backups Pro',
     icon: createTrayIcon(),
@@ -225,6 +255,11 @@ function createWindow(): void {
     },
   });
 
+  mainWindow.setMenuBarVisibility(false);
+  if (process.platform !== 'darwin') {
+    mainWindow.removeMenu();
+  }
+
   const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
   const prodHtml = path.resolve(import.meta.dirname, '..', 'dist', 'index.html');
 
@@ -234,6 +269,35 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(prodHtml);
   }
+
+  mainWindow.on('maximize', () => sendWindowState());
+  mainWindow.on('unmaximize', () => sendWindowState());
+  mainWindow.on('enter-full-screen', () => sendWindowState());
+  mainWindow.on('leave-full-screen', () => sendWindowState());
+  mainWindow.on('focus', () => sendWindowState());
+  mainWindow.on('blur', () => sendWindowState());
+  mainWindow.on('resize', () => sendWindowState());
+  mainWindow.webContents.on('did-finish-load', () => sendWindowState(true));
+
+  // Keep useful window & developer shortcuts working with the default Electron menu removed
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'F11') {
+      event.preventDefault();
+      if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      return;
+    }
+    if (!app.isPackaged) {
+      const ctrlOrMeta = input.control || input.meta;
+      if (input.key === 'F12' || (ctrlOrMeta && input.shift && input.key.toLowerCase() === 'i')) {
+        event.preventDefault();
+        mainWindow?.webContents.toggleDevTools();
+      } else if (ctrlOrMeta && input.shift && input.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        mainWindow?.webContents.reloadIgnoringCache();
+      }
+    }
+  });
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && tray) {
@@ -959,6 +1023,31 @@ function registerIpcHandlers(): void {
       await shell.openPath(targetPath);
     }
   });
+
+  ipcMain.handle('bb:window-get-state', () => getWindowChromeState());
+  ipcMain.handle('bb:window-minimize', () => {
+    mainWindow?.minimize();
+  });
+  ipcMain.handle('bb:window-toggle-maximize', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false);
+    } else if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+    } else {
+      mainWindow.maximize();
+    }
+    sendWindowState(true);
+    return mainWindow.isMaximized();
+  });
+  ipcMain.handle('bb:window-close', () => {
+    mainWindow?.close();
+  });
+  ipcMain.handle('bb:window-set-theme', (_ev, theme: 'dark' | 'light') => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(theme === 'light' ? '#f5f7fb' : '#0a0c10');
+    }
+  });
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -967,6 +1056,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => { isQuitting = true; });
   app.on('second-instance', showWindow);
   app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
     registerIpcHandlers();
     setupTray();
     createWindow();

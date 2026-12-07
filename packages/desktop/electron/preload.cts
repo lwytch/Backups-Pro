@@ -66,6 +66,16 @@ const api = {
   listLogs: () => ipcRenderer.invoke('bb:list-logs'),
   readLogPage: (logPath: string, options?: { before?: number; after?: number; limit?: number }) => ipcRenderer.invoke('bb:read-log-page', logPath, options),
   openPath: (targetPath: string) => ipcRenderer.invoke('bb:open-path', targetPath),
+  getWindowState: () => ipcRenderer.invoke('bb:window-get-state'),
+  minimizeWindow: () => ipcRenderer.invoke('bb:window-minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('bb:window-toggle-maximize'),
+  closeWindow: () => ipcRenderer.invoke('bb:window-close'),
+  setWindowTheme: (theme: 'dark' | 'light') => ipcRenderer.invoke('bb:window-set-theme', theme),
+  onWindowState: (cb: (state: unknown) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: unknown) => cb(state);
+    ipcRenderer.on('bb:window-state', handler);
+    return () => ipcRenderer.removeListener('bb:window-state', handler);
+  },
   onLiveState: (cb: (state: unknown) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: unknown) => cb(state);
     ipcRenderer.on('bb:live-state', handler);
