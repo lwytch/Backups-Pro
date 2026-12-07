@@ -701,6 +701,7 @@ export const SourcesPage: React.FC<{
             <input
               value={subfoldersRoot}
               onChange={(e) => setSubfoldersRoot(e.target.value)}
+              placeholder={config.machine.os === 'windows' ? 'C:\\Path\\To\\Projects' : '~/projects'}
               className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono w-56"
             />
             <button

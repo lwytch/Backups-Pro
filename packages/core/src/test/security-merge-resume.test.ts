@@ -272,3 +272,27 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('fresh machine defaults contain no hardcoded source paths and existing saved sourceBindings are preserved', async () => {
+  const defaults = createDefaultMachineConfig();
+  assert.deepEqual(defaults.sourceBindings, { 'git-projects': [] });
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-default-paths-'));
+  const prevHome = process.env.BACKUPS_PRO_HOME;
+  process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
+  try {
+    const initial = await loadAppConfig();
+    assert.deepEqual(initial.machine.sourceBindings['git-projects'], []);
+
+    const existingPath = path.join(tmp, 'custom-user-repos');
+    initial.machine.sourceBindings['git-projects'] = [existingPath];
+    await saveAppConfig(initial);
+
+    const reloaded = await loadAppConfig();
+    assert.deepEqual(reloaded.machine.sourceBindings['git-projects'], [existingPath]);
+  } finally {
+    if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
+    else process.env.BACKUPS_PRO_HOME = prevHome;
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
