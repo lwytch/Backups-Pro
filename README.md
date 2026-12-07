@@ -7,7 +7,7 @@
   <a href="#architecture"><img src="docs/badges/native-deps.svg" alt="Native C++ Deps: None" height="20"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="License: GPLv3" height="20"></a>
   <a href="SECURITY.md"><img src="docs/badges/security.svg" alt="Security: SECURITY.md" height="20"></a>
-  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.0" height="20"></a>
+  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.1" height="20"></a>
 </p>
 
 **Backups Pro** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter and mount changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
@@ -315,7 +315,7 @@ npm run test             # Run unit & integration test suites (isolated in os.tm
 npm run build            # Build core, cli, and desktop bundles
 npm run verify:all       # Full gate: hygiene + typecheck + build + test
 npm run dev:desktop      # Launch Electron + Vite with hot reload
-npm run release:public -- --version v1.1.0   # Export clean squashed public snapshot
+npm run release:public -- --version v1.1.1   # Export clean squashed public snapshot
 ```
 
 ---
@@ -353,6 +353,11 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 <a id="release-notes"></a>
 <details>
 <summary><strong>Release Notes</strong></summary>
+
+### Release v1.1.1 (2026-12-07)
+
+- **Cross-Platform Custom Desktop Title Bar (Windows & Linux):** Replaced the duplicate native title bar and default Electron menu bar (`File | Edit | View | Window | Help`) with a single unified frameless custom title bar (`frame: false`, `thickFrame: true`, `Menu.setApplicationMenu(null)`). Features a single **`B`** logo and active tab indicator, draggable header region, live job trace pill, Command Palette (`Ctrl+K`), Dark/Light theme toggle with native window background sync, and IPC-synchronized Minimize, Maximize/Restore, and Close-to-tray controls across Windows and Linux (X11 & Wayland).
+- **Repaired README Top Badges & Release Notes Anchor:** Replaced flaky external `img.shields.io` badge URLs with 7 crisp self-hosted SVG badges under `docs/badges/` (zero external proxy/Camo or percent-encoding failures) and added an explicit `#release-notes` anchor so clicking the Release badge jumps straight to Release Notes.
 
 ### Release v1.1.0 (2026-12-06)
 

@@ -51,8 +51,8 @@ npm run release:public               # Audit & export clean open-source release 
 | Electron IPC handlers or bootstrap payload | `packages/desktop/electron/main.ts`, `packages/desktop/electron/preload.cts`, `packages/desktop/src/types/bridge.ts` |
 | Desktop tabs, controls, shortcuts, or workflows | `packages/desktop/src/pages/HelpPage.tsx`, `README.md`, Command Palette (`App.tsx`), toast feedback, and `InfoTip` hover tooltips |
 | Crypto, credentials, paths, `rclone`/`restic`, or cloud adapters | Security & privacy invariants check, `SECURITY.md`, `scripts/check-repo-hygiene.mjs`, and isolated temp-dir tests |
-| Any user-visible feature or bug fix | `CHANGELOG.md` (under `## [Unreleased]` until release) and atomic Conventional Commit (never `git push` unless asked) |
-| Cutting a release (ONLY after explicit user sign-off) | Synchronize version in all 4 `package.json` manifests, promote `CHANGELOG.md`, prepend `README.md` Release Notes, run `npm run verify:all` |
+| Any user-visible feature or bug fix | `CHANGELOG.md` (under `## [Unreleased]`), `README.md` Release Notes (under `### Unreleased`), and atomic Conventional Commit (never `git push` unless asked) |
+| Cutting a release (ONLY after explicit user sign-off) | Synchronize version in all 4 `package.json` manifests (`package-lock.json`, `docs/badges/release.svg`), promote `CHANGELOG.md` `## [Unreleased]` and `README.md` Release Notes `### Unreleased` into `vX.Y.Z`, run `npm run verify:all` |
 
 ## 5. Coding Conventions
 

@@ -8,5 +8,5 @@ When local `.claude/skills/` (mirrored from `.agents/skills/`) is present in a m
 ## Quick Checklist Before Finishing
 1. Confirm zero personal paths, `file://` URLs, emails, secrets, runtime files, or local agent folders are staged.
 2. Run `npm run verify:all`.
-3. Update `README.md`, `packages/desktop/src/pages/HelpPage.tsx`, and `CHANGELOG.md` (`## [Unreleased]`) if user-facing behavior changed.
+3. Update `README.md` (including `### Unreleased` inside Release Notes), `packages/desktop/src/pages/HelpPage.tsx`, and `CHANGELOG.md` (`## [Unreleased]`) if user-facing behavior changed.
 4. Commit work cleanly with a Conventional Commit message (never `git push` unless explicitly asked).

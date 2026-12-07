@@ -8,5 +8,5 @@ When local `.agents/skills/` is present in a maintainer checkout, follow the app
 ## Quick Checklist Before Finishing
 1. Never touch or delete data on real external drives or cloud drives during testing — always use isolated temp directories (`os.tmpdir()`).
 2. Run `npm run verify:all`.
-3. Sync `README.md`, `packages/desktop/src/pages/HelpPage.tsx`, `CHANGELOG.md` (`## [Unreleased]`), and `AGENTS.md` when behavior or structure changes.
+3. Sync `README.md` (including `### Unreleased` inside Release Notes), `packages/desktop/src/pages/HelpPage.tsx`, `CHANGELOG.md` (`## [Unreleased]`), and `AGENTS.md` when behavior or structure changes.
 4. Commit completed work atomically using Conventional Commits (never `git push` unless explicitly asked).

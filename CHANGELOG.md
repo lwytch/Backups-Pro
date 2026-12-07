@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+## [v1.1.1] - 2026-12-07
+
 ### Added
 
 - **Cross-Platform Custom Desktop Title Bar (Windows & Linux)**:
