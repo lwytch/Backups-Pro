@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { tryCreateSymlink } from './copy-tree.js';
-import { toLongPath } from './paths.js';
+import { isPathInside, toLongPath } from './paths.js';
 
 /**
  * Pure TypeScript PAX / USTAR tar packer & unpacker.
@@ -237,6 +237,34 @@ function assertSafeExtractPath(destRoot: string, entryRelPath: string): string {
   return destAbs;
 }
 
+/**
+ * Ensures no intermediate path component inside `destRoot` is a symbolic link
+ * so archive entries cannot follow an earlier symlink outside the restore root.
+ */
+async function assertNoSymlinkAncestors(destRoot: string, targetAbs: string): Promise<void> {
+  const rootAbs = path.resolve(destRoot);
+  const rel = path.relative(rootAbs, path.resolve(targetAbs));
+  if (!rel || rel === '.') return;
+  const parts = rel.split(path.sep).filter(Boolean);
+  let cur = rootAbs;
+  for (let i = 0; i < parts.length - 1; i++) {
+    cur = path.join(cur, parts[i]!);
+    const st = await fsp.lstat(toLongPath(cur)).catch(() => null);
+    if (!st) break;
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing archive extraction through symlinked parent directory: ${parts.slice(0, i + 1).join('/')}`);
+    }
+  }
+}
+
+function isSymlinkTargetInsideRoot(destRoot: string, linkAbsPath: string, linkTarget: string): boolean {
+  if (!linkTarget || path.isAbsolute(linkTarget) || /^[A-Za-z]:[\\/]/.test(linkTarget) || linkTarget.startsWith('\\\\')) {
+    return false;
+  }
+  const resolved = path.resolve(path.dirname(linkAbsPath), linkTarget);
+  return isPathInside(resolved, destRoot);
+}
+
 export async function listPaxTarFile(tarPath: string): Promise<TarListItem[]> {
   const items: TarListItem[] = [];
   const fd = fs.openSync(tarPath, 'r');
@@ -353,6 +381,7 @@ export async function extractPaxTarFile(
       }
 
       const targetAbs = assertSafeExtractPath(destDir, entryPath);
+      await assertNoSymlinkAncestors(destDir, targetAbs);
       const kind = typeflag === '5' ? 'dir' : typeflag === '2' ? 'symlink' : 'file';
 
       if (kind === 'dir') {
@@ -361,18 +390,30 @@ export async function extractPaxTarFile(
           await fsp.chmod(targetAbs, mode).catch(() => {});
         }
       } else if (kind === 'symlink') {
-        await fsp.mkdir(toLongPath(path.dirname(targetAbs)), { recursive: true });
-        await fsp.rm(toLongPath(targetAbs), { recursive: true, force: true }).catch(() => {});
-        const linkRes = await tryCreateSymlink(linkTarget, toLongPath(targetAbs));
-        if (!linkRes.created) {
+        if (!isSymlinkTargetInsideRoot(destDir, targetAbs, linkTarget)) {
           options?.onSkippedSymlink?.({
             path: entryPath,
             linkTarget,
-            reason: linkRes.reason ?? 'Filesystem does not support symlinks',
+            reason: 'Blocked symlink target escaping restore root',
           });
+        } else {
+          await fsp.mkdir(toLongPath(path.dirname(targetAbs)), { recursive: true });
+          await fsp.rm(toLongPath(targetAbs), { recursive: true, force: true }).catch(() => {});
+          const linkRes = await tryCreateSymlink(linkTarget, toLongPath(targetAbs));
+          if (!linkRes.created) {
+            options?.onSkippedSymlink?.({
+              path: entryPath,
+              linkTarget,
+              reason: linkRes.reason ?? 'Filesystem does not support symlinks',
+            });
+          }
         }
       } else {
         await fsp.mkdir(toLongPath(path.dirname(targetAbs)), { recursive: true });
+        const existingTarget = await fsp.lstat(toLongPath(targetAbs)).catch(() => null);
+        if (existingTarget?.isSymbolicLink()) {
+          await fsp.unlink(toLongPath(targetAbs));
+        }
         const outFd = fs.openSync(toLongPath(targetAbs), 'w');
         try {
           const copyBuf = Buffer.alloc(64 * 1024);

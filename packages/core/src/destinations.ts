@@ -26,8 +26,31 @@ import type {
 
 
 /**
+ * Detects GNOME Online Accounts GVFS FUSE mount paths (e.g. `/run/user/1000/gvfs/google-drive:...`
+ * or `/run/user/1000/gvfs/onedrive:...`).
+ */
+export function isGnomeGvfsPath(targetPath: string): boolean {
+  const norm = targetPath.replace(/\\/g, '/');
+  return /(?:^|\/)gvfs\/[^/]+/i.test(norm);
+}
+
+/**
+ * Detects GNOME Online Accounts GVFS Google Drive mounts, which expose opaque Drive object IDs
+ * as POSIX filenames and do not support reliable filename-based archive writes or atomic renames.
+ */
+export function isGnomeGvfsGoogleDrivePath(targetPath: string): boolean {
+  const norm = targetPath.replace(/\\/g, '/');
+  return /(?:^|\/)gvfs\/google-drive:/i.test(norm);
+}
+
+function decodeProcMountPath(raw: string): string {
+  return raw.replace(/\\([0-7]{3})/g, (_m, oct: string) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+/**
  * Auto-detects locally authenticated desktop cloud sync folders (Google Drive, OneDrive Personal,
- * OneDrive for Business, iCloud Drive, NordLocker, Dropbox) plus attached removable/external drives.
+ * OneDrive for Business, iCloud Drive, NordLocker, Dropbox, GNOME Online Accounts GVFS, Linux FUSE
+ * mounts) plus attached removable/external drives.
  * Strictly read-only — never modifies or deletes any files on discovered drives.
  */
 export async function detectAvailableDestinations(
@@ -190,10 +213,13 @@ export async function detectAvailableDestinations(
   } else {
     // Linux common mount/sync locations (adjustable by user)
     const linuxHints: Array<{ type: DetectedDestination['type']; name: string; rels: string[]; note: string }> = [
-      { type: 'google-drive', name: 'Google Drive', rels: ['GoogleDrive', 'Google Drive', 'My Drive', 'gdrive'], note: 'Linux custom sync folder (Insync, GNOME Online Accounts, or mounted folder)' },
+      { type: 'google-drive', name: 'Google Drive', rels: ['GoogleDrive', 'Google Drive', 'My Drive', 'gdrive'], note: 'Linux local sync folder (Insync, rclone mount, or custom sync)' },
       { type: 'onedrive-personal', name: 'OneDrive Personal', rels: ['OneDrive', 'onedrive'], note: 'Linux OneDrive sync folder (abraunegg/onedrive or custom sync)' },
       { type: 'onedrive-business', name: 'OneDrive Business', rels: ['OneDriveBusiness', 'OneDrive-Business'], note: 'Linux OneDrive Business sync folder' },
       { type: 'dropbox', name: 'Dropbox', rels: ['Dropbox'], note: 'Dropbox Linux desktop sync folder (zero OAuth stored in Backups Pro)' },
+      { type: 'local-folder', name: 'Nextcloud', rels: ['Nextcloud'], note: 'Nextcloud Linux desktop sync folder' },
+      { type: 'local-folder', name: 'pCloud Drive', rels: ['pCloudDrive'], note: 'pCloud Drive Linux mount/sync folder' },
+      { type: 'local-folder', name: 'MEGA Sync', rels: ['MEGAsync', 'MEGA'], note: 'MEGA Linux desktop sync folder' },
     ];
     for (const hint of linuxHints) {
       for (const rel of hint.rels) {
@@ -208,6 +234,54 @@ export async function detectAvailableDestinations(
           });
         }
       }
+    }
+
+    // Scan home for OneDrive Business ("OneDrive - <Org>") & Insync account sync folders
+    try {
+      for (const entry of await fsp.readdir(home, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const full = path.join(home, entry.name);
+        if (entry.name.startsWith('OneDrive - ')) {
+          const org = entry.name.slice('OneDrive - '.length);
+          addUnique({
+            type: 'onedrive-business',
+            suggestedName: `OneDrive Business (${org})`,
+            rootPath: full,
+            available: true,
+            accountHint: org,
+            notes: 'Linux OneDrive Business sync folder',
+          });
+        } else if (entry.name === 'Insync') {
+          for (const acct of await fsp.readdir(full, { withFileTypes: true }).catch(() => [])) {
+            if (!acct.isDirectory()) continue;
+            const acctDir = path.join(full, acct.name);
+            for (const sub of await fsp.readdir(acctDir, { withFileTypes: true }).catch(() => [])) {
+              if (!sub.isDirectory()) continue;
+              const subLow = sub.name.toLowerCase();
+              const subFull = path.join(acctDir, sub.name);
+              if (subLow.includes('google drive')) {
+                addUnique({
+                  type: 'google-drive',
+                  suggestedName: `Google Drive (Insync)`,
+                  rootPath: subFull,
+                  available: true,
+                  notes: 'Insync local Google Drive sync folder (POSIX-safe local cache).',
+                });
+              } else if (subLow.includes('onedrive')) {
+                addUnique({
+                  type: 'onedrive-personal',
+                  suggestedName: `OneDrive (Insync)`,
+                  rootPath: subFull,
+                  available: true,
+                  notes: 'Insync local OneDrive sync folder (POSIX-safe local cache).',
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore home scan errors
     }
 
     // Dropbox info.json detection on Linux (~/.dropbox/info.json)
@@ -230,6 +304,93 @@ export async function detectAvailableDestinations(
       }
     } catch {
       // ignore
+    }
+
+    // GNOME Online Accounts GVFS mounts ($XDG_RUNTIME_DIR/gvfs or /run/user/<uid>/gvfs)
+    const runtimeDir =
+      process.env.XDG_RUNTIME_DIR ||
+      (typeof process.getuid === 'function' ? `/run/user/${process.getuid()}` : '');
+    const gvfsDir = runtimeDir ? path.join(runtimeDir, 'gvfs') : '';
+    if (gvfsDir && fs.existsSync(gvfsDir)) {
+      try {
+        for (const entry of await fsp.readdir(gvfsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const full = path.join(gvfsDir, entry.name);
+          const lower = entry.name.toLowerCase();
+          if (lower.startsWith('google-drive:')) {
+            addUnique({
+              type: 'google-drive',
+              suggestedName: 'Google Drive (GNOME Online Accounts)',
+              rootPath: full,
+              available: false,
+              notes:
+                'Detected GNOME Online Accounts GVFS mount. GNOME Google Drive uses opaque Drive IDs instead of filenames and breaks atomic archive writes — use Insync, rclone mount (--vfs-cache-mode writes), or Cloud Pull instead.',
+            });
+          } else if (lower.startsWith('onedrive:')) {
+            addUnique({
+              type: 'onedrive-personal',
+              suggestedName: 'OneDrive (GNOME Online Accounts)',
+              rootPath: full,
+              available: true,
+              notes:
+                'Detected GNOME Online Accounts GVFS OneDrive mount (GNOME 46+). Backups Pro uses FUSE-safe writes; for very large multi-GB archives, abraunegg/onedrive or rclone mount (--vfs-cache-mode writes) is fastest.',
+            });
+          } else if (lower.startsWith('dav:') || lower.startsWith('davs:')) {
+            addUnique({
+              type: 'local-folder',
+              suggestedName: 'WebDAV / Nextcloud (GNOME Online Accounts)',
+              rootPath: full,
+              available: true,
+              notes: 'Detected GNOME Online Accounts GVFS WebDAV mount (Nextcloud / ownCloud).',
+            });
+          }
+        }
+      } catch {
+        // ignore unreadable gvfs directory
+      }
+    }
+
+    // Linux FUSE cloud mounts from /proc/mounts (e.g. rclone mount, google-drive-ocamlfuse)
+    if (fs.existsSync('/proc/mounts')) {
+      try {
+        const mountsRaw = await fsp.readFile('/proc/mounts', 'utf8');
+        for (const line of mountsRaw.split(/\r?\n/)) {
+          const parts = line.split(' ');
+          if (parts.length < 3) continue;
+          const src = decodeProcMountPath(parts[0] ?? '');
+          const mp = decodeProcMountPath(parts[1] ?? '');
+          const fsType = (parts[2] ?? '').toLowerCase();
+          if (!mp || !fs.existsSync(mp)) continue;
+          if (fsType === 'fuse.rclone' || fsType === 'fuse.google-drive-ocamlfuse') {
+            const hint = `${src} ${mp}`.toLowerCase();
+            const type: DetectedDestination['type'] =
+              fsType === 'fuse.google-drive-ocamlfuse' || hint.includes('gdrive') || hint.includes('google')
+                ? 'google-drive'
+                : hint.includes('onedrive')
+                  ? 'onedrive-personal'
+                  : hint.includes('dropbox')
+                    ? 'dropbox'
+                    : 'local-folder';
+            const label =
+              type === 'google-drive'
+                ? 'Google Drive (FUSE Mount)'
+                : type === 'onedrive-personal'
+                  ? 'OneDrive (FUSE Mount)'
+                  : type === 'dropbox'
+                    ? 'Dropbox (FUSE Mount)'
+                    : `Cloud Mount (${path.basename(mp) || mp})`;
+            addUnique({
+              type,
+              suggestedName: label,
+              rootPath: mp,
+              available: true,
+              notes: `Detected Linux ${fsType} mount (${src}). Use --vfs-cache-mode writes for best archive reliability.`,
+            });
+          }
+        }
+      } catch {
+        // ignore unreadable /proc/mounts
+      }
     }
   }
 
@@ -341,7 +502,9 @@ export async function resolveDestinationTarget(
   let rootPath = config.machine.destinationBindings[dest.id]?.trim();
   if (!rootPath) {
     const detected = await detectAvailableDestinations(mountedVolumes);
-    const auto = detected.find((d) => d.type === dest.type && (!dest.accountHint || d.accountHint === dest.accountHint));
+    const auto = detected.find(
+      (d) => d.available && d.type === dest.type && (!dest.accountHint || d.accountHint === dest.accountHint)
+    );
     if (auto) rootPath = auto.rootPath;
   }
 
@@ -354,6 +517,15 @@ export async function resolveDestinationTarget(
   }
 
   const expanded = expandUserPath(rootPath);
+  if (isGnomeGvfsGoogleDrivePath(expanded)) {
+    return {
+      destination: dest,
+      available: false,
+      isFat32: false,
+      reasonIfUnavailable:
+        'GNOME Online Accounts GVFS Google Drive mounts expose opaque Drive IDs instead of real filenames and break verified archive writes. Bind an Insync folder, an `rclone mount --vfs-cache-mode writes` mount, or use Cloud Pull instead.',
+    };
+  }
   if (!fs.existsSync(expanded)) {
     return {
       destination: dest,
@@ -422,9 +594,33 @@ export async function copyVerifiedToDestination(
   destDir: string,
   destFileName: string
 ): Promise<{ finalPath: string; sha256: string }> {
+  if (isGnomeGvfsGoogleDrivePath(destDir)) {
+    throw new Error(
+      'Cannot write verified archives to a GNOME Online Accounts GVFS Google Drive mount (Google Drive GVFS renames files to opaque Drive IDs). Use Insync or `rclone mount --vfs-cache-mode writes` instead.'
+    );
+  }
   await fsp.mkdir(toLongPath(destDir), { recursive: true });
-  const partialPath = path.join(destDir, `${destFileName}.partial`);
   const finalPath = path.join(destDir, destFileName);
+
+  // GNOME GVFS cloud mounts (e.g. GNOME 46+ OneDrive / WebDAV) often reject `.partial` -> final POSIX renames.
+  // Write directly to the final path and immediately verify SHA-256 + byte length, removing on mismatch.
+  if (isGnomeGvfsPath(destDir)) {
+    await fsp.rm(toLongPath(finalPath), { force: true }).catch(() => {});
+    await fsp.copyFile(toLongPath(sourceFile), toLongPath(finalPath));
+    const [srcSha, dstSha, srcStat, dstStat] = await Promise.all([
+      sha256File(toLongPath(sourceFile)),
+      sha256File(toLongPath(finalPath)),
+      fsp.stat(toLongPath(sourceFile)),
+      fsp.stat(toLongPath(finalPath)),
+    ]);
+    if (srcSha !== dstSha || srcStat.size !== dstStat.size) {
+      await fsp.rm(toLongPath(finalPath), { force: true }).catch(() => {});
+      throw new Error(`Copy verification mismatch for ${destFileName} in ${destDir}`);
+    }
+    return { finalPath, sha256: dstSha };
+  }
+
+  const partialPath = path.join(destDir, `${destFileName}.partial`);
 
   await fsp.rm(toLongPath(partialPath), { force: true }).catch(() => {});
   await fsp.copyFile(toLongPath(sourceFile), toLongPath(partialPath));

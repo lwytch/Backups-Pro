@@ -52,6 +52,7 @@ export interface SoftwareStatus {
   canAutoUpdate?: boolean;
   updateMethodLabel?: string;
   updateCommandHint?: string;
+  distroNote?: string;
 }
 
 export interface SoftwareUpdateResult {
@@ -120,12 +121,50 @@ function versionParts(version: string): number[] {
   return (version.match(/\d+/g) ?? []).map(Number);
 }
 
+function compareVersions(a: string, b: string): number {
+  const pa = versionParts(a);
+  const pb = versionParts(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function pickHighestSemverTag(tags: Array<{ name?: string }>): string | undefined {
+  const stable = tags
+    .map((t) => (typeof t.name === 'string' ? t.name.trim() : ''))
+    .filter((name) => /^v?\d+\.\d+\.\d+$/.test(name));
+  if (stable.length === 0) return undefined;
+  stable.sort((a, b) => compareVersions(b, a));
+  return stable[0];
+}
+
+export function parseSoftwareVersionOutput(id: SoftwareId, output: string): string {
+  const text = output || '';
+  if (id === 'sevenZip') {
+    const m = text.match(/7-Zip(?:\s+(?:\([^)]+\)|\[[^\]]+\]))?\s+(\d+\.\d+(?:\.\d+)*)/i);
+    if (m?.[1]) return m[1];
+  } else if (id === 'rclone') {
+    const m = text.match(/rclone\s+v?(\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?)/i);
+    if (m?.[1]) return m[1];
+  } else if (id === 'restic') {
+    const m = text.match(/restic\s+v?(\d+\.\d+(?:\.\d+)*)/i);
+    if (m?.[1]) return m[1];
+  } else if (id === 'git') {
+    const m = text.match(/git\s+version\s+(\d+\.\d+(?:\.\d+)*(?:\.windows\.\d+)?)/i);
+    if (m?.[1]) return m[1];
+  }
+  return text.match(/(?:version\s+|rclone\s+v?|restic\s+v?|7-Zip(?:\s+(?:\([^)]+\)|\[[^\]]+\]))?\s+)(\d+\.\d+(?:\.\d+)*(?:\.windows\.\d+)?)/i)?.[1] ?? 'Detected';
+}
+
 export async function readSoftwareVersion(id: SoftwareId, executable: string | null): Promise<string | null> {
   if (!executable) return null;
   const args = id === 'sevenZip' ? ['i'] : id === 'git' ? ['--version'] : ['version'];
   try {
-    const { stdout } = await execFileAsync(executable, args, { timeout: 5000 });
-    return stdout.match(/(?:version\s+|rclone v|restic |7-Zip(?: \(\w+\))?\s+)(\d+\.\d+(?:\.\d+)*(?:\.windows\.\d+)?)/i)?.[1] ?? 'Detected';
+    const { stdout, stderr } = await execFileAsync(executable, args, { timeout: 5000 });
+    return parseSoftwareVersionOutput(id, `${stdout}\n${stderr}`);
   } catch {
     return null;
   }
@@ -144,7 +183,8 @@ async function hasWinget(): Promise<boolean> {
 async function isFileWritable(filePath: string | null): Promise<boolean> {
   if (!filePath) return false;
   try {
-    await fs.access(filePath, fs.constants.W_OK);
+    const resolved = await fs.realpath(filePath).catch(() => filePath);
+    await fs.access(resolved, fs.constants.W_OK);
     return true;
   } catch {
     return false;
@@ -187,6 +227,13 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
         result.canAutoUpdate = selfUpdatable;
         result.updateMethodLabel = selfUpdatable ? `${id} self-update` : undefined;
         result.updateCommandHint = getLinuxToolCommand(id, result.installed ? 'update' : 'install', linuxMgr, selfUpdatable);
+        if (id === 'rclone' && !selfUpdatable && (linuxMgr === 'apt' || linuxMgr === 'dnf')) {
+          result.distroNote =
+            'Distro repos often ship an older rclone release. For the latest upstream binary, run: curl -fsSL https://rclone.org/install.sh | sudo bash';
+        } else if (id === 'restic' && !selfUpdatable && (linuxMgr === 'apt' || linuxMgr === 'dnf')) {
+          result.distroNote =
+            'Distro repos can lag behind upstream restic. You can also place the official release binary in ~/.local/bin/restic (enables one-click self-update).';
+        }
       }
 
       if (updates) {
@@ -200,18 +247,12 @@ export async function checkSoftware(machine: MachineConfig, updates: boolean): P
           const data = await response.json();
           const latest: string | undefined =
             tags && Array.isArray(data)
-              ? data.find((t: { name: string }) => /^v\d+\.\d+\.\d+$/.test(t.name))?.name
+              ? pickHighestSemverTag(data as Array<{ name?: string }>)
               : (data as { tag_name?: string }).tag_name;
           if (!latest || !/\d+\.\d+/.test(latest)) throw new Error('No stable release version found');
           result.latest = latest.replace(/^v/, '');
           if (result.installed && result.installed !== 'Detected') {
-            const a = versionParts(result.latest),
-              b = versionParts(result.installed);
-            const difference = Array.from(
-              { length: Math.max(a.length, b.length) },
-              (_, n) => (a[n] ?? 0) - (b[n] ?? 0),
-            ).find((n) => n !== 0);
-            result.update = (difference ?? 0) > 0;
+            result.update = compareVersions(result.latest, result.installed) > 0;
           }
         } catch (e) {
           result.lookupError = e instanceof Error ? e.message : String(e);

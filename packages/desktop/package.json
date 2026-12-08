@@ -19,7 +19,7 @@
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.2",
-    "electron": "^36.3.1",
+    "electron": "^45.6.1",
     "tailwindcss": "^4.1.7",
     "vite": "^6.3.5",
     "wait-on": "^8.0.3"

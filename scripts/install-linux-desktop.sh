@@ -84,9 +84,9 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if [[ -n "${NODE_BIN_DIR}" ]]; then
-  EXEC_LINE="env CHROME_DESKTOP=backups-pro.desktop PATH=\"${NODE_BIN_DIR}:/usr/local/bin:/usr/bin:/bin\" \"${ELECTRON_BIN}\" --class=backups-pro \"${APP_DIR}\" %U"
+  EXEC_LINE="env CHROME_DESKTOP=backups-pro.desktop PATH=\"${NODE_BIN_DIR}:${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin\" \"${ELECTRON_BIN}\" --class=backups-pro \"${APP_DIR}\" %U"
 else
-  EXEC_LINE="env CHROME_DESKTOP=backups-pro.desktop \"${ELECTRON_BIN}\" --class=backups-pro \"${APP_DIR}\" %U"
+  EXEC_LINE="env CHROME_DESKTOP=backups-pro.desktop PATH=\"${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin\" \"${ELECTRON_BIN}\" --class=backups-pro \"${APP_DIR}\" %U"
 fi
 
 mkdir -p "${APPS_DIR}" "${ICON_DIR}"

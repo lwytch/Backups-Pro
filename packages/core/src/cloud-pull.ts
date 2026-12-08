@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { ensureAppDirectories, isPathInside, resolveAppDirectories, sanitizeSlug } from './paths.js';
+import {
+  ensureAppDirectories,
+  expandUserPath,
+  getLinuxExtraBinDirs,
+  isPathInside,
+  resolveAppDirectories,
+  resolveCommandAbsolutePath,
+  sanitizeSlug,
+} from './paths.js';
 import { execFileAsync } from './process.js';
 import { resolveDestinationTarget } from './destinations.js';
 import type { AppConfig, CloudPullJobConfig, CloudPullProvider, RcloneAuditEntry } from './types.js';
@@ -47,8 +55,21 @@ export async function listRcloneAuditEntries(limit = 50): Promise<RcloneAuditEnt
 }
 
 export async function findRcloneExecutable(configured?: string): Promise<string | null> {
-  const candidates = [configured?.trim(), 'rclone', path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'rclone.exe' : 'rclone')].filter((v): v is string => Boolean(v));
+  const candidates: string[] = [];
+  if (configured?.trim()) candidates.push(expandUserPath(configured.trim()));
+  candidates.push(await resolveCommandAbsolutePath('rclone'));
+  if (process.platform !== 'win32') {
+    for (const dir of getLinuxExtraBinDirs()) {
+      candidates.push(path.join(dir, 'rclone'));
+    }
+  }
+  candidates.push(
+    path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'rclone.exe' : 'rclone')
+  );
+  const seen = new Set<string>();
   for (const bin of candidates) {
+    if (!bin || seen.has(bin)) continue;
+    seen.add(bin);
     try {
       await execFileAsync(bin, ['version'], { timeout: 5000 });
       return bin;
@@ -112,6 +133,30 @@ export function getCloudPullProviderGuidance(provider: CloudPullProvider): {
   }
 }
 
+const RCLONE_BWLIMIT_RE = /^[0-9]+(?:\.[0-9]+)?(?:[kKmMgGtT]|[bB])?(?::[0-9]+(?:\.[0-9]+)?(?:[kKmMgGtT]|[bB])?)?$/;
+
+export function validateCloudPullJobInputs(job: CloudPullJobConfig): string | null {
+  if (job.provider !== 'nordlocker') {
+    const rawRemote = job.rcloneRemote.trim();
+    if (!rawRemote) return 'rclone remote name cannot be empty (e.g. gdrive:).';
+    if (rawRemote.startsWith('-') || /[\r\n\0]/.test(rawRemote)) {
+      return 'Invalid rclone remote name: must not start with "-" or contain control characters.';
+    }
+    if (job.remoteSubpath) {
+      const sub = job.remoteSubpath.trim();
+      if (sub.startsWith('-') || /[\r\n\0]/.test(sub)) {
+        return 'Invalid remote subpath: must not start with "-" or contain control characters.';
+      }
+    }
+  } else if (job.localSourceOverride && (job.localSourceOverride.trim().startsWith('-') || /[\r\n\0]/.test(job.localSourceOverride))) {
+    return 'Invalid local source path for NordLocker pull.';
+  }
+  if (job.bandwidthLimit && !RCLONE_BWLIMIT_RE.test(job.bandwidthLimit.trim())) {
+    return `Invalid rclone bandwidth limit "${job.bandwidthLimit}" (examples: 10M, 500k, 20M:5M).`;
+  }
+  return null;
+}
+
 export function buildCloudPullCommandPreview(
   job: CloudPullJobConfig,
   targetRoot: string,
@@ -120,20 +165,23 @@ export function buildCloudPullCommandPreview(
 ): { sourceSpec: string; args: string[]; preview: string } {
   if (job.provider === 'nordlocker') {
     const localSrc = job.localSourceOverride?.trim() || '<unlocked-nordlocker-folder>';
-    const args = ['sync', localSrc, targetRoot, '--stats-one-line', '-v'];
+    const args = ['sync', '--stats-one-line', '-v'];
     if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
     if (dryRun) args.push('--dry-run');
+    args.push('--', localSrc, targetRoot);
     return { sourceSpec: localSrc, args, preview: `rclone ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}` };
   }
-  const remote = job.rcloneRemote.endsWith(':') ? job.rcloneRemote : `${job.rcloneRemote}:`;
-  const sourceSpec = job.remoteSubpath ? `${remote}${job.remoteSubpath.replace(/^\/+/, '')}` : remote;
-  const args = ['sync', sourceSpec, targetRoot, '--transfers', '4', '--checkers', '8', '--stats-one-line', '-v'];
+  const remoteTrimmed = job.rcloneRemote.trim();
+  const remote = remoteTrimmed.endsWith(':') ? remoteTrimmed : `${remoteTrimmed}:`;
+  const sourceSpec = job.remoteSubpath ? `${remote}${job.remoteSubpath.trim().replace(/^\/+/, '')}` : remote;
+  const args = ['sync', '--transfers', '4', '--checkers', '8', '--stats-one-line', '-v'];
   if (job.versionDeletedFiles) args.push('--backup-dir', versionsDir);
-  if (job.bandwidthLimit) args.push('--bwlimit', job.bandwidthLimit);
+  if (job.bandwidthLimit?.trim()) args.push('--bwlimit', job.bandwidthLimit.trim());
   if (job.provider === 'google-drive') {
     args.push('--drive-export-formats', 'docx,xlsx,pptx,pdf');
   }
   if (dryRun) args.push('--dry-run');
+  args.push('--', sourceSpec, targetRoot);
   return { sourceSpec, args, preview: `rclone ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}` };
 }
 
@@ -175,6 +223,33 @@ export async function runCloudPullJob(
       blockedByPolicy: true,
       output: '',
       error,
+    };
+  }
+
+  const inputError = validateCloudPullJobInputs(job);
+  if (inputError) {
+    await appendRcloneAudit({
+      ts: new Date().toISOString(),
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      direction: 'cloud-to-local-pull',
+      dryRun,
+      command: 'rclone',
+      args: [],
+      sourceSpec: job.rcloneRemote,
+      targetPath: '',
+      status: 'blocked',
+      error: inputError,
+    });
+    return {
+      jobId: job.id,
+      jobName: job.name,
+      provider: job.provider,
+      success: false,
+      blockedByPolicy: true,
+      output: '',
+      error: inputError,
     };
   }
 

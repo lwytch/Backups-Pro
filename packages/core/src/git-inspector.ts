@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileAsync } from './process.js';
-import { isPathInside, sleep, toLongPath } from './paths.js';
+import { expandUserPath, getLinuxExtraBinDirs, isPathInside, resolveCommandAbsolutePath, sleep, toLongPath } from './paths.js';
 import type { GitRepoHealth } from './types.js';
 
 
@@ -23,15 +23,23 @@ const KNOWN_IDE_PROCESSES = [
 
 export async function findGitExecutable(configured?: string): Promise<string | null> {
   const candidates: string[] = [];
-  if (configured?.trim()) candidates.push(configured.trim());
-  candidates.push('git');
+  if (configured?.trim()) candidates.push(expandUserPath(configured.trim()));
+  const fromPath = await resolveCommandAbsolutePath('git');
+  candidates.push(fromPath);
   if (process.platform === 'win32') {
     candidates.push(
       'C:\\Program Files\\Git\\cmd\\git.exe',
       'C:\\Program Files (x86)\\Git\\cmd\\git.exe'
     );
+  } else {
+    for (const dir of getLinuxExtraBinDirs()) {
+      candidates.push(path.join(dir, 'git'));
+    }
   }
+  const seen = new Set<string>();
   for (const bin of candidates) {
+    if (!bin || seen.has(bin)) continue;
+    seen.add(bin);
     try {
       await execFileAsync(bin, ['--version'], { timeout: 5000 });
       return bin;

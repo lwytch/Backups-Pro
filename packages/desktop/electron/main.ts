@@ -14,6 +14,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { WorkerResult } from './backup-worker.js';
 import {
@@ -223,9 +224,9 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
       const iconValue = fs.existsSync(hicolorIcon)
         ? 'backups-pro'
         : path.join(app.getAppPath(), 'assets', 'backups-pro.png');
-      const envPrefix = process.env.PATH
-        ? `env CHROME_DESKTOP=backups-pro.desktop PATH="${process.env.PATH}" `
-        : 'env CHROME_DESKTOP=backups-pro.desktop ';
+      const extraPaths = [path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin', '/usr/bin', '/bin', '/snap/bin'];
+      const mergedPath = [...new Set([...(process.env.PATH ? process.env.PATH.split(':') : []), ...extraPaths])].filter(Boolean).join(':');
+      const envPrefix = `env CHROME_DESKTOP=backups-pro.desktop PATH="${mergedPath}" `;
       const content = [
         '[Desktop Entry]',
         'Type=Application',
@@ -285,6 +286,22 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(prodHtml);
   }
+
+  // Electron security hardening: never allow popups or navigation away from the local app renderer
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    try {
+      const parsed = new URL(targetUrl);
+      if (!app.isPackaged && useDevServer && targetUrl.startsWith(devUrl)) return;
+      if (parsed.protocol === 'file:') {
+        const expected = pathToFileURL(prodHtml);
+        if (parsed.href === expected.href || parsed.pathname === expected.pathname) return;
+      }
+    } catch {
+      // invalid URL -> block
+    }
+    event.preventDefault();
+  });
 
   mainWindow.on('maximize', () => sendWindowState());
   mainWindow.on('unmaximize', () => sendWindowState());
@@ -1041,8 +1058,15 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('bb:open-path', async (_ev, targetPath: string) => {
-    if (targetPath && fs.existsSync(targetPath)) {
-      await shell.openPath(targetPath);
+    if (!targetPath || typeof targetPath !== 'string') return;
+    const resolved = expandUserPath(targetPath);
+    const stat = await fsp.stat(resolved).catch(() => null);
+    if (!stat) return;
+    // Only invoke shell.openPath on verified directories so files/executables are never launched.
+    if (stat.isDirectory()) {
+      await shell.openPath(resolved);
+    } else {
+      shell.showItemInFolder(resolved);
     }
   });
 

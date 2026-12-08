@@ -321,6 +321,9 @@ export async function syncSchedulesToOs(
     : process.execPath;
   for (const job of schedules) validateSchedule(job);
   const resolvedCli = path.resolve(cliEntryScriptPath);
+  if (/[\r\n\0"']/.test(nodeBin) || /[\r\n\0"']/.test(resolvedCli)) {
+    throw new Error('Node.js or CLI path contains unsupported quote or newline characters for OS scheduling.');
+  }
   const synced: string[] = [];
   const notes: string[] = [];
 
@@ -432,6 +435,7 @@ export async function syncSchedulesToOs(
           : `*-*-* ${sched.time}:00`;
 
       const nodeBinDir = path.dirname(nodeBin);
+      const userLocalBin = path.join(os.homedir(), '.local', 'bin');
       const serviceContent = [
         '[Unit]',
         `Description=Backups Pro (${sched.name})`,
@@ -439,7 +443,7 @@ export async function syncSchedulesToOs(
         '',
         '[Service]',
         'Type=oneshot',
-        `Environment="PATH=${nodeBinDir}:/usr/local/bin:/usr/bin:/bin"`,
+        `Environment="PATH=${nodeBinDir}:${userLocalBin}:/usr/local/bin:/usr/bin:/bin:/snap/bin"`,
         `ExecStart="${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`,
         `WorkingDirectory=${os.homedir()}`,
         'Nice=10',
@@ -532,8 +536,15 @@ export async function triggerOsScheduleNow(scheduleId: string): Promise<{ starte
     return { started: true, taskName };
   }
   const stem = getLinuxUnitStem(scheduleId);
-  await execFileAsync('systemctl', ['--user', 'start', `${stem}.service`], { timeout: 10_000 });
-  return { started: true, taskName: `${stem}.service` };
+  try {
+    await execFileAsync('systemctl', ['--user', 'start', `${stem}.service`], { timeout: 10_000 });
+    return { started: true, taskName: `${stem}.service` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Could not start systemd user service "${stem}.service" (${msg}). Click "Save & apply jobs" first, or on cron-only Linux hosts test directly with: npm run cli -- run --scheduled --schedule-id ${sanitizeSlug(scheduleId, 'default', 32)}`
+    );
+  }
 }
 
 export async function removeLegacySchedules(): Promise<{ removed: string[] }> {

@@ -151,3 +151,35 @@ test('Pure-TS PAX tar preserves >120 char paths and supports selective single-re
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('extractPaxTarFile blocks out-of-root symlinks while extracting safe files cleanly', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'bb-tar-sec-'));
+  try {
+    const srcFile = path.join(tmp, 'hello.txt');
+    await fsp.writeFile(srcFile, 'safe-data', 'utf8');
+    const st = await fsp.stat(srcFile);
+    const tarPath = path.join(tmp, 'mixed.tar');
+    await createPaxTarFile(
+      [
+        { relPath: 'project/hello.txt', absPath: srcFile, kind: 'file', size: st.size, mode: 0o644, mtimeMs: st.mtimeMs },
+        { relPath: 'project/escape-rel', absPath: srcFile, kind: 'symlink', size: 0, mode: 0o777, mtimeMs: st.mtimeMs, linkTarget: '../../../outside.txt' },
+        { relPath: 'project/escape-abs', absPath: srcFile, kind: 'symlink', size: 0, mode: 0o777, mtimeMs: st.mtimeMs, linkTarget: '/etc/passwd' },
+      ],
+      tarPath
+    );
+
+    const skipped: Array<{ path: string; reason: string }> = [];
+    const dest = path.join(tmp, 'restore');
+    await extractPaxTarFile(tarPath, dest, {
+      onSkippedSymlink: (info) => skipped.push({ path: info.path, reason: info.reason }),
+    });
+
+    assert.equal(await fsp.readFile(path.join(dest, 'project', 'hello.txt'), 'utf8'), 'safe-data');
+    assert.equal(fs.existsSync(path.join(dest, 'project', 'escape-rel')), false);
+    assert.equal(fs.existsSync(path.join(dest, 'project', 'escape-abs')), false);
+    assert.equal(skipped.length, 2);
+    assert.ok(skipped.every((s) => s.reason.includes('escaping restore root')));
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { resolveAppDirectories } from './paths.js';
+import { expandUserPath, getLinuxExtraBinDirs, resolveAppDirectories, resolveCommandAbsolutePath } from './paths.js';
 import { execFileAsync } from './process.js';
 import zlib from 'node:zlib';
 import {
@@ -92,18 +92,25 @@ export function assertFormatAllowedForDestination(
 
 export async function findSevenZipExecutable(configured?: string): Promise<string | null> {
   const candidates: string[] = [];
-  if (configured?.trim()) candidates.push(configured.trim());
+  if (configured?.trim()) candidates.push(expandUserPath(configured.trim()));
   if (process.platform === 'win32') {
     candidates.push(
       'C:\\Program Files\\7-Zip\\7z.exe',
       'C:\\Program Files (x86)\\7-Zip\\7z.exe',
-      '7z.exe',
-      '7z'
+      await resolveCommandAbsolutePath('7z.exe'),
+      await resolveCommandAbsolutePath('7z')
     );
   } else {
-    candidates.push('7z', '7zz', '/usr/bin/7z', '/usr/bin/7zz', '/usr/local/bin/7z', '/usr/local/bin/7zz');
+    candidates.push(
+      await resolveCommandAbsolutePath('7zz'),
+      await resolveCommandAbsolutePath('7z'),
+      ...getLinuxExtraBinDirs().flatMap((dir) => [path.join(dir, '7zz'), path.join(dir, '7z')])
+    );
   }
+  const seen = new Set<string>();
   for (const bin of candidates) {
+    if (!bin || seen.has(bin)) continue;
+    seen.add(bin);
     try {
       await execFileAsync(bin, ['i'], { timeout: 5000 });
       return bin;
@@ -115,8 +122,21 @@ export async function findSevenZipExecutable(configured?: string): Promise<strin
 }
 
 export async function findResticExecutable(configured?: string): Promise<string | null> {
-  const candidates = [configured?.trim(), 'restic', path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'restic.exe' : 'restic')].filter((v): v is string => Boolean(v));
+  const candidates: string[] = [];
+  if (configured?.trim()) candidates.push(expandUserPath(configured.trim()));
+  candidates.push(await resolveCommandAbsolutePath('restic'));
+  if (process.platform !== 'win32') {
+    for (const dir of getLinuxExtraBinDirs()) {
+      candidates.push(path.join(dir, 'restic'));
+    }
+  }
+  candidates.push(
+    path.join(resolveAppDirectories().stateDir, 'tools', process.platform === 'win32' ? 'restic.exe' : 'restic')
+  );
+  const seen = new Set<string>();
   for (const bin of candidates) {
+    if (!bin || seen.has(bin)) continue;
+    seen.add(bin);
     try {
       await execFileAsync(bin, ['version'], { timeout: 5000 });
       return bin;
@@ -419,7 +439,7 @@ export async function runResticBackup(params: {
   for (const ex of [...params.excludeDirs, ...params.excludeFiles]) {
     if (ex.toLowerCase() !== '.git') args.push('--exclude', ex);
   }
-  args.push(...params.sourcePaths);
+  args.push('--', ...params.sourcePaths);
 
   const { stdout } = await execFileAsync(restic, args, { env, timeout: 4 * 60 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
   let snapshotId = '';

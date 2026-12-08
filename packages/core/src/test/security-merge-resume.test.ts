@@ -6,18 +6,24 @@ import test from 'node:test';
 import {
   BackupCatalog,
   buildLocalFleetStatus,
+  copyVerifiedToDestination,
   createDefaultMachineConfig,
   createDefaultProfileConfig,
   executeBackupRun,
+  isGnomeGvfsGoogleDrivePath,
+  isGnomeGvfsPath,
   listPendingDeliveries,
   listRcloneAuditEntries,
   loadAppConfig,
   mergeProfileConfigs,
+  parseSoftwareVersionOutput,
+  pickHighestSemverTag,
   resumePendingDelivery,
   runCloudPullJob,
   runResticBackup,
   saveAppConfig,
   scanSourceRoots,
+  validateCloudPullJobInputs,
   type AppConfig,
   type ExternalScheduleInfo,
 } from '../index.js';
@@ -364,4 +370,80 @@ test('fresh installs start completely blank while existing saved profile and mac
     else process.env.BACKUPS_PRO_HOME = prevHome;
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('Linux tool version parsing, semver tag selection, GNOME GVFS guards, and rclone flag-injection defense', async () => {
+  // Linux p7zip-full [64] banner, 7zz (z) banner, rclone, restic, git
+  assert.equal(parseSoftwareVersionOutput('sevenZip', '7-Zip [64] 16.02 : Copyright (c) 1999-2016 Igor Pavlov'), '16.02');
+  assert.equal(parseSoftwareVersionOutput('sevenZip', '7-Zip (z) 24.08 (x64) : Copyright (c) 1999-2024 Igor Pavlov'), '24.08');
+  assert.equal(parseSoftwareVersionOutput('rclone', 'rclone v1.68.2\n- os/version: ubuntu 24.04'), '1.68.2');
+  assert.equal(parseSoftwareVersionOutput('rclone', 'rclone v1.60.1-DEV\n- os/version: ubuntu 24.04'), '1.60.1-DEV');
+  assert.equal(parseSoftwareVersionOutput('restic', 'restic 0.17.3 compiled with go1.23.3 on linux/amd64'), '0.17.3');
+  assert.equal(parseSoftwareVersionOutput('git', 'git version 2.43.0'), '2.43.0');
+
+  // Semver tag ordering (lexicographical 'v2.9.5' must NOT beat 'v2.49.0')
+  assert.equal(
+    pickHighestSemverTag([{ name: 'v2.9.5' }, { name: 'v2.49.0' }, { name: 'v2.48.1' }, { name: 'v2.50.0-rc0' }]),
+    'v2.49.0'
+  );
+
+  // GNOME Online Accounts GVFS path detection & safety guard
+  const gvfsGdrive = '/run/user/1000/gvfs/google-drive:host=example.com,user=dev';
+  const gvfsOnedrive = '/run/user/1000/gvfs/onedrive:host=example.com,user=dev';
+  assert.equal(isGnomeGvfsPath(gvfsGdrive), true);
+  assert.equal(isGnomeGvfsGoogleDrivePath(gvfsGdrive), true);
+  assert.equal(isGnomeGvfsPath(gvfsOnedrive), true);
+  assert.equal(isGnomeGvfsGoogleDrivePath(gvfsOnedrive), false);
+  assert.equal(isGnomeGvfsPath('/home/dev/OneDrive'), false);
+  await assert.rejects(
+    () => copyVerifiedToDestination('dummy.bbx', `${gvfsGdrive}/Backups-Pro`, 'test.bbx'),
+    /opaque Drive IDs/
+  );
+
+  // rclone CLI flag-injection guards
+  assert.ok(
+    validateCloudPullJobInputs({
+      id: 'p1',
+      name: 'Bad Remote',
+      enabled: true,
+      provider: 'google-drive',
+      rcloneRemote: '--config=/tmp/evil',
+      remoteSubpath: '',
+      targetDestinationId: 'd1',
+      targetSubfolder: 'gdrive',
+      versionDeletedFiles: true,
+      encryptAtRest: false,
+    })?.includes('must not start with "-"')
+  );
+  assert.ok(
+    validateCloudPullJobInputs({
+      id: 'p2',
+      name: 'Bad BWLimit',
+      enabled: true,
+      provider: 'google-drive',
+      rcloneRemote: 'gdrive:',
+      remoteSubpath: '',
+      bandwidthLimit: '10M --exec=evil',
+      targetDestinationId: 'd1',
+      targetSubfolder: 'gdrive',
+      versionDeletedFiles: true,
+      encryptAtRest: false,
+    })?.includes('Invalid rclone bandwidth limit')
+  );
+  assert.equal(
+    validateCloudPullJobInputs({
+      id: 'p3',
+      name: 'Valid Remote',
+      enabled: true,
+      provider: 'google-drive',
+      rcloneRemote: 'gdrive:',
+      remoteSubpath: 'Photos',
+      bandwidthLimit: '15M',
+      targetDestinationId: 'd1',
+      targetSubfolder: 'gdrive',
+      versionDeletedFiles: true,
+      encryptAtRest: false,
+    }),
+    null
+  );
 });

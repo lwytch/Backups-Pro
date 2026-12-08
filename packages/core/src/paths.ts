@@ -165,9 +165,9 @@ export async function atomicMoveWithRetry(src: string, dst: string, maxAttempts 
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === 'EXDEV') {
+      if (code === 'EXDEV' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
         await fsp.copyFile(toLongPath(src), toLongPath(dst));
-        await fsp.unlink(toLongPath(src));
+        await fsp.unlink(toLongPath(src)).catch(() => {});
         return;
       }
       lastError = err;
@@ -179,6 +179,68 @@ export async function atomicMoveWithRetry(src: string, dst: string, maxAttempts 
     }
   }
   throw lastError;
+}
+
+export function getLinuxExtraBinDirs(): string[] {
+  if (process.platform === 'win32') return [];
+  const home = os.homedir();
+  return [...new Set([
+    path.join(home, '.local', 'bin'),
+    path.join(home, 'bin'),
+    '/usr/local/bin',
+    '/usr/bin',
+    '/snap/bin',
+    '/opt/homebrew/bin',
+  ])];
+}
+
+/**
+ * Resolves a bare command name (e.g. `rclone`, `restic`, `7z`, `git`) to its concrete absolute path
+ * on disk across PATH plus common Linux user/system binary directories (so GUI launches and
+ * `fs.access(W_OK)` writability checks work accurately even when desktop launchers trim PATH).
+ */
+export async function resolveCommandAbsolutePath(bin: string): Promise<string> {
+  const trimmed = bin.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.includes('/') || trimmed.includes('\\') || trimmed.startsWith('~')) {
+    return expandUserPath(trimmed);
+  }
+
+  const pathDirs = (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  const searchDirs = [...new Set([...pathDirs, ...getLinuxExtraBinDirs()])];
+
+  if (process.platform === 'win32') {
+    const hasExt = /\.(exe|cmd|bat|com)$/i.test(trimmed);
+    const suffixes = hasExt ? [''] : ['.exe', '.cmd', '.bat', ''];
+    for (const dir of searchDirs) {
+      for (const ext of suffixes) {
+        const candidate = path.join(dir, `${trimmed}${ext}`);
+        try {
+          const st = await fsp.stat(candidate);
+          if (st.isFile()) return candidate;
+        } catch {
+          // continue
+        }
+      }
+    }
+    return trimmed;
+  }
+
+  for (const dir of searchDirs) {
+    const candidate = path.join(dir, trimmed);
+    try {
+      const st = await fsp.stat(candidate);
+      if (st.isFile() && (st.mode & 0o111) !== 0) {
+        return candidate;
+      }
+    } catch {
+      // continue
+    }
+  }
+  return trimmed;
 }
 
 export async function writeFileAtomic(filePath: string, content: string | Buffer, mode?: number): Promise<void> {
