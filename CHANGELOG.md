@@ -10,6 +10,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 - **Dedicated Support Project Tab (`SupportPage.tsx`)**:
   - Added a dedicated **Support Project** sidebar tab (also reachable via Command Palette `Ctrl+K`) with a themed **Support Backups Pro** / **Buy Me a Coffee** card (`buymeacoffee.com/lwytch`) matching Notifications Pro's wording and styling, backed by an allowlisted `https:` external-link IPC handler (`bb:open-external`).
 
+### Changed
+
+- **Updating After `git pull` Documentation (`README.md` & `HelpPage.tsx`)**:
+  - Added clear Windows and Linux update instructions and a Troubleshooting entry explaining how to quit hidden tray instances (`B` tray icon → **Quit Backups Pro**, or `pkill -f "Backups-Pro/packages/desktop"` on Linux GNOME), rebuild (`npm run build`), refresh the desktop shortcut, and relaunch so updates appear immediately.
+
 ### Fixed
 
 - **Sanitized Fresh-Install Source Defaults (Zero Hardcoded Folder Paths)**:

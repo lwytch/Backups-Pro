@@ -125,6 +125,33 @@ npm start
 
 > To remove the Linux Applications menu entry later, run `bash scripts/install-linux-desktop.sh --uninstall` (and optionally `bash scripts/setup-linux.sh --remove-sandbox-profile` to remove `/etc/apparmor.d/backups-pro`). If you move the checkout or re-run `npm ci` on a non-AppArmor hardened kernel, run `bash scripts/setup-linux.sh --fix-sandbox` to refresh the Electron sandbox. Enable **Start Backups Pro in the tray when I sign in to Linux** under **Setup → This Machine** to register `~/.config/autostart/backups-pro.desktop`. Headless scheduled backups run independently via `systemd --user` timers (`Persistent=true`, with your Node 22 binary directory pinned into `PATH`) or `cron`.
 
+### Updating Backups Pro After `git pull` (Windows & Linux)
+
+Because `git pull` only updates source files (not the compiled `dist/` bundles) and closing the window hides Backups Pro to the system tray (where single-instance mode keeps waking up the older running process), always **quit the running tray instance** and **rebuild** after pulling updates:
+
+**Windows (PowerShell):**
+```powershell
+# 1. Right-click the "B" icon in your Windows system tray → Quit Backups Pro
+# 2. Pull updates, rebuild, and launch fresh
+git pull
+npm run build
+npm start
+```
+
+**Linux (Bash):**
+```bash
+# 1. Quit any running/hidden Backups Pro tray instance (especially on GNOME where tray icons may be hidden)
+pkill -f "Backups-Pro/packages/desktop" || true
+
+# 2. Pull updates, rebuild, refresh the Applications menu shortcut, and launch fresh
+git pull
+npm run build
+bash scripts/install-linux-desktop.sh
+npm start
+```
+
+> If `package-lock.json` changed in an update, run `npm ci` before `npm run build` (and re-run `bash scripts/setup-linux.sh --fix-sandbox` on non-AppArmor Linux hosts if needed).
+
 ### Windows vs Linux Parity Matrix
 
 | Capability | Windows | Linux |
@@ -265,6 +292,7 @@ node scripts/decrypt-bbx.mjs path/to/backup.tar.zst.bbx restored.tar.zst
 
 | Symptom | Fix |
 | :--- | :--- |
+| Desktop app still shows an older UI after `git pull` and `npm run build` | Closing the window hides Backups Pro to the system tray, and single-instance mode focuses that older running process on relaunch. Right-click the **`B`** tray icon → **Quit Backups Pro** (or on Linux run `pkill -f "Backups-Pro/packages/desktop" \|\| true` if the tray icon is hidden on GNOME), confirm `git log -n 1 --oneline` matches the latest commit, run `npm run build` (and `bash scripts/install-linux-desktop.sh` on Linux so the app menu points to this checkout), then launch again. |
 | Linux `npm ci` fails with `EBADENGINE` (unsupported Node/npm version) | Linux distro repos often ship Node 18/20. Run `bash scripts/setup-linux.sh` — it automatically installs Node.js 22 LTS per-user via `nvm` (zero `sudo`), builds the workspace, configures the Electron sandbox, and installs the Applications menu launcher with Node 22 pinned in `PATH`. |
 | Ubuntu 24.04+ / Linux fails to launch Electron (`chrome-sandbox` / `setuid_sandbox_host.cc`) | Ubuntu 23.10+/24.04+ restricts unprivileged user namespaces via AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`). Run `bash scripts/setup-linux.sh --fix-sandbox` to install a targeted `/etc/apparmor.d/backups-pro` profile (keeps Chromium's full sandbox active and survives future `npm ci` runs) or configure `chrome-sandbox` (`root:root 4755`) automatically on non-AppArmor hardened kernels. |
 | Linux software update command failed (`7zip` not found or `rclone selfupdate` permission denied) | Backups Pro auto-detects `apt` (`7zip \|\| p7zip-full`), `dnf`, `pacman`, and `zypper`, and only runs `rclone selfupdate` / `restic self-update` when the binary is user-writable. Re-open **Software & Security** and click **Check installed versions & updates** to refresh your distro commands. |
@@ -358,6 +386,7 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 
 ### Unreleased
 
+- **Updating After `git pull` Guide (Windows & Linux):** Added explicit update & tray-restart instructions (including stopping hidden background/tray instances on Linux GNOME with `pkill -f "Backups-Pro/packages/desktop"`) to `README.md` and `Help & Guide` so pulled updates always load the freshly built UI.
 - **Dedicated Support Project Tab:** Added a dedicated **Support Project** sidebar tab (`SupportPage.tsx`) featuring a themed **Buy Me a Coffee** card (`buymeacoffee.com/lwytch`) with allowlisted `https:` browser opening across Windows and Linux.
 - **Blank Fresh-Install Folder Defaults:** Removed hardcoded starter folder paths from fresh-install `machine.json` generation (`sourceBindings` now starts empty until you bind folders in **Sources & Git**, leaving existing saved `machine.json` setups completely untouched) and replaced remaining path examples across the UI and docs with generic placeholders (`C:\Path\To\Projects`, `~/projects`).
 - **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Setup:** Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile (keeping Chromium's full sandbox enabled and surviving future `npm ci` reinstalls) with an automatic `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels, plus clear remediation guidance in `packages/desktop/launch.mjs` if Electron fails to launch before sandbox setup.
