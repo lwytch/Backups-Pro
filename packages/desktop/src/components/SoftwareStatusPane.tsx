@@ -5,11 +5,9 @@ import type { BootstrapPayload } from '../types/bridge';
 export function SoftwareStatusPane({
   config,
   tools,
-  onOpen,
 }: {
   config: AppConfig;
   tools: BootstrapPayload['tools'];
-  onOpen: () => void;
 }) {
   const rows = [
     {
@@ -65,9 +63,6 @@ export function SoftwareStatusPane({
           );
         })}
       </div>
-      <button onClick={onOpen} className="text-bb-info hover:underline text-left">
-        Software &amp; security
-      </button>
     </section>
   );
 }

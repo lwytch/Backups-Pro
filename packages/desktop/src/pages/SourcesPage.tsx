@@ -31,8 +31,9 @@ export const SourcesPage: React.FC<{
   liveActive?: boolean;
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onRunGroup?: (groupId: string, mode?: BackupMode) => void;
+  onNavigate?: (tab: string) => void;
   onToast: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, liveActive = false, onSaveConfig, onRunGroup, onToast }) => {
+}> = ({ config, liveActive = false, onSaveConfig, onRunGroup, onNavigate, onToast }) => {
   const [repos, setRepos] = useState<GitRepoHealth[]>([]);
   const [scanning, setScanning] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -390,6 +391,23 @@ export const SourcesPage: React.FC<{
                     {group.format === 'git-bundle-bbx' && <option value="git-bundle-bbx">Git bundle (legacy selection)</option>}
                   </select>
                 </label>
+
+                {group.format === 'restic' && !config.profile.toolSecurity.allowRestic && (
+                  <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-bb-warning flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <strong>restic is currently locked OFF</strong> on {config.machine.machineName}. Enable it in Software &amp; Security before running this group.
+                    </span>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('software')}
+                        className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] font-mono text-bb-warning hover:bg-amber-500/20 shrink-0"
+                      >
+                        Enable in Software &amp; Security →
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {group.format !== 'restic' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

@@ -164,19 +164,36 @@ npm start
 | **Desktop Window Chrome** | Unified frameless custom title bar (`B` logo, drag/snap, Min/Max/Close-to-tray, zero Electron menu bar) | Unified frameless custom title bar (X11 & Wayland CSD, drag/maximize, Min/Max/Close-to-tray, zero menu bar) |
 | **App Menu Shortcut** | `.\scripts\install-start-menu.ps1` | `bash scripts/install-linux-desktop.sh` |
 | **Tray Sign-In Auto-Start** | `HKCU\...\Run` (toggle in **Setup**) | `~/.config/autostart/backups-pro.desktop` (toggle in **Setup**) |
-| **Software Install/Update** | One-click official `winget` commands | Auto-detected `apt`/`dnf`/`pacman`/`zypper` commands + writable self-updates |
-| **Cloud Sync Folders** | Google Drive, OneDrive, Dropbox, iCloud, NordLocker, NAS | Dropbox (`~/.dropbox/info.json`), custom mounts (`abraunegg/onedrive`, Insync, SMB/SSHFS) |
+| **Software Install/Update** | One-click official `winget` commands + custom binary paths | Auto-detected `apt`/`dnf`/`pacman`/`zypper` commands, writable self-updates, resolved binary paths (`~/.local/bin`, `/usr/local/bin`, `/snap/bin`) + custom binary path overrides |
+| **Cloud Sync Folders** | Google Drive, OneDrive, Dropbox, iCloud, NordLocker, NAS | Dropbox (`~/.dropbox/info.json`), GNOME Online Accounts GVFS (OneDrive/WebDAV + Google Drive ID-mount safety warning), Insync, `abraunegg/onedrive`, Nextcloud, pCloud, `fuse.rclone`, SMB/SSHFS |
 
 ---
 
-## Requirements
+## Requirements & Optional External Tools
 
-- **Node.js `>= 22.15.0`** (uses built-in `node:sqlite`, `node:crypto`, `node:zlib` — zero native C++ `node-gyp` build dependencies; `scripts/check-node-version.mjs` validates this before build/start with clear upgrade steps)
-- **Git** (separate external CLI tool used read-only for repository health, `git fsck` verification, and optional Channel B Private Config Git Repo sync)
-- **Optional external tools** (separate third-party tools — **not bundled**; auto-detected and updatable in **Software & Security**):
-  - **7-Zip (`7z` / `7zz`)** — only required for `.7z.bbx` or `.7z` formats
-  - **Rclone (`rclone`)** — locked OFF by default; only required for opt-in **Cloud Pull**
-  - **Restic (`restic`)** — locked OFF by default; only required for opt-in Local/USB/NAS deduplicated repositories
+### Required
+- **Node.js `>= 22.15.0`** — uses built-in `node:sqlite`, `node:crypto`, and `node:zlib` (zero native C++ `node-gyp` build dependencies; `scripts/check-node-version.mjs` checks this automatically).
+- **Git** — separate external CLI tool used strictly read-only for repository health, `git fsck` verification, and optional Channel B Private Config Git Repo sync.
+
+### Optional External Tools (`7-Zip`, `rclone`, `restic`) — Do You Need Them?
+
+> **Short answer: No — Backups Pro's default Native AEAD (`.tar.zst.bbx`) and Plain File Copy engines work 100% out of the box with zero optional tools installed.**
+
+All optional tools are separate third-party binaries (**never bundled**). Both **`rclone`** and **`restic`** stay **locked OFF by default** per machine for defense-in-depth and are never unlocked by installing them or by multi-machine Config Sync.
+
+| Tool | What It Does | Do I Need It? | How to Install (Windows / Linux) | How to Enable in Backups Pro |
+| :--- | :--- | :--- | :--- | :--- |
+| **7-Zip** (`7z` / `7zz`) | Compresses `.7z.bbx` (AEAD-wrapped) or classic `.7z` archives | **Optional** — skip if using native `.tar.zst.bbx` or Plain File Copy | **Win:** `winget install --id 7zip.7zip --exact`<br>**Linux:** `sudo apt install -y 7zip` (or `p7zip-full` / `dnf install p7zip p7zip-plugins`) | Works automatically once detected in **Software & Security** |
+| **rclone** | One-way **Cloud-to-Local Pull** (downloads Google Drive / OneDrive / Dropbox directly onto an external USB drive with `--backup-dir` versioning and zero `C:` mirroring) | **Optional** — skip if you only back up local folders *out* to cloud/USB | **Win:** `winget install --id Rclone.Rclone --exact`<br>**Linux (latest official):** `curl -fsSL https://rclone.org/install.sh \| sudo bash` *(Ubuntu/Debian `apt` ships older versions)* | Open **Software & Security** → click **Enable rclone** on the rclone card (or toggle the security gate on **Cloud Pull**). Lock OFF again when done. |
+| **restic** | Encrypted deduplicated chunk repositories strictly on **Local, USB, or NAS** storage (always blocked on desktop cloud sync folders) | **Optional** — skip if using native `.tar.zst.bbx` Full/Differential or Plain File Copy | **Win:** `winget install --id restic.restic --exact`<br>**Linux:** `sudo apt install -y restic` *(or place the latest official binary in `~/.local/bin/restic` to enable one-click `restic self-update`)* | Open **Software & Security** → click **Enable restic** on the restic card, then pick **Restic** in **Sources & Git**. |
+
+> **Linux version tip:** After installing or upgrading a tool manually on Linux, click **Check installed versions & updates** in **Software & Security**. Backups Pro probes `PATH`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, and `/snap/bin` and displays the exact resolved binary path on each card. If your distro's `apt` package shadows a newer manual binary, expand **Custom binary path** on that tool's card to point directly to your newer binary.
+
+### GNOME Online Accounts & Linux Cloud Drives
+
+On Linux desktops (especially Ubuntu / Fedora GNOME), cloud storage connects differently than Windows desktop sync apps:
+- **Works out of the box (auto-detected in Destinations → Auto-Detect):** Dropbox (`~/.dropbox/info.json` & `~/Dropbox`), `abraunegg/onedrive` (`~/OneDrive`, `~/OneDrive - *`), **Insync** (`~/Insync/...`), **Nextcloud** (`~/Nextcloud`), **pCloud** (`~/pCloudDrive`), **MEGA** (`~/MEGAsync`), active `rclone mount` / `google-drive-ocamlfuse` FUSE mounts (`/proc/mounts`), and **GNOME Online Accounts OneDrive (GNOME 46+) & WebDAV** under `/run/user/$UID/gvfs/` (Backups Pro automatically uses FUSE-safe verified writes on GVFS mounts).
+- **Important GNOME Online Accounts Google Drive limitation:** GNOME's built-in `gvfs/google-drive:` mount exposes opaque Google Drive object IDs instead of real filenames and breaks atomic `.partial` → rename archive writes. Backups Pro detects it and blocks unsafe direct archive writes to `gvfs/google-drive:` — for Google Drive on Linux, use **Insync**, **`rclone mount --vfs-cache-mode writes`**, or Backups Pro's opt-in **Cloud Pull**.
 
 ---
 
@@ -387,6 +404,11 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 
 ### Unreleased
 
+- **Linux Parity, GNOME Cloud Drives, `rclone`/`restic` Controls & Security Hardening:**
+  - Fixed Linux tool & version detection across `git`, `7-Zip` (`p7zip-full` `[64]` banner parsing), `rclone`, and `restic` by resolving absolute binary paths across `PATH`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, and `/snap/bin` (fixing Linux writable self-update detection, desktop launcher/`systemd` `PATH`, and `git/git` semantic tag sorting), plus per-card **Enable / Lock OFF** switches for `rclone`/`restic`, **Custom binary path** overrides in **Software & Security**, and a complete **Optional External Tools** guide in `README.md` & `Help & Guide`.
+  - Added Linux cloud auto-detection for **GNOME Online Accounts (GVFS)** (`onedrive:`, `dav:`, and safety-guarded detection for `google-drive:` ID mounts), `fuse.rclone` / `google-drive-ocamlfuse` (`/proc/mounts`), Insync, Nextcloud, pCloud, and MEGA, plus FUSE-safe verified destination writes.
+  - Standardized desktop layout spacing across all tabs, expanded **Support Project** cards to full content width, added an empty-state card to **Destinations**, and removed the redundant `Software & security` link inside the sidebar software status box.
+  - Hardened security to **0 npm audit vulnerabilities** (upgraded Electron to `45.6.1`), restricted `bb:open-path` to directories only (`showItemInFolder` for files), blocked Electron popups & external renderer navigation, added tar extraction symlink-escape protection, and guarded `rclone`/`restic` against CLI flag injection.
 - **Linux Dock & App-Menu `B` Logo Fix + Icon Cache Clear:** Aligned Wayland `app_id` / X11 `WM_CLASS` (`desktopName: "backups-pro.desktop"`, `CHROME_DESKTOP=backups-pro.desktop`, `--class=backups-pro`, `StartupWMClass=backups-pro`), updated `scripts/install-linux-desktop.sh` to install the 256×256 `B` logo into the XDG hicolor theme (`~/.local/share/icons/hicolor/256x256/apps/backups-pro.png`) with a `--clear-icon-cache` flag, and documented GNOME/KDE cache clearing in `README.md` and `Help & Guide`.
 - **Updating After `git pull` Guide (Windows & Linux):** Added explicit update & tray-restart instructions (including stopping hidden background/tray instances on Linux GNOME with `pkill -f "Backups-Pro/packages/desktop"`) to `README.md` and `Help & Guide` so pulled updates always load the freshly built UI.
 - **Dedicated Support Project Tab:** Added a dedicated **Support Project** sidebar tab (`SupportPage.tsx`) featuring a themed **Buy Me a Coffee** card (`buymeacoffee.com/lwytch`) with allowlisted `https:` browser opening across Windows and Linux.

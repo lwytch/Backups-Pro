@@ -133,11 +133,11 @@ export const BackupsPage: React.FC<{
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">Backups & Provenance Ledger</h1>
-          <p className="text-xs text-slate-400">
+          <h1 className="text-lg font-semibold tracking-tight">Backups &amp; Provenance Ledger</h1>
+          <p className="text-xs text-slate-400 mt-0.5">
             Exact visibility of Origin Machine + Origin Drive + Source Group → Stored Destinations across all machines
           </p>
         </div>
@@ -539,7 +539,18 @@ export const BackupsPage: React.FC<{
               <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                 {(() => {
                   const archivePath = resolveFirstMountedArchivePath(selected);
-                  if (selected.format === 'plain-copy' || selected.format === 'restic') return <button disabled={!archivePath} className="text-sm text-bb-info" onClick={() => archivePath && window.backupsPro?.openPath(archivePath)}>{selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}</button>;
+                  if (selected.format === 'plain-copy' || selected.format === 'restic') {
+                    return (
+                      <button
+                        disabled={!archivePath}
+                        onClick={() => archivePath && window.backupsPro?.openPath(archivePath)}
+                        className="flex-1 rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-3 py-1.5 text-xs font-mono text-bb-info flex items-center justify-center gap-1.5"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        {selected.format === 'restic' ? 'Open restic repository' : 'Open verified folder'}
+                      </button>
+                    );
+                  }
                   return (
                     <>
                       <button

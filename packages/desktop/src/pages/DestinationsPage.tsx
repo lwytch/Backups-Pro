@@ -175,10 +175,10 @@ export const DestinationsPage: React.FC<{
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Outbound Destinations &amp; USB Drives</h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 mt-0.5">
             Where backups from this PC are written — Zero-OAuth cloud sync folders + 3-tier USB drive identity (immune to drive-letter changes)
           </p>
         </div>
@@ -216,16 +216,22 @@ export const DestinationsPage: React.FC<{
                     {d.notes && <div className="text-[10px] text-slate-400 mt-1">{d.notes}</div>}
                   </div>
                 </div>
-                <button
-                  onClick={() =>
-                    d.type === 'external-drive'
-                      ? void registerExternalUsbDrive(d.rootPath, d.suggestedName)
-                      : void addDestination(d.type, d.suggestedName, d.rootPath, d.type === 'icloud' ? 500 : 0)
-                  }
-                  className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 py-1 text-[11px] font-mono text-bb-info"
-                >
-                  + Add {d.type === 'external-drive' ? '& Anchor USB Drive' : 'Destination'}
-                </button>
+                {d.available ? (
+                  <button
+                    onClick={() =>
+                      d.type === 'external-drive'
+                        ? void registerExternalUsbDrive(d.rootPath, d.suggestedName)
+                        : void addDestination(d.type, d.suggestedName, d.rootPath, d.type === 'icloud' ? 500 : 0)
+                    }
+                    className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 py-1 text-[11px] font-mono text-bb-info"
+                  >
+                    + Add {d.type === 'external-drive' ? '& Anchor USB Drive' : 'Destination'}
+                  </button>
+                ) : (
+                  <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] font-mono text-bb-warning text-center">
+                    Not recommended for direct archive writes — see note above
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -249,6 +255,14 @@ export const DestinationsPage: React.FC<{
       </div>
 
       {/* Configured Destinations Cards */}
+      {config.profile.destinations.length === 0 ? (
+        <div className="bb-card p-6 text-center space-y-1.5">
+          <div className="text-sm font-semibold text-slate-200">No destinations configured yet</div>
+          <p className="text-xs text-slate-400 max-w-lg mx-auto">
+            Click <strong>Auto-Detect Cloud &amp; Drives</strong> or <strong>Register USB Drive</strong> above, or pick a cloud provider tile to set up where encrypted snapshots are saved.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {config.profile.destinations.map((dest) => {
           const ext = dest.driveId ? externalDrives.find((e) => e.registry.driveId === dest.driveId) : undefined;
@@ -494,6 +508,7 @@ export const DestinationsPage: React.FC<{
           );
         })}
       </div>
+      )}
 
       {/* Subtle Pointer to Dedicated Cloud Pull Page */}
       {onNavigate && (

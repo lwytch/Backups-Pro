@@ -12,11 +12,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Changed
 
+- **Optional External Tools (`rclone`/`restic`/`7-Zip`), Linux Cloud Docs & Desktop Layout Consistency**:
+  - Added per-card **Enable / Lock OFF** toggle buttons for `rclone` and `restic`, **Custom binary path** overrides (with Browse/Reset) on all 4 tool cards in `SoftwarePage.tsx`, an inline **Enable in Software & Security** prompt in `SourcesPage.tsx` when `restic` is chosen while locked OFF, and a clear **Optional External Tools** + **GNOME Online Accounts** guide in `README.md` and `HelpPage.tsx`.
+  - Removed the redundant `Software & security` link from the sidebar `SoftwareStatusPane.tsx` (already available in the sidebar nav above it), expanded `SupportPage.tsx` cards to full content width (removing `max-w-3xl`), added an empty-state card on `DestinationsPage.tsx`, styled the `plain-copy`/`restic` folder button consistently in `BackupsPage.tsx`, and standardized root/header spacing (`space-y-5`, `items-start`, `mt-0.5`) across tabs.
 - **Updating After `git pull` Documentation (`README.md` & `HelpPage.tsx`)**:
   - Added clear Windows and Linux update instructions and a Troubleshooting entry explaining how to quit hidden tray instances (`B` tray icon → **Quit Backups Pro**, or `pkill -f "Backups-Pro/packages/desktop"` on Linux GNOME), rebuild (`npm run build`), refresh the desktop shortcut, and relaunch so updates appear immediately.
 
 ### Fixed
 
+- **Linux Tool Path Resolution, Version Detection & GNOME Online Accounts (GVFS) Cloud Support**:
+  - Fixed `findGitExecutable`, `findSevenZipExecutable`, `findRcloneExecutable`, and `findResticExecutable` to resolve concrete absolute binary paths across `PATH` plus `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, and `/snap/bin` (fixing Linux `isFileWritable` self-update detection, showing exact resolved paths, and including `~/.local/bin:/snap/bin` in `scripts/install-linux-desktop.sh`, Linux tray autostart, and `systemd --user` `PATH`).
+  - Fixed `readSoftwareVersion()` (`parseSoftwareVersionOutput`) to parse Linux `p7zip-full` banners (`7-Zip [64] 16.02`) as well as `7-Zip (a)/(z)`, `rclone`, `restic`, and `git`, and fixed Linux `git/git` upstream tag selection (`pickHighestSemverTag`) to sort semver tags semantically instead of lexicographically.
+  - Enhanced Linux cloud auto-detection (`destinations.ts`) for GNOME Online Accounts GVFS mounts (`onedrive:`, `dav:`, and safety-guarded detection for `google-drive:` Drive-ID mounts), `/proc/mounts` `fuse.rclone` / `fuse.google-drive-ocamlfuse`, Insync, `~/OneDrive - *`, Nextcloud, pCloud, and MEGA, plus FUSE-safe verified destination writes (`EOPNOTSUPP`/`ENOSYS` handling in `atomicMoveWithRetry` and GVFS direct-verify writes).
 - **Linux Dock & Applications Menu `B` Logo Support + Icon Cache Clearing**:
   - Fixed Linux Wayland (`app_id`) and X11 (`WM_CLASS`) window-to-launcher matching by setting `"productName": "Backups Pro"` and `"desktopName": "backups-pro.desktop"` in `packages/desktop/package.json`, exporting `CHROME_DESKTOP=backups-pro.desktop` and `--class=backups-pro` in `packages/desktop/launch.mjs`, `packages/desktop/electron/main.ts` (including Linux tray autostart), and `scripts/install-linux-desktop.sh` (`StartupWMClass=backups-pro`).
   - Updated `scripts/install-linux-desktop.sh` to install the 256×256 `B` logo into the standard XDG hicolor icon theme (`~/.local/share/icons/hicolor/256x256/apps/backups-pro.png`, `Icon=backups-pro`), added `--clear-icon-cache` to clear and rebuild GTK/XDG/KDE icon caches, and documented cache-clearing and GNOME Wayland/X11 refresh steps in `README.md` and `Help & Guide`.
@@ -26,6 +33,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 - **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Configuration**:
   - Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1` / `kernel.unprivileged_userns_clone=0`) and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile for the canonical Electron binary path (preserving Chromium's native sandbox and surviving future `npm ci` reinstalls), with an automatic SUID `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels.
   - Upgraded `packages/desktop/launch.mjs` to detect Linux user-namespace sandbox launch failures without false positives and print the exact one-command remediation (`bash scripts/setup-linux.sh --fix-sandbox` or `chrome-sandbox` permissions), and updated `scripts/install-linux-desktop.sh` to resolve canonical paths and hint cleanup on `--uninstall`.
+
+### Security
+
+- **Zero-Vulnerability Dependency Upgrade & Electron / Tar / CLI Hardening**:
+  - Upgraded `electron` (`packages/desktop/package.json` & `package-lock.json`) to `^45.6.1`, resolving all `npm audit` findings (**0 critical, 0 high, 0 moderate, 0 low** across all production and development dependencies).
+  - Hardened Electron IPC & navigation in `packages/desktop/electron/main.ts`: restricted `bb:open-path` to invoke `shell.openPath()` strictly on verified directories (using `shell.showItemInFolder()` for files so executables are never launched), and added `setWindowOpenHandler(() => ({ action: 'deny' }))` + `will-navigate` local-renderer origin guard.
+  - Hardened `extractPaxTarFile()` (`packages/core/src/tar.ts`) with symlink-ancestor verification (`assertNoSymlinkAncestors`) and out-of-root symlink target blocking (`isSymlinkTargetInsideRoot`) to prevent tar symlink-slip attacks during restore.
+  - Added CLI argument-injection guards in `packages/core/src/cloud-pull.ts` (`validateCloudPullJobInputs` rejecting leading `-` in `rcloneRemote`/`remoteSubpath`, validating `bandwidthLimit`, and adding `--` before positional paths), added `--` before source paths in `runResticBackup()` (`archive.ts`), and validated OS scheduler binary paths against quote/newline characters (`scheduler.ts`).
 
 ## [v1.1.1] - 2026-12-07
 

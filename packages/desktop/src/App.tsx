@@ -362,7 +362,7 @@ export const App: React.FC = () => {
           </nav>
 
           {data && (
-            <SoftwareStatusPane config={data.config} tools={data.tools} onOpen={() => setTab('software')} />
+            <SoftwareStatusPane config={data.config} tools={data.tools} />
           )}
         </aside>
 
@@ -415,6 +415,7 @@ export const App: React.FC = () => {
                   liveActive={data.liveState.active}
                   onSaveConfig={handleSaveConfig}
                   onRunGroup={(groupId, mode) => void handleRunBackup({ sourceGroupIds: [groupId], backupModeOverride: mode })}
+                  onNavigate={(t) => setTab(t as TabId)}
                   onToast={pushToast}
                 />
               )}

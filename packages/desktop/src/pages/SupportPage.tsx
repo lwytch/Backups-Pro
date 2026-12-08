@@ -18,13 +18,13 @@ export const SupportPage: React.FC<{
   };
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-5">
       <div>
         <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
           <Coffee className="h-5 w-5 text-bb-info" />
           Support Project
         </h1>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-400 mt-0.5">
           Backups Pro is free, privacy-first, and open source — support ongoing cross-platform development on Windows and Linux.
         </p>
       </div>

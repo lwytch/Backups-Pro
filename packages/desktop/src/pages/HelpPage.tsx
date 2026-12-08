@@ -216,8 +216,8 @@ export const HelpPage: React.FC<{
             body: 'For a destination using a desktop sync folder, Backups Pro writes an encrypted archive and the configured sync client transfers it. That client manages cloud authentication. Opt-in Cloud Pull uses rclone and its separate local configuration. Clients use credentials or OAuth tokens to authenticate with their intended provider. Backups Pro does not include the master passphrase or rclone.conf in its config vault. Source files can themselves contain secrets, so choose encrypted archives when confidentiality is required. Plain file copies are readable on the destination. Destination manifests expose archive, machine/group, timestamp, size and verification metadata while omitting source filenames and local paths.',
           },
           {
-            heading: 'Windows vs Linux Cloud Connections',
-            body: '• Windows: Auto-detects Google Drive for Desktop (`G:\\My Drive`), OneDrive Personal & Business (registry + profile, Files On-Demand safe), Dropbox (`info.json` + folder), iCloud Drive (500 MB split volumes), and NordLocker (locked-vault check).\n• Linux: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`) and common sync mounts (`~/GoogleDrive`, `~/OneDrive`, etc.). Because Google Drive, iCloud, and NordLocker do not ship native official Linux desktop clients, Linux users can bind any custom folder synced by Dropbox, `abraunegg/onedrive`, Insync, NAS/SMB/SSHFS mount, or External USB Drives (which work identically on both OSes via 3-tier drive identity).',
+            heading: 'Windows vs Linux Cloud Connections (Including GNOME Online Accounts)',
+            body: '• Windows: Auto-detects Google Drive for Desktop (`G:\\My Drive`), OneDrive Personal & Business (registry + profile, Files On-Demand safe), Dropbox (`info.json` + folder), iCloud Drive (500 MB split volumes), and NordLocker (locked-vault check).\n• Linux: Auto-detects Dropbox (`~/.dropbox/info.json` + `~/Dropbox`), Insync (`~/Insync/...`), `abraunegg/onedrive` (`~/OneDrive`, `~/OneDrive - *`), Nextcloud (`~/Nextcloud`), pCloud (`~/pCloudDrive`), MEGA (`~/MEGAsync`), active `rclone mount` / `google-drive-ocamlfuse` FUSE mounts (`/proc/mounts`), and GNOME Online Accounts GVFS mounts (`/run/user/$UID/gvfs/`).\n• GNOME Online Accounts caveat: GNOME 46+ OneDrive (`gvfs/onedrive:`) and WebDAV (`gvfs/dav:`) work using FUSE-safe verified writes (though `abraunegg/onedrive` or `rclone mount --vfs-cache-mode writes` is faster for multi-GB archives). GNOME Google Drive (`gvfs/google-drive:`) exposes opaque Drive IDs instead of filenames and breaks atomic archive writes, so Backups Pro flags and blocks unsafe direct writes there — use Insync, `rclone mount --vfs-cache-mode writes`, or opt-in Cloud Pull instead.',
           },
           {
             heading: 'Are Connections to Cloud Services Properly Encrypted?',
@@ -234,8 +234,8 @@ export const HelpPage: React.FC<{
         summary: 'How to lock down rclone/restic, audit every command on the dedicated Cloud Pull page, and update optional tools in one click.',
         items: [
           {
-            heading: 'Why rclone & restic Are Disabled by Default (and How to Toggle Them)',
-            body: 'Backups Pro does NOT need rclone or restic for normal encrypted backups or plain copies. Because rclone can hold cloud API OAuth tokens in its own config file (`rclone.conf`) and could be abused by malware if your OS account were ever compromised, BOTH `rclone` and `restic` are locked OFF by default in Backups Pro (`Software & Security` and the dedicated `Cloud Pull` page). Enable them ONLY when you explicitly need them, and disable them again immediately afterwards. Updating or installing `rclone` or `restic` NEVER unlocks these kill-switches. For maximum defense-in-depth, encrypt `rclone.conf` with a configuration password (`rclone config` -> Set configuration password) and use read-only scopes where supported (e.g., Google Drive `drive.readonly`).',
+            heading: 'Why rclone & restic Are Disabled by Default (and How to Enable Them)',
+            body: 'Backups Pro does NOT need rclone or restic for normal encrypted backups (`.tar.zst.bbx`) or plain copies. Because rclone can hold cloud API OAuth tokens in its own config file (`rclone.conf`) and could be abused by malware if your OS account were ever compromised, BOTH `rclone` and `restic` stay locked OFF by default per machine and are never unlocked by installing them or by Config Sync.\n• To enable `rclone`: open Software & Security and click "Enable rclone" directly on the rclone card (or toggle the security gate on Cloud Pull). Lock it OFF again when finished.\n• To enable `restic`: open Software & Security and click "Enable restic" directly on the restic card (or click the inline prompt in Sources & Git when choosing Restic format).\n• Defense-in-depth tip: encrypt `rclone.conf` with a configuration password (`rclone config` -> Set configuration password) and use read-only scopes where supported (e.g., Google Drive `drive.readonly`).',
           },
           {
             heading: 'Dedicated Cloud Pull Page & Full rclone Command Audit Trail',
@@ -246,8 +246,8 @@ export const HelpPage: React.FC<{
             body: 'Unlike Google Drive / OneDrive desktop apps (which mirror or cache files onto `C:`), `rclone sync <remote>: <ExternalDrive>\\Backups-Pro\\Cloud-Pull\\<provider>\\current --backup-dir ...` downloads files straight from the cloud API over HTTPS in memory buffers and writes directly onto your plugged-in External Hard Drive — zero bytes are mirrored on `C:`. Deleted or overwritten cloud files are moved into `versions/<timestamp>/` instead of being permanently lost. Cloud-to-Local Pull does NOT continuously watch/auto-sync actively changing cloud files; it runs ONLY when you manually click "Pull Now" or run `backups-pro cloud-pull run` on a schedule while your external drive is attached.',
           },
           {
-            heading: 'Software Update Alerts & One-Click Updates (Git, 7-Zip, rclone, restic)',
-            body: 'Open `Software & Security` and click "Check installed versions & updates" anytime to compare your installed versions against official allowlisted GitHub releases (`rclone/rclone`, `restic/restic`, `git-for-windows/git` / `git/git`, `ip7z/7zip`). On Windows, you can update or install any tool in one click via official `winget` package IDs right from its card (with installer output shown inline and versions refreshed automatically). On Linux, Backups Pro detects your active distro package manager (`apt` with `7zip || p7zip-full` fallback, `dnf`, `pacman`, or `zypper`) to generate working copyable commands, and only runs `rclone selfupdate` / `restic self-update` when the installed binary is user-writable (never failing on root-owned `/usr/bin` binaries). The desktop app also checks quietly on startup and shows a toast whenever an installed tool has an update.',
+            heading: 'Software Update Alerts, Custom Binary Paths & Linux apt Version Lag',
+            body: 'Open `Software & Security` and click "Check installed versions & updates" anytime to compare your installed versions against official allowlisted GitHub releases (`rclone/rclone`, `restic/restic`, `git-for-windows/git` / `git/git`, `ip7z/7zip`). Backups Pro probes `PATH`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, and `/snap/bin` and displays the exact resolved executable path on each card.\n• Windows: update or install any tool in one click via official `winget` package IDs right from its card.\n• Linux: Backups Pro detects `apt`/`dnf`/`pacman`/`zypper` and supports `rclone selfupdate` / `restic self-update` whenever the resolved binary is user-writable (e.g. `~/.local/bin/restic`). Note that Ubuntu/Debian `apt` packages for `rclone` and `restic` often trail upstream releases — use `curl -fsSL https://rclone.org/install.sh | sudo bash` or place the latest binary in `~/.local/bin` and (if needed) set **Custom binary path** on the tool card to override an older system binary.',
           },
         ],
       },
@@ -336,13 +336,13 @@ export const HelpPage: React.FC<{
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-bb-info" />
             Help &amp; Architecture Guide
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 mt-0.5">
             Complete searchable offline reference for Windows &amp; Linux — kept synchronized with every Backups Pro feature.
           </p>
         </div>
