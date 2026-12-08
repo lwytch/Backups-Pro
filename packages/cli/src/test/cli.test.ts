@@ -33,6 +33,33 @@ test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet
     await fsp.writeFile(path.join(srcDir, 'hello.txt'), 'hello backups pro\n', 'utf8');
 
     const cfg = await loadAppConfig();
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        description: 'CLI test group',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['dest-local'],
+      },
+    ];
+    cfg.profile.schedules = [
+      {
+        id: 'sched-nightly',
+        name: 'Nightly Encrypted Backup',
+        enabled: true,
+        cadence: 'daily',
+        time: '01:30',
+        catchUpOnLogon: true,
+        catchUpOnUnlock: true,
+        skipIfAlreadyBackedUpToday: true,
+        sourceGroupIds: ['git-projects'],
+        maxRuntimeHours: 6,
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [srcDir] };
     cfg.machine.destinationBindings = { 'dest-local': dstDir };
     cfg.profile.destinations = [
@@ -48,7 +75,6 @@ test('Headless CLI runs passphrase, dry-run, backup, status, backups list, fleet
         encryptionOverride: 'inherit',
       },
     ];
-    cfg.profile.sourceGroups[0]!.destinationIds = ['dest-local'];
     await saveAppConfig(cfg);
 
     assert.equal(await runCli(['dry-run', '--json']), 0);

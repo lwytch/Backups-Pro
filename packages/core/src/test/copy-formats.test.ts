@@ -97,8 +97,19 @@ test('plain copies publish verified, versioned files with exclusions and reject 
     await fs.writeFile(path.join(src, 'hello.txt'), 'first');
     await fs.writeFile(path.join(src, 'target', 'skip.txt'), 'skip');
     const cfg = await loadAppConfig();
-    cfg.profile.sourceGroups[0]!.format = 'plain-copy';
-    cfg.profile.sourceGroups[0]!.useDefaultExcludes = true;
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'plain-copy',
+        useDefaultExcludes: true,
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: [],
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { local: dst };
     cfg.profile.destinations = [
@@ -143,7 +154,19 @@ test('plain copies publish verified, versioned files with exclusions and reject 
     await saveAppConfig(cfg);
     await assert.rejects(executeBackupRun({ dryRun: true }), /Plain copies require/);
     assert.throws(
-      () => validateSchedule({ ...cfg.profile.schedules[0]!, time: '27:65' }),
+      () =>
+        validateSchedule({
+          id: 'sched-invalid',
+          name: 'Invalid Time',
+          enabled: true,
+          cadence: 'daily',
+          time: '27:65',
+          catchUpOnLogon: true,
+          catchUpOnUnlock: false,
+          skipIfAlreadyBackedUpToday: true,
+          sourceGroupIds: ['git-projects'],
+          maxRuntimeHours: 6,
+        }),
       /Invalid automatic job/,
     );
   } finally {

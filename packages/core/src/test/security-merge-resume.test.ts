@@ -138,12 +138,34 @@ test('mergeProfileConfigs merges concurrent Windows & Linux edits, honors tombst
   // Local edit with same timestamp must win when pushing (preferLocalOnTie=true)
   const localEdit = createDefaultProfileConfig();
   localEdit.updatedAt = '2026-12-02T01:00:00.000Z';
-  localEdit.sourceGroups[0]!.format = '7z-bbx';
-  localEdit.sourceGroups[0]!.updatedAt = '2026-12-02T01:00:00.000Z';
+  localEdit.sourceGroups = [
+    {
+      id: 'grp-work',
+      name: 'Work Projects',
+      enabled: true,
+      format: '7z-bbx',
+      includeGitHealth: true,
+      excludeDirectories: [],
+      excludeFileNames: [],
+      destinationIds: [],
+      updatedAt: '2026-12-02T01:00:00.000Z',
+    },
+  ];
   const staleRemote = createDefaultProfileConfig();
   staleRemote.updatedAt = '2026-12-02T01:00:00.000Z';
-  staleRemote.sourceGroups[0]!.format = 'plain-copy';
-  staleRemote.sourceGroups[0]!.updatedAt = '2026-12-02T01:00:00.000Z';
+  staleRemote.sourceGroups = [
+    {
+      id: 'grp-work',
+      name: 'Work Projects',
+      enabled: true,
+      format: 'plain-copy',
+      includeGitHealth: true,
+      excludeDirectories: [],
+      excludeFileNames: [],
+      destinationIds: [],
+      updatedAt: '2026-12-02T01:00:00.000Z',
+    },
+  ];
   const pushMerged = mergeProfileConfigs(localEdit, staleRemote, { preferLocalOnTie: true });
   assert.equal(pushMerged.sourceGroups[0]!.format, '7z-bbx');
 });
@@ -193,6 +215,32 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
     await fs.writeFile(path.join(srcDir, 'important.txt'), 'resumable-data\n');
 
     const cfg = await loadAppConfig();
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: [],
+      },
+    ];
+    cfg.profile.schedules = [
+      {
+        id: 'sched-nightly',
+        name: 'Nightly Encrypted Backup',
+        enabled: true,
+        cadence: 'daily',
+        time: '01:30',
+        catchUpOnLogon: true,
+        catchUpOnUnlock: true,
+        skipIfAlreadyBackedUpToday: true,
+        sourceGroupIds: ['git-projects'],
+        maxRuntimeHours: 6,
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [srcDir] };
     cfg.machine.destinationBindings = {
       'dest-online': onlineDst,
@@ -273,23 +321,44 @@ test('pending delivery checkpoints resume verified archives and fleet status inc
   }
 });
 
-test('fresh machine defaults contain no hardcoded source paths and existing saved sourceBindings are preserved', async () => {
-  const defaults = createDefaultMachineConfig();
-  assert.deepEqual(defaults.sourceBindings, { 'git-projects': [] });
+test('fresh installs start completely blank while existing saved profile and machine bindings are preserved', async () => {
+  const defaultProfile = createDefaultProfileConfig();
+  const defaultMachine = createDefaultMachineConfig();
+  assert.deepEqual(defaultProfile.sourceGroups, []);
+  assert.deepEqual(defaultProfile.schedules, []);
+  assert.deepEqual(defaultProfile.destinations, []);
+  assert.deepEqual(defaultMachine.sourceBindings, {});
+  assert.deepEqual(defaultMachine.destinationBindings, {});
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-default-paths-'));
   const prevHome = process.env.BACKUPS_PRO_HOME;
   process.env.BACKUPS_PRO_HOME = path.join(tmp, 'home');
   try {
     const initial = await loadAppConfig();
-    assert.deepEqual(initial.machine.sourceBindings['git-projects'], []);
+    assert.deepEqual(initial.profile.sourceGroups, []);
+    assert.deepEqual(initial.profile.schedules, []);
+    assert.deepEqual(initial.machine.sourceBindings, {});
 
     const existingPath = path.join(tmp, 'custom-user-repos');
-    initial.machine.sourceBindings['git-projects'] = [existingPath];
+    initial.profile.sourceGroups = [
+      {
+        id: 'my-work',
+        name: 'My Work',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: [],
+      },
+    ];
+    initial.machine.sourceBindings['my-work'] = [existingPath];
     await saveAppConfig(initial);
 
     const reloaded = await loadAppConfig();
-    assert.deepEqual(reloaded.machine.sourceBindings['git-projects'], [existingPath]);
+    assert.equal(reloaded.profile.sourceGroups.length, 1);
+    assert.equal(reloaded.profile.sourceGroups[0]?.name, 'My Work');
+    assert.deepEqual(reloaded.machine.sourceBindings['my-work'], [existingPath]);
   } finally {
     if (prevHome === undefined) delete process.env.BACKUPS_PRO_HOME;
     else process.env.BACKUPS_PRO_HOME = prevHome;

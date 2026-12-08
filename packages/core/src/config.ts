@@ -86,34 +86,9 @@ export function createDefaultProfileConfig(): ProfileConfig {
     },
     defaultExcludeDirectories: [...DEFAULT_EXCLUDE_DIRS],
     defaultExcludeFileNames: [...DEFAULT_EXCLUDE_FILES],
-    sourceGroups: [
-      {
-        id: 'git-projects',
-        name: 'Git Projects',
-        description: 'Primary local Git repositories',
-        enabled: true,
-        format: 'tar-zst-bbx',
-        includeGitHealth: true,
-        excludeDirectories: [],
-        excludeFileNames: [],
-        destinationIds: [],
-      },
-    ],
+    sourceGroups: [],
     destinations: [],
-    schedules: [
-      {
-        id: 'sched-nightly',
-        name: 'Nightly Encrypted Backup',
-        enabled: true,
-        cadence: 'daily',
-        time: '01:30',
-        catchUpOnLogon: true,
-        catchUpOnUnlock: true,
-        skipIfAlreadyBackedUpToday: true,
-        sourceGroupIds: ['git-projects'],
-        maxRuntimeHours: 6,
-      },
-    ],
+    schedules: [],
     configSync: {
       syncToDestinations: true,
       keepRevisions: 5,
@@ -145,9 +120,7 @@ export function createDefaultMachineConfig(): MachineConfig {
     gitPath: '',
     rclonePath: '',
     resticPath: '',
-    sourceBindings: {
-      'git-projects': [],
-    },
+    sourceBindings: {},
     destinationBindings: {},
     configGitRemoteUrl: '',
   };

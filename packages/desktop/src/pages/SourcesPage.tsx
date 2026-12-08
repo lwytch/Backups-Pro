@@ -305,6 +305,17 @@ export const SourcesPage: React.FC<{
       </div>
 
       {/* Configured Source Groups */}
+      {config.profile.sourceGroups.length === 0 ? (
+        <div className="bb-card p-6 text-center space-y-1.5">
+          <div className="text-sm font-semibold text-slate-200">No source groups configured yet</div>
+          <p className="text-xs text-slate-400 max-w-lg mx-auto">
+            Enter a name above (for example, <span className="font-mono text-slate-300">Work Projects</span> or{' '}
+            <span className="font-mono text-slate-300">Documents</span>), click <strong>+ Add Source Group</strong>, and
+            bind the local folder(s) you want to back up on{' '}
+            <span className="font-mono text-slate-300">{config.machine.machineName}</span>.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {config.profile.sourceGroups.map((group) => {
           const boundPaths = config.machine.sourceBindings[group.id] ?? [];
@@ -350,15 +361,13 @@ export const SourcesPage: React.FC<{
                     {boundPaths.length} folder(s) bound on <span className="font-mono text-slate-300">{config.machine.machineName}</span>
                   </p>
                 </div>
-                {config.profile.sourceGroups.length > 1 && (
-                  <button
-                    onClick={() => void deleteGroup(group.id)}
-                    className="p-1.5 rounded text-slate-500 hover:text-bb-danger hover:bg-rose-500/10 shrink-0"
-                    title="Delete source group"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  onClick={() => void deleteGroup(group.id)}
+                  className="p-1.5 rounded text-slate-500 hover:text-bb-danger hover:bg-rose-500/10 shrink-0"
+                  title="Delete source group"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
 
               {/* Clean Labeled Backup Settings Block (Backup Method ABOVE Backup Mode & Preset) */}
@@ -689,6 +698,7 @@ export const SourcesPage: React.FC<{
           );
         })}
       </div>
+      )}
 
       {/* Collapsible Quick Subfolder Explorer (kept compact when not in use) */}
       <details className="bb-card p-4">
@@ -718,7 +728,11 @@ export const SourcesPage: React.FC<{
                   key={sf.fullPath}
                   onClick={() => {
                     const firstGroup = config.profile.sourceGroups[0];
-                    if (firstGroup) void addFolderToGroup(firstGroup.id, sf.fullPath);
+                    if (firstGroup) {
+                      void addFolderToGroup(firstGroup.id, sf.fullPath);
+                    } else {
+                      onToast('Create a Source Group First', 'Add a Source Group above before binding subfolders.', 'warning');
+                    }
                   }}
                   className="bb-elevated rounded-md px-2.5 py-1.5 text-xs font-mono hover:border-sky-500/50 flex items-center gap-1.5"
                   title={`Add ${sf.fullPath} to ${config.profile.sourceGroups[0]?.name ?? 'first group'}`}

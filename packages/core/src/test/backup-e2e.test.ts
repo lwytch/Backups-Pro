@@ -97,7 +97,18 @@ test('End-to-end Backups Pro run: encrypt, git fsck, privacy check, detached dri
         registeredAt: new Date().toISOString(),
       },
     ];
-    config.profile.sourceGroups[0]!.destinationIds = ['dest-cloud', 'dest-usb-offline'];
+    config.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['dest-cloud', 'dest-usb-offline'],
+      },
+    ];
     await saveAppConfig(config);
 
     // 4. Execute real backup run

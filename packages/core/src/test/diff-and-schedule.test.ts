@@ -74,10 +74,20 @@ test('differential encrypted backup packs only delta and executeSafeRestore auto
     }
 
     const cfg = await loadAppConfig();
-    cfg.profile.sourceGroups[0]!.format = 'tar-zst-bbx';
-    cfg.profile.sourceGroups[0]!.backupMode = 'differential';
-    cfg.profile.sourceGroups[0]!.fullBackupIntervalDays = 7;
-    cfg.profile.sourceGroups[0]!.destinationIds = ['local'];
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        backupMode: 'differential',
+        fullBackupIntervalDays: 7,
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['local'],
+      },
+    ];
     cfg.profile.verificationMode = 'balanced';
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { local: dst };
@@ -230,9 +240,19 @@ test('schedule overrides control format, differential mode, and target destinati
 
     const cfg = await loadAppConfig();
     // Group defaults to encrypted tar-zst-bbx + full + both destinations
-    cfg.profile.sourceGroups[0]!.format = 'tar-zst-bbx';
-    cfg.profile.sourceGroups[0]!.backupMode = 'full';
-    cfg.profile.sourceGroups[0]!.destinationIds = ['dest-a', 'dest-b'];
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'tar-zst-bbx',
+        backupMode: 'full',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['dest-a', 'dest-b'],
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { 'dest-a': dstA, 'dest-b': dstB };
     cfg.profile.destinations = [
@@ -354,9 +374,19 @@ test('weekly-full-daily-diff runs Full on configured Full day, Diff on other day
     await fs.writeFile(path.join(src, 'b.txt'), 'steady');
 
     const cfg = await loadAppConfig();
-    cfg.profile.sourceGroups[0]!.format = 'plain-copy';
-    cfg.profile.sourceGroups[0]!.backupMode = 'full';
-    cfg.profile.sourceGroups[0]!.destinationIds = ['local'];
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'plain-copy',
+        backupMode: 'full',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['local'],
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { local: dst };
     cfg.profile.destinations = [

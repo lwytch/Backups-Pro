@@ -485,7 +485,23 @@ export const DashboardPage: React.FC<{
       </div>
 
       {/* Per-Group 3-2-1 & Backup Coverage Matrix */}
-      {groupComplianceList.length > 0 && (
+      {groupComplianceList.length === 0 ? (
+        <div className="bb-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold">No source groups configured yet</div>
+            <p className="text-xs text-slate-400">
+              Create your first Source Group and bind local folders under <strong>Sources &amp; Git</strong> (or pull an
+              existing setup via <strong>Config Sync</strong>).
+            </p>
+          </div>
+          <button
+            onClick={() => onNavigate('sources')}
+            className="rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 text-xs font-mono text-bb-info shrink-0"
+          >
+            Sources &amp; Git →
+          </button>
+        </div>
+      ) : (
         <div className="bb-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

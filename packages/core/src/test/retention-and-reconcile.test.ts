@@ -163,8 +163,18 @@ test('plain-copy backups enforce retention automatically, update catalog to prun
     await fs.mkdir(dstOffline, { recursive: true });
 
     const cfg = await loadAppConfig();
-    cfg.profile.sourceGroups[0]!.format = 'plain-copy';
-    cfg.profile.sourceGroups[0]!.destinationIds = ['dest-online', 'dest-offline'];
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'plain-copy',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['dest-online', 'dest-offline'],
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { 'dest-online': dstOnline, 'dest-offline': dstOffline };
     cfg.profile.destinations = [

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { BackupCatalog, executeBackupRun, loadAppConfig, saveAppConfig } from '../index.js';
+import { BackupCatalog, executeBackupRun, loadAppConfig, saveAppConfig, type AppConfig } from '../index.js';
 import { validateSchedule } from '../scheduler.js';
 
 test('scheduled plain copies include all files by default and selection changes invalidate daily skips', async () => {
@@ -40,13 +40,34 @@ test('scheduled plain copies include all files by default and selection changes 
       await fs.writeFile(path.join(source, name), `content-${index}`);
     }
     const config = await loadAppConfig();
-    const group = config.profile.sourceGroups[0]!;
+    const group: AppConfig['profile']['sourceGroups'][number] = {
+      id: 'test-group',
+      name: 'Test Projects',
+      enabled: true,
+      format: 'tar-zst-bbx',
+      includeGitHealth: true,
+      excludeDirectories: [],
+      excludeFileNames: [],
+      destinationIds: [],
+    };
+    config.profile.sourceGroups = [group];
     // Older groups have no exclusion preference. A job may choose plain copy
     // while the group's manual method remains an encrypted archive.
     delete group.useDefaultExcludes;
-    const job = config.profile.schedules[0]!;
-    job.formatOverride = 'plain-copy';
-    job.skipIfAlreadyBackedUpToday = true;
+    const job: AppConfig['profile']['schedules'][number] = {
+      id: 'sched-test',
+      name: 'Test Plain Job',
+      enabled: true,
+      cadence: 'daily',
+      time: '01:30',
+      catchUpOnLogon: true,
+      catchUpOnUnlock: false,
+      skipIfAlreadyBackedUpToday: true,
+      sourceGroupIds: [group.id],
+      formatOverride: 'plain-copy',
+      maxRuntimeHours: 6,
+    };
+    config.profile.schedules = [job];
     config.machine.sourceBindings = { [group.id]: [source] };
     config.machine.destinationBindings = { local: destination };
     config.profile.destinations = [
@@ -146,13 +167,19 @@ test('manual and automatic file selections agree, including unsaved job previews
       await fs.writeFile(path.join(source, name), name);
     }
     const config = await loadAppConfig();
-    const group = config.profile.sourceGroups[0]!;
-    group.format = 'plain-copy';
-    group.fileSelection = 'custom';
-    group.useDefaultExcludes = true; // The explicit selector takes priority over a legacy checkbox.
-    group.excludeDirectories = ['scratch'];
-    group.excludeFileNames = ['*.tmp'];
-    config.profile.sourceGroups.push({ ...group, id: 'other', name: 'Other group' });
+    const group: AppConfig['profile']['sourceGroups'][number] = {
+      id: 'test-group',
+      name: 'Test Projects',
+      enabled: true,
+      format: 'plain-copy',
+      fileSelection: 'custom',
+      useDefaultExcludes: true, // The explicit selector takes priority over a legacy checkbox.
+      includeGitHealth: true,
+      excludeDirectories: ['scratch'],
+      excludeFileNames: ['*.tmp'],
+      destinationIds: [],
+    };
+    config.profile.sourceGroups = [group, { ...group, id: 'other', name: 'Other group' }];
     config.machine.sourceBindings = { [group.id]: [source], other: [otherSource] };
     config.machine.destinationBindings = { local: destination };
     config.profile.destinations = [
@@ -168,10 +195,20 @@ test('manual and automatic file selections agree, including unsaved job previews
         encryptionOverride: 'inherit',
       },
     ];
-    const job = config.profile.schedules[0]!;
-    job.sourceGroupIds = [group.id];
-    job.fileSelectionOverride = 'inherit';
-    job.skipIfAlreadyBackedUpToday = false;
+    const job: AppConfig['profile']['schedules'][number] = {
+      id: 'sched-parity',
+      name: 'Parity Job',
+      enabled: true,
+      cadence: 'daily',
+      time: '01:30',
+      catchUpOnLogon: true,
+      catchUpOnUnlock: false,
+      skipIfAlreadyBackedUpToday: false,
+      sourceGroupIds: [group.id],
+      fileSelectionOverride: 'inherit',
+      maxRuntimeHours: 6,
+    };
+    config.profile.schedules = [job];
     await saveAppConfig(config);
 
     const manual = await executeBackupRun({ dryRun: true, sourceGroupIds: [group.id] });

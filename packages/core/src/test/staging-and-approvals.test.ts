@@ -34,8 +34,18 @@ test('live-changed files follow ask-approval, reconcile-up-to-limit, and strict 
     await fs.writeFile(path.join(src, 'live.txt'), 'version-1');
 
     const cfg = await loadAppConfig();
-    cfg.profile.sourceGroups[0]!.format = 'plain-copy';
-    cfg.profile.sourceGroups[0]!.destinationIds = ['dest-local'];
+    cfg.profile.sourceGroups = [
+      {
+        id: 'git-projects',
+        name: 'Git Projects',
+        enabled: true,
+        format: 'plain-copy',
+        includeGitHealth: true,
+        excludeDirectories: [],
+        excludeFileNames: [],
+        destinationIds: ['dest-local'],
+      },
+    ];
     cfg.machine.sourceBindings = { 'git-projects': [src] };
     cfg.machine.destinationBindings = { 'dest-local': dst };
     cfg.profile.destinations = [

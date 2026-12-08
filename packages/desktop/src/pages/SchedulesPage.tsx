@@ -306,6 +306,16 @@ export function SchedulesPage({
       </div>
 
       {/* Scheduled Jobs List */}
+      {jobs.length === 0 ? (
+        <div className="bb-card p-6 text-center space-y-1.5">
+          <div className="text-sm font-semibold text-slate-200">No automatic jobs configured yet</div>
+          <p className="text-xs text-slate-400 max-w-lg mx-auto">
+            Click <strong>+ Add job</strong> above to schedule silent background backups on{' '}
+            {windows ? 'Windows Task Scheduler' : 'Linux systemd / cron'} (create a Source Group under{' '}
+            <strong>Sources &amp; Git</strong> first if you haven&apos;t yet).
+          </p>
+        </div>
+      ) : (
       <div className="space-y-4">
         {jobs.map((job) => {
           const slug = sanitizeJobSlug(job.id);
@@ -812,6 +822,7 @@ export function SchedulesPage({
           );
         })}
       </div>
+      )}
 
       {/* Bottom 2-Column Row: OS Registrations + Setup Policy Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
