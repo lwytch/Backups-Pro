@@ -471,7 +471,7 @@ export const App: React.FC = () => {
               {tab === 'software' && (
                 <SoftwarePage config={data.config} onSaveConfig={handleSaveConfig} onToolStatus={handleToolStatus} />
               )}
-              {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} />}
+              {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} onToast={pushToast} />}
             </>
           )}
         </main>

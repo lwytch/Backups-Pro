@@ -116,6 +116,12 @@ function sendWindowState(force = false): void {
   mainWindow.webContents.send('bb:window-state', state);
 }
 
+const EXTERNAL_LINKS = {
+  buyMeACoffee: 'https://buymeacoffee.com/lwytch',
+} as const;
+
+type ExternalLinkId = keyof typeof EXTERNAL_LINKS;
+
 function createTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'backups-pro.png'));
 }
@@ -751,6 +757,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('bb:software-download', async (_event, id: SoftwareId) => {
     if (!Object.hasOwn(software, id)) throw new Error('Unknown software');
     await shell.openExternal(software[id].url);
+  });
+  ipcMain.handle('bb:open-external', async (_event, id: ExternalLinkId) => {
+    if (!Object.hasOwn(EXTERNAL_LINKS, id)) throw new Error('Unsupported external link.');
+    const targetUrl = new URL(EXTERNAL_LINKS[id]);
+    if (targetUrl.protocol !== 'https:') throw new Error('External links must use https.');
+    await shell.openExternal(targetUrl.toString());
   });
   ipcMain.handle('bb:startup', async (_event, enabled?: boolean) => {
     return getOrSetTrayAutostart(enabled);

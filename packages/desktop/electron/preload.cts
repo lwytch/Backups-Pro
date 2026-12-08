@@ -34,6 +34,7 @@ const api = {
   updateSoftware: (id: string, mode: 'install' | 'update') =>
     ipcRenderer.invoke('bb:software-update', { id, mode }),
   openSoftwareDownload: (id: string) => ipcRenderer.invoke('bb:software-download', id),
+  openExternal: (id: 'buyMeACoffee') => ipcRenderer.invoke('bb:open-external', id),
   startup: (enabled?: boolean) => ipcRenderer.invoke('bb:startup', enabled),
   testToast: () => ipcRenderer.invoke('bb:test-toast'),
   syncSchedules: (schedules?: unknown) => ipcRenderer.invoke('bb:sync-schedules', schedules),

@@ -3,6 +3,8 @@ import {
   BookOpen,
   CalendarClock,
   Cloud,
+  Coffee,
+  ExternalLink,
   HardDrive,
   KeyRound,
   RotateCcw,
@@ -26,9 +28,23 @@ interface HelpSection {
 export const HelpPage: React.FC<{
   config: AppConfig;
   dirs: AppDirectories;
-}> = ({ config, dirs }) => {
+  onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
+}> = ({ config, dirs, onToast }) => {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const openBuyMeACoffee = async () => {
+    try {
+      if (window.backupsPro?.openExternal) {
+        await window.backupsPro.openExternal('buyMeACoffee');
+      } else {
+        window.open('https://buymeacoffee.com/lwytch', '_blank', 'noopener,noreferrer');
+      }
+      onToast?.('Opening Buy Me a Coffee', 'Opened https://buymeacoffee.com/lwytch in your default browser.', 'info');
+    } catch (err) {
+      onToast?.('Could Not Open Link', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const sections: HelpSection[] = useMemo(
     () => [
@@ -403,6 +419,52 @@ export const HelpPage: React.FC<{
           ))}
         </div>
       )}
+
+      {/* Buy Me a Coffee Support Card */}
+      <section className="bb-card p-5">
+        <div className="flex items-start gap-3.5">
+          <div
+            className="h-9 w-9 rounded-lg bb-elevated flex items-center justify-center shrink-0 mt-0.5"
+            aria-hidden="true"
+          >
+            <Coffee className="h-[18px] w-[18px] text-bb-info" />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold">Support Backups Pro</h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Built and maintained independently by Liam Wytcherley (lwytch)
+            </p>
+
+            <blockquote className="mt-2.5 border-l-2 border-sky-500 pl-3 py-0.5 text-xs text-slate-300 leading-relaxed">
+              Backups Pro is completely free, privacy-first, and open source with no ads, tracking, or paywalls. If it
+              makes your day-to-day workflow easier and you&apos;d like to support ongoing updates, you can buy me a
+              coffee below — thank you!
+            </blockquote>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void openBuyMeACoffee()}
+                title="Opens https://buymeacoffee.com/lwytch in your default browser"
+                className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5 shadow-lg shadow-sky-500/20 transition-colors cursor-pointer"
+              >
+                <Coffee className="h-3.5 w-3.5" />
+                Buy Me a Coffee
+              </button>
+              <button
+                type="button"
+                onClick={() => void openBuyMeACoffee()}
+                title="Opens https://buymeacoffee.com/lwytch in your default browser"
+                className="text-xs font-mono text-bb-info underline hover:opacity-80 inline-flex items-center gap-1 transition-opacity cursor-pointer"
+              >
+                <span>buymeacoffee.com/lwytch</span>
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

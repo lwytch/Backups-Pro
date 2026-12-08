@@ -100,6 +100,7 @@ export interface BackupsProApi {
   software: (updates: boolean) => Promise<SoftwareStatus[]>;
   updateSoftware: (id: SoftwareId, mode: 'install' | 'update') => Promise<SoftwareUpdateResult>;
   openSoftwareDownload: (id: SoftwareId) => Promise<void>;
+  openExternal: (id: 'buyMeACoffee') => Promise<void>;
   startup: (enabled?: boolean) => Promise<boolean>;
   testToast: () => Promise<{ ok: boolean }>;
   syncSchedules: (schedules?: ScheduleConfig[]) => Promise<{ synced: string[]; engine: string; notes: string[]; schedules: ScheduleConfig[] }>;

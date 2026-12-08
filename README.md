@@ -357,6 +357,7 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 
 ### Unreleased
 
+- **Buy Me a Coffee Support Card:** Added a themed **Support Backups Pro** card (`buymeacoffee.com/lwytch`) at the bottom of **Help & Guide** with allowlisted `https:` browser opening across Windows and Linux.
 - **Blank Fresh-Install Folder Defaults:** Removed hardcoded starter folder paths from fresh-install `machine.json` generation (`sourceBindings` now starts empty until you bind folders in **Sources & Git**, leaving existing saved `machine.json` setups completely untouched) and replaced remaining path examples across the UI and docs with generic placeholders (`C:\Path\To\Projects`, `~/projects`).
 - **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Setup:** Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile (keeping Chromium's full sandbox enabled and surviving future `npm ci` reinstalls) with an automatic `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels, plus clear remediation guidance in `packages/desktop/launch.mjs` if Electron fails to launch before sandbox setup.
 
