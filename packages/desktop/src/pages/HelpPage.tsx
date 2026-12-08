@@ -3,8 +3,6 @@ import {
   BookOpen,
   CalendarClock,
   Cloud,
-  Coffee,
-  ExternalLink,
   HardDrive,
   KeyRound,
   RotateCcw,
@@ -28,23 +26,9 @@ interface HelpSection {
 export const HelpPage: React.FC<{
   config: AppConfig;
   dirs: AppDirectories;
-  onToast?: (title: string, body: string, severity?: 'success' | 'warning' | 'error' | 'info') => void;
-}> = ({ config, dirs, onToast }) => {
+}> = ({ config, dirs }) => {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
-
-  const openBuyMeACoffee = async () => {
-    try {
-      if (window.backupsPro?.openExternal) {
-        await window.backupsPro.openExternal('buyMeACoffee');
-      } else {
-        window.open('https://buymeacoffee.com/lwytch', '_blank', 'noopener,noreferrer');
-      }
-      onToast?.('Opening Buy Me a Coffee', 'Opened https://buymeacoffee.com/lwytch in your default browser.', 'info');
-    } catch (err) {
-      onToast?.('Could Not Open Link', err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
 
   const sections: HelpSection[] = useMemo(
     () => [
@@ -72,7 +56,7 @@ export const HelpPage: React.FC<{
           },
           {
             heading: 'Where Each Setting Lives (Logical Tab Layout)',
-            body: '• Dashboard: Health hero, multi-group 3-2-1 Compliance & Protection Breakdown, Full/Diff snapshot & volume totals, Pending Approvals, Staging cleanup, Multi-Machine Fleet Status, Destinations, and Recent Runs.\n• Backups: Complete snapshot provenance ledger, Backup Coverage reports, Sync with Drives, Hide removed, and Purge Removed.\n• Restore: Dedicated Safe Verified Restore Wizard (with single-repo TOC browsing and automatic Differential merge).\n• Sources & Git: Source Groups (Backup Method, Full/Diff Mode, File Selection, Group Retention, Multi-Select Destinations, Bound Folders) + Read-Only Git Repository Health.\n• Destinations: Outbound cloud sync folders, registered USB drives, and per-destination Retention + Preview Cleanup.\n• Cloud Pull: Opt-in audited one-way `rclone` Cloud → External Drive transfers.\n• Automatic jobs: Silent OS schedules (Weekly Full + Daily Diff, File Selection & Retention overrides, live OS task verification).\n• Config Sync: Channel A (Drive/Cloud `.bbcfg` Vault) + Channel B (Private Config & Fleet Git Repo) + step-by-step multi-machine walkthrough.\n• Setup: Master Encryption Key + Offline Recovery Kit, This Machine (Friendly Name, Staging Folder, Start in Tray on Sign-In), OS Job Notifications, and Global Backup Safety Defaults.\n• Software & Security: Per-machine `rclone`/`restic` kill-switches, version checks, and one-click tool updates.',
+            body: '• Dashboard: Health hero, multi-group 3-2-1 Compliance & Protection Breakdown, Full/Diff snapshot & volume totals, Pending Approvals, Staging cleanup, Multi-Machine Fleet Status, Destinations, and Recent Runs.\n• Backups: Complete snapshot provenance ledger, Backup Coverage reports, Sync with Drives, Hide removed, and Purge Removed.\n• Restore: Dedicated Safe Verified Restore Wizard (with single-repo TOC browsing and automatic Differential merge).\n• Sources & Git: Source Groups (Backup Method, Full/Diff Mode, File Selection, Group Retention, Multi-Select Destinations, Bound Folders) + Read-Only Git Repository Health.\n• Destinations: Outbound cloud sync folders, registered USB drives, and per-destination Retention + Preview Cleanup.\n• Cloud Pull: Opt-in audited one-way `rclone` Cloud → External Drive transfers.\n• Automatic jobs: Silent OS schedules (Weekly Full + Daily Diff, File Selection & Retention overrides, live OS task verification).\n• Config Sync: Channel A (Drive/Cloud `.bbcfg` Vault) + Channel B (Private Config & Fleet Git Repo) + step-by-step multi-machine walkthrough.\n• Setup: Master Encryption Key + Offline Recovery Kit, This Machine (Friendly Name, Staging Folder, Start in Tray on Sign-In), OS Job Notifications, and Global Backup Safety Defaults.\n• Software & Security: Per-machine `rclone`/`restic` kill-switches, version checks, and one-click tool updates.\n• Help & Guide: Complete offline searchable architecture & CLI reference.\n• Support Project: Independent open-source project details and optional Buy Me a Coffee link.',
           },
         ],
       },
@@ -419,52 +403,6 @@ export const HelpPage: React.FC<{
           ))}
         </div>
       )}
-
-      {/* Buy Me a Coffee Support Card */}
-      <section className="bb-card p-5">
-        <div className="flex items-start gap-3.5">
-          <div
-            className="h-9 w-9 rounded-lg bb-elevated flex items-center justify-center shrink-0 mt-0.5"
-            aria-hidden="true"
-          >
-            <Coffee className="h-[18px] w-[18px] text-bb-info" />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold">Support Backups Pro</h2>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Built and maintained independently by Liam Wytcherley (lwytch)
-            </p>
-
-            <blockquote className="mt-2.5 border-l-2 border-sky-500 pl-3 py-0.5 text-xs text-slate-300 leading-relaxed">
-              Backups Pro is completely free, privacy-first, and open source with no ads, tracking, or paywalls. If it
-              makes your day-to-day workflow easier and you&apos;d like to support ongoing updates, you can buy me a
-              coffee below — thank you!
-            </blockquote>
-
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void openBuyMeACoffee()}
-                title="Opens https://buymeacoffee.com/lwytch in your default browser"
-                className="rounded-md bg-sky-500 hover:bg-sky-400 text-bb-on-accent font-semibold px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5 shadow-lg shadow-sky-500/20 transition-colors cursor-pointer"
-              >
-                <Coffee className="h-3.5 w-3.5" />
-                Buy Me a Coffee
-              </button>
-              <button
-                type="button"
-                onClick={() => void openBuyMeACoffee()}
-                title="Opens https://buymeacoffee.com/lwytch in your default browser"
-                className="text-xs font-mono text-bb-info underline hover:opacity-80 inline-flex items-center gap-1 transition-opacity cursor-pointer"
-              >
-                <span>buymeacoffee.com/lwytch</span>
-                <ExternalLink className="h-3 w-3 shrink-0" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
     </div>
   );
 };

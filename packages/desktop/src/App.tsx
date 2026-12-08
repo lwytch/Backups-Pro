@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Cloud,
   CloudDownload,
+  Coffee,
   Download,
   FolderGit2,
   GitPullRequest,
@@ -29,6 +30,7 @@ import { SetupPage } from './pages/SetupPage';
 import { SoftwarePage } from './pages/SoftwarePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 import { SourcesPage } from './pages/SourcesPage';
+import { SupportPage } from './pages/SupportPage';
 import type { BootstrapPayload, UiToast, WindowChromeState } from './types/bridge';
 
 type TabId =
@@ -42,7 +44,8 @@ type TabId =
   | 'config-sync'
   | 'setup'
   | 'software'
-  | 'help';
+  | 'help'
+  | 'support';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -56,6 +59,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: 'setup', label: 'Setup', icon: <Settings className="h-4 w-4" /> },
   { id: 'software', label: 'Software & Security', icon: <Download className="h-4 w-4" /> },
   { id: 'help', label: 'Help & Guide', icon: <BookOpen className="h-4 w-4" /> },
+  { id: 'support', label: 'Support Project', icon: <Coffee className="h-4 w-4" /> },
 ];
 
 export const App: React.FC = () => {
@@ -471,7 +475,8 @@ export const App: React.FC = () => {
               {tab === 'software' && (
                 <SoftwarePage config={data.config} onSaveConfig={handleSaveConfig} onToolStatus={handleToolStatus} />
               )}
-              {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} onToast={pushToast} />}
+              {tab === 'help' && <HelpPage config={data.config} dirs={data.dirs} />}
+              {tab === 'support' && <SupportPage onToast={pushToast} />}
             </>
           )}
         </main>

@@ -7,8 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Added
 
-- **Buy Me a Coffee Support Card in Help & Guide**:
-  - Added a themed **Support Backups Pro** card at the bottom of `Help & Guide` (`packages/desktop/src/pages/HelpPage.tsx`) matching Notifications Pro's wording and styling, backed by an allowlisted `https:` external-link IPC handler (`bb:open-external`) opening `https://buymeacoffee.com/lwytch` in the default OS browser.
+- **Dedicated Support Project Tab (`SupportPage.tsx`)**:
+  - Added a dedicated **Support Project** sidebar tab (also reachable via Command Palette `Ctrl+K`) with a themed **Support Backups Pro** / **Buy Me a Coffee** card (`buymeacoffee.com/lwytch`) matching Notifications Pro's wording and styling, backed by an allowlisted `https:` external-link IPC handler (`bb:open-external`).
 
 ### Fixed
 

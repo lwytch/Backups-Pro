@@ -189,6 +189,7 @@ npm start
 | **Setup** | **Master Encryption Key** + Offline Recovery Kit, **This Machine** (Friendly Name, Staging Folder, Tray Sign-In Auto-Start), **OS Job Notifications**, and **Global Backup Safety Defaults**. |
 | **Software & Security** | Per-machine `rclone`/`restic` security kill-switches, local version diagnostics, allowlisted upstream update checks, and distro-aware update commands (`winget` on Windows; `apt`/`dnf`/`pacman`/`zypper` + writable self-updates on Linux). |
 | **Help & Guide** | Searchable offline reference synchronized with every feature, Windows/Linux setup guide, and CLI command. |
+| **Support Project** | Independent open-source project details and optional **Buy Me a Coffee** support link (`buymeacoffee.com/lwytch`). |
 
 > Press **`Ctrl+K`** anywhere to open the **Command Palette** for instant navigation, Full/Diff/Forced backups, Dry Run, **Sync Backups with Attached Drives**, pending delivery resume, retained log history, and Dark/Light theme switching.
 
@@ -357,7 +358,7 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 
 ### Unreleased
 
-- **Buy Me a Coffee Support Card:** Added a themed **Support Backups Pro** card (`buymeacoffee.com/lwytch`) at the bottom of **Help & Guide** with allowlisted `https:` browser opening across Windows and Linux.
+- **Dedicated Support Project Tab:** Added a dedicated **Support Project** sidebar tab (`SupportPage.tsx`) featuring a themed **Buy Me a Coffee** card (`buymeacoffee.com/lwytch`) with allowlisted `https:` browser opening across Windows and Linux.
 - **Blank Fresh-Install Folder Defaults:** Removed hardcoded starter folder paths from fresh-install `machine.json` generation (`sourceBindings` now starts empty until you bind folders in **Sources & Git**, leaving existing saved `machine.json` setups completely untouched) and replaced remaining path examples across the UI and docs with generic placeholders (`C:\Path\To\Projects`, `~/projects`).
 - **Automatic Ubuntu 24.04+ & Linux Electron Sandbox Setup:** Updated `scripts/setup-linux.sh` (plus standalone `--fix-sandbox` and `--remove-sandbox-profile` flags) to detect Linux kernels restricting unprivileged user namespaces and automatically install a targeted `/etc/apparmor.d/backups-pro` AppArmor 4.0 profile (keeping Chromium's full sandbox enabled and surviving future `npm ci` reinstalls) with an automatic `chrome-sandbox` (`root:root 4755`) fallback on non-AppArmor hardened kernels, plus clear remediation guidance in `packages/desktop/launch.mjs` if Electron fails to launch before sandbox setup.
 
