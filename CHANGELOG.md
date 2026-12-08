@@ -17,6 +17,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
+- **Linux Dock & Applications Menu `B` Logo Support + Icon Cache Clearing**:
+  - Fixed Linux Wayland (`app_id`) and X11 (`WM_CLASS`) window-to-launcher matching by setting `"productName": "Backups Pro"` and `"desktopName": "backups-pro.desktop"` in `packages/desktop/package.json`, exporting `CHROME_DESKTOP=backups-pro.desktop` and `--class=backups-pro` in `packages/desktop/launch.mjs`, `packages/desktop/electron/main.ts` (including Linux tray autostart), and `scripts/install-linux-desktop.sh` (`StartupWMClass=backups-pro`).
+  - Updated `scripts/install-linux-desktop.sh` to install the 256×256 `B` logo into the standard XDG hicolor icon theme (`~/.local/share/icons/hicolor/256x256/apps/backups-pro.png`, `Icon=backups-pro`), added `--clear-icon-cache` to clear and rebuild GTK/XDG/KDE icon caches, and documented cache-clearing and GNOME Wayland/X11 refresh steps in `README.md` and `Help & Guide`.
 - **Sanitized Fresh-Install Source Defaults (Zero Hardcoded Folder Paths)**:
   - Updated `createDefaultMachineConfig()` (`packages/core/src/config.ts`) so fresh installs initialize `sourceBindings['git-projects']` as an empty array (`[]`) rather than pre-binding OS-specific starter paths — existing machines with saved `machine.json` bindings are completely unaffected.
   - Cleared the pre-filled parent explorer input in `SourcesPage.tsx` and replaced remaining path examples in `SourcesPage.tsx`, `ConfigSyncPage.tsx`, `HelpPage.tsx`, `README.md`, `docs/screenshots/config-sync.png`, and tests with generic placeholders (`C:\Path\To\Projects`, `~/projects`).

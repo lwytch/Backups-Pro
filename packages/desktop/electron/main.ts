@@ -83,6 +83,9 @@ const execFileAsync = promisify(execFile);
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('BackupsPro.Desktop');
+} else if (process.platform === 'linux') {
+  process.env.CHROME_DESKTOP = 'backups-pro.desktop';
+  app.commandLine.appendSwitch('class', 'backups-pro');
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -215,18 +218,25 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
     await fsp.rm(getLegacyLinuxAutostartFile(), { force: true }).catch(() => {});
     if (enabled) {
       await fsp.mkdir(path.dirname(desktopFile), { recursive: true });
-      const iconPath = path.join(app.getAppPath(), 'assets', 'backups-pro.png');
-      const pathEnv = process.env.PATH ? `env PATH="${process.env.PATH}" ` : '';
+      const xdgData = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+      const hicolorIcon = path.join(xdgData, 'icons', 'hicolor', '256x256', 'apps', 'backups-pro.png');
+      const iconValue = fs.existsSync(hicolorIcon)
+        ? 'backups-pro'
+        : path.join(app.getAppPath(), 'assets', 'backups-pro.png');
+      const envPrefix = process.env.PATH
+        ? `env CHROME_DESKTOP=backups-pro.desktop PATH="${process.env.PATH}" `
+        : 'env CHROME_DESKTOP=backups-pro.desktop ';
       const content = [
         '[Desktop Entry]',
         'Type=Application',
         'Version=1.0',
         'Name=Backups Pro',
         'Comment=Encrypted backup engine and system tray monitor',
-        `Exec=${pathEnv}"${process.execPath}" "${app.getAppPath()}" --start-in-tray`,
-        `Icon=${iconPath}`,
+        `Exec=${envPrefix}"${process.execPath}" --class=backups-pro "${app.getAppPath()}" --start-in-tray`,
+        `Icon=${iconValue}`,
         'Terminal=false',
         'Categories=Utility;Archiving;',
+        'StartupWMClass=backups-pro',
         'X-GNOME-Autostart-enabled=true',
         '',
       ].join('\n');

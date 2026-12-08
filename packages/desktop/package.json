@@ -1,5 +1,7 @@
 {
   "name": "@backups-pro/desktop",
+  "productName": "Backups Pro",
+  "desktopName": "backups-pro.desktop",
   "version": "1.1.1",
   "license": "GPL-3.0-or-later",
   "private": true,

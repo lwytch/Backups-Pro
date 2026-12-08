@@ -56,9 +56,19 @@ function isLinuxSandboxConfigured(electronPath) {
   return false;
 }
 
-const child = spawn(electronBinary, process.argv.slice(2), {
+const electronArgs = process.argv.slice(2);
+const launchEnv = { ...process.env };
+if (process.platform === 'linux') {
+  launchEnv.CHROME_DESKTOP = 'backups-pro.desktop';
+  if (!electronArgs.some((arg) => arg === '--class' || arg.startsWith('--class='))) {
+    electronArgs.unshift('--class=backups-pro');
+  }
+}
+
+const child = spawn(electronBinary, electronArgs, {
   stdio: 'inherit',
   windowsHide: false,
+  env: launchEnv,
 });
 
 child.on('error', (error) => {
