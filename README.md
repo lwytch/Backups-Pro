@@ -2,12 +2,12 @@
 
 <p align="center">
   <a href="#installation--shortcuts-windows-vs-linux"><img src="docs/badges/platform.svg" alt="Platform: Windows | Linux" height="20"></a>
-  <a href="#requirements"><img src="docs/badges/node.svg" alt="Node.js: >=22.15.0" height="20"></a>
+  <a href="#requirements--optional-external-tools"><img src="docs/badges/node.svg" alt="Node.js: >=22.15.0" height="20"></a>
   <a href="#backup-formats--encryption"><img src="docs/badges/encryption.svg" alt="Encryption: scrypt + AES-256-GCM" height="20"></a>
   <a href="#architecture"><img src="docs/badges/native-deps.svg" alt="Native C++ Deps: None" height="20"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="License: GPLv3" height="20"></a>
   <a href="SECURITY.md"><img src="docs/badges/security.svg" alt="Security: SECURITY.md" height="20"></a>
-  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.1" height="20"></a>
+  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.2" height="20"></a>
 </p>
 
 **Backups Pro** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter and mount changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
@@ -363,7 +363,7 @@ npm run test             # Run unit & integration test suites (isolated in os.tm
 npm run build            # Build core, cli, and desktop bundles
 npm run verify:all       # Full gate: hygiene + typecheck + build + test
 npm run dev:desktop      # Launch Electron + Vite with hot reload
-npm run release:public -- --version v1.1.1   # Export clean squashed public snapshot
+npm run release:public -- --version v1.1.2   # Export clean squashed public snapshot
 ```
 
 ---
@@ -402,7 +402,7 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 <details>
 <summary><strong>Release Notes</strong></summary>
 
-### Unreleased
+### Release v1.1.2 (2026-12-08)
 
 - **Linux Parity, GNOME Cloud Drives, `rclone`/`restic` Controls & Security Hardening:**
   - Fixed Linux tool & version detection across `git`, `7-Zip` (`p7zip-full` `[64]` banner parsing), `rclone`, and `restic` by resolving absolute binary paths across `PATH`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, and `/snap/bin` (fixing Linux writable self-update detection, desktop launcher/`systemd` `PATH`, and `git/git` semantic tag sorting), plus per-card **Enable / Lock OFF** switches for `rclone`/`restic`, **Custom binary path** overrides in **Software & Security**, and a complete **Optional External Tools** guide in `README.md` & `Help & Guide`.

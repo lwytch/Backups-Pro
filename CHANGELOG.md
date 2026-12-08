@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+## [v1.1.2] - 2026-12-08
+
 ### Added
 
 - **Dedicated Support Project Tab (`SupportPage.tsx`)**:

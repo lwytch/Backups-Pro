@@ -1,6 +1,6 @@
 {
   "name": "backups-pro",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "Cross-platform encrypted Git & local folder backup engine, headless CLI, and desktop app for Windows and Linux with multi-cloud sync, USB drive identity tracking, and fleet visibility.",
   "license": "GPL-3.0-or-later",
