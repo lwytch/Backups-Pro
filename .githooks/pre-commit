@@ -3,3 +3,8 @@ set -eu
 
 echo "[backups-pro] Running pre-commit security, PII, and doc-parity gate..."
 node scripts/check-repo-hygiene.mjs --staged
+
+if command -v gitleaks >/dev/null 2>&1; then
+  echo "[backups-pro] Running staged Gitleaks secret scan..."
+  gitleaks protect --staged --redact --no-banner
+fi

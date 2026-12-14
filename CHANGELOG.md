@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+### Security
+
+- **Vite `CVE-2026-140097` Floor & Electron Dev-Server Hardening (`@backups-pro/desktop`)**:
+  - Raised `packages/desktop/package.json` minimum Vite range from `^6.3.5` to `^6.4.6` (matching the locked patched `vite@6.4.6` baseline with zero peer/transitive drift), pinned `dev:renderer` to `vite --host 127.0.0.1`, and explicitly enforced `server.fs.strict: true` and loopback `allowedHosts` in `packages/desktop/vite.config.ts`.
+  - Added `packages/desktop/electron/dev-server-guard.ts` (with offline unit tests wired into `npm test`) so `VITE_DEV_SERVER_URL` accepts only unauthenticated `http:` loopback origins (`127.0.0.1`, `localhost`, `[::1]`), `will-navigate` enforces strict origin equality instead of prefix matching, and non-dev launches fail explicitly rather than falling back to a dev server if `dist/index.html` is absent.
+- **Repository Supply-Chain & Hygiene Standard Alignment**:
+  - Added `.github/dependabot.yml` (weekly `github-actions` and `npm` workspace updates), `.github/workflows/hygiene-and-gitleaks.yml` (full-history Gitleaks secret scan + repo hygiene gate), and upgraded `.github/workflows/ci.yml` to a dual-OS matrix (`ubuntu-latest` + `windows-latest`) with least-privilege permissions, PR concurrency, and GitHub Dependency Review.
+  - Expanded `scripts/check-repo-hygiene.mjs` (additional API/OAuth token patterns, macOS `/Users/<real>` path checks, credential filename rules, and local-only `PLAN.md`/`docs/STATUS.md`/`HANDOFF.md` staging/tracking blocks), added graceful local `gitleaks` staged scanning to `.githooks/pre-commit`, added Git author identity check to `scripts/setup-hooks.mjs`, updated `scripts/release-public.mjs` path exclusions, and added `REPO_MAP.md`, `docs/PUBLIC-OSS-FIREWALL.md`, `.github/copilot-instructions.md`, PR template, and YAML issue forms.
+
 ## [v1.1.2] - 2026-12-08
 
 ### Added

@@ -15,3 +15,14 @@ if (process.platform !== 'win32' && fs.existsSync(hookPath)) {
 
 execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: root, stdio: 'inherit' });
 console.log('[backups-pro] Git core.hooksPath configured to .githooks');
+
+try {
+  const name = execFileSync('git', ['config', 'user.name'], { cwd: root, encoding: 'utf8' }).trim();
+  const email = execFileSync('git', ['config', 'user.email'], { cwd: root, encoding: 'utf8' }).trim();
+  console.log(`[backups-pro] Active Git author: ${name} <${email}>`);
+  if (!email.includes('noreply.github.com')) {
+    console.warn('[backups-pro] Note: Consider using your GitHub noreply email for public repositories.');
+  }
+} catch {
+  console.warn('[backups-pro] Warning: git user.name / user.email not configured yet.');
+}

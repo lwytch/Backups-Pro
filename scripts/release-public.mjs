@@ -42,17 +42,30 @@ const EXCLUDE_TOP = new Set([
   'release',
   'coverage',
   'private',
+  'outbox',
+  'staging',
+  'local-exports',
+  'analysis',
   'MIGRATION-LOCAL.md',
+  'HANDOFF.md',
+  'PLAN.md',
+  '_cv_project_export.json',
 ]);
 
-function copyCleanTree(src, dst) {
+const EXCLUDE_REL_PATHS = new Set([
+  'docs/status.md',
+]);
+
+function copyCleanTree(src, dst, relPrefix = '') {
   fs.mkdirSync(dst, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     if (EXCLUDE_TOP.has(entry.name)) continue;
+    const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (EXCLUDE_REL_PATHS.has(relPath.toLowerCase())) continue;
     const s = path.join(src, entry.name);
     const d = path.join(dst, entry.name);
     if (entry.isDirectory()) {
-      copyCleanTree(s, d);
+      copyCleanTree(s, d, relPath);
     } else if (entry.isFile()) {
       fs.copyFileSync(s, d);
     }

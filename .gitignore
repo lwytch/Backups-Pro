@@ -16,22 +16,37 @@ machine.json
 *.log
 .env
 .env.*
+!.env.example
+secrets.*
+!secrets.example.*
 *.key
 *.pem
 *.p12
 *.pfx
 *.token
+*.credentials
+credentials*.json
+client_secret*.json
+service-account*.json
+id_rsa*
+id_ed25519*
 private/
 outbox/
 staging/
 
-# Local AI assistant tooling & skills (intentionally hidden from Git)
+# Local AI assistant tooling, skills & planning notes (intentionally hidden from Git)
 .agents/
 .claude/
 .cursor/
 .codex/
 .gemini/
 .continue/
+PLAN.md
+docs/STATUS.md
+HANDOFF.md
+local-exports/
+analysis/
+_cv_project_export.json
 
 # Local-only maintainer migration notes (never public)
 MIGRATION-LOCAL.md
@@ -43,6 +58,7 @@ dist/
 dist-electron/
 release/
 coverage/
+.vite/
 *.tsbuildinfo
 
 # OS & editor files
@@ -52,4 +68,7 @@ desktop.ini
 *.pyc
 __pycache__/
 .idea/
+.vscode/settings.json
 .vscode/*.log
+*.swp
+*.swo

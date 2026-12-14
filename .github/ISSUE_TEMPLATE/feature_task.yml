@@ -1,0 +1,21 @@
+name: Feature or Task
+description: Propose a scoped enhancement, refactor, or engineering task for Backups Pro
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal & Context
+      description: What problem does this solve? Include Windows/Linux considerations where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: |
+        - [ ] Criterion 1
+        - [ ] Windows & Linux parity verified
+        - [ ] `npm run verify:all` passing with 0 hygiene violations
+    validations:
+      required: true

@@ -44,14 +44,38 @@ const FORBIDDEN_EXTENSIONS = [
   '.dpapi',
   '.pem',
   '.key',
+  '.p12',
+  '.pfx',
+  '.token',
+  '.credentials',
+];
+
+const FORBIDDEN_FILE_PATTERNS = [
+  { name: 'Environment Secret File', regex: /(^|\/)\.env(\..+)?$/i, allow: (f) => f.toLowerCase().endsWith('.env.example') },
+  { name: 'Credential JSON File', regex: /(^|\/)(?:credentials|client_secret|service-account).*\.json$/i },
+  { name: 'SSH Private Key File', regex: /(^|\/)id_(?:rsa|ed25519)(?:\.[^/]+)?$/i },
 ];
 
 const FORBIDDEN_TRACKED_BASENAMES = new Set([
   'migration-local.md',
+  'handoff.md',
+  'plan.md',
+  '_cv_project_export.json',
+]);
+
+const FORBIDDEN_TRACKED_REL_PATHS = new Set([
+  'docs/status.md',
 ]);
 
 const IGNORE_LOCAL_FILES = new Set([
   'MIGRATION-LOCAL.md',
+  'HANDOFF.md',
+  'PLAN.md',
+  '_cv_project_export.json',
+]);
+
+const IGNORE_LOCAL_REL_PATHS = new Set([
+  'docs/status.md',
 ]);
 
 const IGNORE_DIRS = new Set([
@@ -68,6 +92,10 @@ const IGNORE_DIRS = new Set([
   'release',
   'coverage',
   'private',
+  'outbox',
+  'staging',
+  'local-exports',
+  'analysis',
 ]);
 
 const FORBIDDEN_TRACKED_PREFIXES = [
@@ -77,6 +105,11 @@ const FORBIDDEN_TRACKED_PREFIXES = [
   '.codex/',
   '.gemini/',
   '.continue/',
+  'local-exports/',
+  'analysis/',
+  'private/',
+  'outbox/',
+  'staging/',
 ];
 
 const ALLOWED_PATH_PLACEHOLDERS = new Set([
@@ -88,6 +121,9 @@ const ALLOWED_PATH_PLACEHOLDERS = new Set([
   'dev',
   'alice',
   'bob',
+  'runner',
+  'box',
+  'real',
   '<user>',
   '<name>',
   '<real>',
@@ -97,6 +133,11 @@ const SECRET_PATTERNS = [
   { name: 'Private Key Block', regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
   { name: 'GitHub Personal Access Token', regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g },
   { name: 'GitHub Fine-Grained Token', regex: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { name: 'Notion Token', regex: /\b(?:ntn|secret)_[A-Za-z0-9]{20,}\b/g },
+  { name: 'OpenAI/Anthropic API Key', regex: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'xAI/Grok API Key', regex: /\bxai-[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'Google API Key', regex: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
+  { name: 'OAuth Client Secret', regex: /"client_secret"\s*:\s*"[^"<>]{12,}"/g },
   { name: 'AWS Access Key ID', regex: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'Slack Token', regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { name: 'NordLocker Account Folder ID', regex: /\bNordLocker_\d{5,}\b/g },
@@ -110,7 +151,9 @@ function walkFiles(dir, out = []) {
       walkFiles(full, out);
     } else if (entry.isFile()) {
       if (IGNORE_LOCAL_FILES.has(entry.name)) continue;
-      out.push(path.relative(ROOT, full).replace(/\\/g, '/'));
+      const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+      if (IGNORE_LOCAL_REL_PATHS.has(rel.toLowerCase())) continue;
+      out.push(rel);
     }
   }
   return out;
@@ -143,11 +186,17 @@ function checkForbiddenFiles(files) {
       }
     }
     const base = path.basename(rel).toLowerCase();
+    const normLower = norm.toLowerCase();
     if (FORBIDDEN_BASENAMES.has(base)) {
       errors.push(`Forbidden runtime/config file present in repo: ${rel}`);
     }
-    if (STAGED_ONLY && FORBIDDEN_TRACKED_BASENAMES.has(base)) {
-      errors.push(`Local-only migration guide must never be staged or committed: ${rel}`);
+    for (const fpat of FORBIDDEN_FILE_PATTERNS) {
+      if (fpat.regex.test(norm) && !(fpat.allow && fpat.allow(norm))) {
+        errors.push(`Forbidden ${fpat.name} present in repo: ${rel}`);
+      }
+    }
+    if (STAGED_ONLY && (FORBIDDEN_TRACKED_BASENAMES.has(base) || FORBIDDEN_TRACKED_REL_PATHS.has(normLower))) {
+      errors.push(`Local-only planning/handoff/migration file must never be staged or committed: ${rel}`);
     }
     for (const ext of FORBIDDEN_EXTENSIONS) {
       if (base.endsWith(ext)) {
@@ -156,19 +205,20 @@ function checkForbiddenFiles(files) {
     }
   }
 
-  // Also ensure none of the gitignored local AI folders are tracked in the Git index
+  // Also ensure none of the gitignored local AI/planning/scratch paths are tracked in the Git index
   try {
     const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
     for (const rel of tracked) {
-      if (FORBIDDEN_TRACKED_BASENAMES.has(path.basename(rel).toLowerCase())) {
-        errors.push(`Local-only migration guide must remain gitignored (untrack from Git): ${rel}`);
+      const relLower = rel.toLowerCase();
+      if (FORBIDDEN_TRACKED_BASENAMES.has(path.basename(rel).toLowerCase()) || FORBIDDEN_TRACKED_REL_PATHS.has(relLower)) {
+        errors.push(`Local-only planning/handoff/migration file must remain gitignored (untrack from Git): ${rel}`);
       }
       for (const prefix of FORBIDDEN_TRACKED_PREFIXES) {
         if (rel.startsWith(prefix)) {
-          errors.push(`Tracked local AI tooling file must be removed from Git: ${rel}`);
+          errors.push(`Tracked local AI/scratch file must be removed from Git: ${rel}`);
         }
       }
     }
@@ -213,6 +263,15 @@ function checkContent(files) {
       }
     }
 
+    // Detect hardcoded personal macOS /Users/realname paths
+    const macUserRe = /(?:^|[\s"'`(\[])\/Users\/([A-Za-z0-9._-]+)/g;
+    for (const match of text.matchAll(macUserRe)) {
+      const user = (match[1] ?? '').toLowerCase();
+      if (user && !ALLOWED_PATH_PLACEHOLDERS.has(user)) {
+        errors.push(`Hardcoded macOS user path ("/Users/${match[1]}") in ${rel}`);
+      }
+    }
+
     // Detect private local file:// URLs accidentally pasted into docs/code
     const fileUrlRe = /\bfile:\/\/[^\s)"'`<>]+/gi;
     for (const match of text.matchAll(fileUrlRe)) {
@@ -241,12 +300,18 @@ function checkMultiAgentParity() {
     'LICENSE',
     'SECURITY.md',
     'AGENTS.md',
+    'REPO_MAP.md',
     'CLAUDE.md',
     'GEMINI.md',
     'README.md',
     'CHANGELOG.md',
     'config.example.json',
+    'docs/PUBLIC-OSS-FIREWALL.md',
     '.githooks/pre-commit',
+    '.github/copilot-instructions.md',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    '.github/ISSUE_TEMPLATE/bug_report.yml',
+    '.github/ISSUE_TEMPLATE/feature_task.yml',
   ];
 
   for (const rel of requiredFiles) {
@@ -255,7 +320,7 @@ function checkMultiAgentParity() {
     }
   }
 
-  for (const pointer of ['CLAUDE.md', 'GEMINI.md']) {
+  for (const pointer of ['CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md']) {
     const abs = path.join(ROOT, pointer);
     if (fs.existsSync(abs)) {
       const text = fs.readFileSync(abs, 'utf8');

@@ -1,6 +1,6 @@
 # Backups Pro — Canonical Agent Instructions
 
-This file is the **single source of truth** for all AI coding agents working in this repository (**Claude**, **OpenAI Codex**, **Cursor / Grok Build**, and **Gemini / Antigravity**).
+This file is the **single source of truth** for all AI coding agents working in this repository (**Claude**, **OpenAI Codex**, **GitHub Copilot**, **Cursor / Grok Build**, and **Gemini / Antigravity**). Read [`REPO_MAP.md`](./REPO_MAP.md) alongside this file for a fast directory, script, and workflow overview.
 
 ## 1. Project Overview
 
@@ -14,13 +14,14 @@ This file is the **single source of truth** for all AI coding agents working in 
 
 ## 2. Non-Negotiable Security & Privacy Invariants
 
-1. **Zero Personal Data in Git**: NEVER commit `config.json`, `profile.json`, `machine.json`, `MIGRATION-LOCAL.md`, `.bbcfg`, `.bbx`, `.7z`, `.db`, `.log`, real user paths (`C:\Users\<real>`, `/home/<real>`), personal emails, drive serials, cloud tenant IDs, or OAuth tokens. All runtime state lives strictly outside this repo in OS AppData (`%APPDATA%\BackupsPro`, `%LOCALAPPDATA%\BackupsPro`) or XDG (`~/.config/backups-pro`, `~/.local/state/backups-pro`).
-2. **Never Pass Passphrases on CLI Arguments**: Prefer native AEAD `.tar.zst.bbx` / `.7z.bbx` (memory-hard `scrypt` / `argon2id` + `AES-256-GCM`). Never log passphrases or write plaintext secrets into temp files inside cloud/sync folders. NEVER modify the BBX1/BBCF v1 HKDF wire-format constants in `packages/core/src/crypto.ts` or `scripts/decrypt-bbx.mjs` so all existing encrypted archives remain permanently decryptable.
-3. **Never Hydrate Cloud Placeholders**: Never read/hash historical archive files residing in OneDrive Files On-Demand or iCloud Drive; read history from local `catalog.db` and tiny `.manifest.json` files.
-4. **Cloud-Sync Format Guardrail**: NEVER allow mutable chunk repositories (`restic`) or live `.git` mirrors inside OneDrive, Google Drive, or iCloud desktop sync folders. Only immutable encrypted archives (`.tar.zst.bbx`, `.7z.bbx`, `.7z`) belong in desktop cloud sync folders.
-5. **Read-Only on Source Repositories**: Backups Pro MUST NEVER mutate, commit, clean, reset, or push user Git repositories.
-6. **Never Delete User Data on External or Cloud Drives**: Automated tests MUST run strictly inside isolated temporary directories (`os.tmpdir()`).
-7. **Zero Paid GitHub Features**: Keep CI lightweight (`ubuntu-latest` only or manual dispatch) and rely on local pre-commit hygiene checks so hosting remains \$0.00 on GitHub Free.
+1. **Zero Personal Data in Git**: NEVER commit `config.json`, `profile.json`, `machine.json`, `MIGRATION-LOCAL.md`, `PLAN.md`, `docs/STATUS.md`, `HANDOFF.md`, `local-exports/`, `analysis/`, `.bbcfg`, `.bbx`, `.7z`, `.db`, `.log`, `.env*`, real user paths (`C:\Users\<real>`, `/Users/<real>`, `/home/<real>`), `file://` URIs, personal emails, drive serials, cloud tenant IDs, or OAuth tokens. All runtime state lives strictly outside this repo in OS AppData (`%APPDATA%\BackupsPro`, `%LOCALAPPDATA%\BackupsPro`) or XDG (`~/.config/backups-pro`, `~/.local/state/backups-pro`). Complete [`docs/PUBLIC-OSS-FIREWALL.md`](./docs/PUBLIC-OSS-FIREWALL.md) before public pushes or releases.
+2. **Owner-Only Git Identity**: Commit strictly under the repository owner's Git author identity with **zero AI co-author trailers**, using atomic Conventional Commits (`feat:`, `fix:`, `security:`, `chore:`, `docs:`, `ci:`). Never push, force-push, or rewrite history on `main` unless explicitly asked.
+3. **Never Pass Passphrases on CLI Arguments**: Prefer native AEAD `.tar.zst.bbx` / `.7z.bbx` (memory-hard `scrypt` / `argon2id` + `AES-256-GCM`). Never log passphrases or write plaintext secrets into temp files inside cloud/sync folders. NEVER modify the BBX1/BBCF v1 HKDF wire-format constants in `packages/core/src/crypto.ts` or `scripts/decrypt-bbx.mjs` so all existing encrypted archives remain permanently decryptable.
+4. **Never Hydrate Cloud Placeholders**: Never read/hash historical archive files residing in OneDrive Files On-Demand or iCloud Drive; read history from local `catalog.db` and tiny `.manifest.json` files.
+5. **Cloud-Sync Format Guardrail**: NEVER allow mutable chunk repositories (`restic`) or live `.git` mirrors inside OneDrive, Google Drive, or iCloud desktop sync folders. Only immutable encrypted archives (`.tar.zst.bbx`, `.7z.bbx`, `.7z`) belong in desktop cloud sync folders.
+6. **Read-Only on Source Repositories**: Backups Pro MUST NEVER mutate, commit, clean, reset, or push user Git repositories.
+7. **Never Delete User Data on External or Cloud Drives**: Automated tests MUST run strictly inside isolated temporary directories (`os.tmpdir()`).
+8. **Lightweight Public-OSS CI & Zero Paid Add-Ons**: Keep CI fast and lean across `ubuntu-latest` and `windows-latest` (`ci.yml`, `hygiene-and-gitleaks.yml`, `dependabot.yml`) while keeping `npm run verify:all` 100% deterministic and offline-safe with zero paid third-party services required.
 
 ## 3. Standard Commands
 
@@ -44,14 +45,15 @@ npm run release:public               # Audit & export clean open-source release 
 
 ## 4. Change → Follow-Up Sync Matrix & Local Tooling
 
-`.agents/`, `.claude/`, and `.cursor/` are intentionally **gitignored** local-only maintainer tooling directories. When present locally, follow the matching local skills (including `end-of-task-handoff`, `public-repo-guard`, `sanitise-for-publish`, `config-and-ui-sync`, and `update-release-notes`). On fresh clones or CI runs where local skills are absent, follow this matrix directly:
+`.agents/`, `.claude/`, `.cursor/`, `.codex/`, `PLAN.md`, `docs/STATUS.md`, `HANDOFF.md`, `MIGRATION-LOCAL.md`, `local-exports/`, and `analysis/` are intentionally **gitignored** local-only maintainer paths (blocked from Git staging/tracking in `scripts/check-repo-hygiene.mjs` and excluded from `scripts/release-public.mjs`). When local skills are present, follow the matching skills (including `end-of-task-handoff`, `public-repo-guard`, `sanitise-for-publish`, `config-and-ui-sync`, and `update-release-notes`). On fresh clones or CI runs where local skills are absent, follow this matrix directly:
 
 | What Changed | Must Also Update |
 | :--- | :--- |
+| Top-level directories, packages, scripts, or CI workflows | `REPO_MAP.md`, `AGENTS.md`, `scripts/check-repo-hygiene.mjs` (if parity/ignore changed) |
 | `packages/core/src/types.ts` (`ProfileConfig` / `MachineConfig`) | `packages/core/src/config.ts`, `packages/core/src/config-vault.ts` (`mergeProfileConfigs`), `config.example.json`, and core unit tests |
 | Electron IPC handlers or bootstrap payload | `packages/desktop/electron/main.ts`, `packages/desktop/electron/preload.cts`, `packages/desktop/src/types/bridge.ts` |
 | Desktop tabs, controls, shortcuts, or workflows | `packages/desktop/src/pages/HelpPage.tsx`, `README.md`, Command Palette (`App.tsx`), toast feedback, and `InfoTip` hover tooltips |
-| Crypto, credentials, paths, `rclone`/`restic`, or cloud adapters | Security & privacy invariants check, `SECURITY.md`, `scripts/check-repo-hygiene.mjs`, and isolated temp-dir tests |
+| Crypto, credentials, paths, `rclone`/`restic`, CI, or hygiene gates | Security & privacy invariants check, `SECURITY.md`, `docs/PUBLIC-OSS-FIREWALL.md`, `scripts/check-repo-hygiene.mjs`, `scripts/release-public.mjs`, and isolated temp-dir tests |
 | Any user-visible feature or bug fix | `CHANGELOG.md` (under `## [Unreleased]`), `README.md` Release Notes (under `### Unreleased`), and atomic Conventional Commit (never `git push` unless asked) |
 | Cutting a release (ONLY after explicit user sign-off) | Synchronize version in all 4 `package.json` manifests (`package-lock.json`, `docs/badges/release.svg`), promote `CHANGELOG.md` `## [Unreleased]` and `README.md` Release Notes `### Unreleased` into `vX.Y.Z`, run `npm run verify:all` |
 

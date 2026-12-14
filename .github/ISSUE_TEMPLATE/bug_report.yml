@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a reproducible bug or regression in Backups Pro
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Debian Linux
+        - Fedora / RHEL Linux
+        - Arch / Manjaro Linux
+        - Other Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Backups Pro Version & Node.js Version
+      placeholder: "e.g. v1.1.2, Node v22.15.0"
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear, concise description of the bug (never paste passphrases, tokens, or personal paths).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true

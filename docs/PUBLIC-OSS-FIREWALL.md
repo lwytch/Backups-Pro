@@ -1,0 +1,16 @@
+# Public OSS Firewall & 10-Step Sanitisation Checklist
+
+Complete **every single item** below before public pushes, release cuts, or publishing a clean snapshot. Do not skip any step.
+
+## 10-Step Pre-Publish & Ongoing Hygiene Checklist
+
+1. **Zero-Dependency Hygiene Gate:** Run `npm run verify:all` (including `node scripts/check-repo-hygiene.mjs`) and confirm **0 violations** and all `core`, `cli`, and `desktop` tests pass.
+2. **Full-History Secret Scan:** Run `gitleaks detect --source . --redact` locally (when installed) and confirm GitHub Actions `.github/workflows/hygiene-and-gitleaks.yml` passes with `fetch-depth: 0`. If a real secret is ever exposed, **rotate it immediately** before rewriting history.
+3. **Sensitive & Runtime File Audit:** Confirm zero runtime state (`config.json`, `profile.json`, `machine.json`, `catalog.db`, `*.bbx`, `*.bbcfg`, `*.7z`, `*.log`, `*.dpapi`), `.env` / `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.token`, `*.credentials`, `credentials*.json`, `client_secret*.json`, `service-account*.json`, SSH private keys, or `.claude/settings.local.json` exist in the working tree or Git history. *(Backups Pro uses `config.example.json` and OS DPAPI/Secret Service rather than `.env` files, so `.env.example` is intentionally omitted while `.env*` remains hard-blocked.)*
+4. **`.gitignore` & Local-Only Planning Coverage:** Confirm local AI tooling (`.agents/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.continue/`), local planning/handoff files (`PLAN.md`, `docs/STATUS.md`, `HANDOFF.md`, `MIGRATION-LOCAL.md`), and local scratch folders (`local-exports/`, `analysis/`, `private/`, `outbox/`, `staging/`) are gitignored, hard-blocked from `git ls-files`/`--staged` in `scripts/check-repo-hygiene.mjs`, and excluded from `scripts/release-public.mjs`.
+5. **Hardcoded Paths & Internal URLs:** Confirm zero personal OS user paths (`C:\Users\<real>`, `/Users/<real>`, `/home/<real>`), `file://` URIs, private LAN IPs, real drive serials, cloud account IDs, or internal hostnames remain in code, tests, screenshots, or docs.
+6. **Zero Private Ecosystem Coupling:** Confirm zero private task-tracker IDs/URLs, private cloud folder IDs, personal operational notes, or private agent roster references appear anywhere in tracked code, docs, or commit messages.
+7. **Author Identity & Commit Message Audit:** Check `git log --format='%an <%ae>' | sort -u` and `git log --oneline -n 30` to confirm only the intended public/noreply author identity and clean Conventional Commit messages exist (zero AI co-author trailers).
+8. **License, Security Policy & Screenshots:** Confirm [`LICENSE`](../LICENSE) (GNU GPLv3), [`SECURITY.md`](../SECURITY.md), and sanitized blank-install `docs/screenshots/*.png` assets are accurate and contain zero personal folders or machine names.
+9. **Dependency & Supply-Chain Audit:** Run `npm audit` (and `npm audit --omit=dev`), confirm `packages/core` and `packages/cli` retain zero third-party runtime native dependencies, and ensure GitHub **Secret Scanning**, **Push Protection**, **Dependabot Alerts**, **Dependabot Security Updates**, and **`.github/dependabot.yml`** are enabled.
+10. **Manual Owner Sign-Off Only:** Automated tools never force-push, flip repository visibility, or publish releases without explicit repository-owner approval after Steps 1–9 are verified green.
