@@ -11,12 +11,37 @@ foreach ($file in $electron, $iconPath, (Join-Path $appDir 'dist/index.html'), (
 }
 
 $programs = [Environment]::GetFolderPath('Programs')
-# Remove legacy Backup Bridge shortcut if present
+$shortcutPath = Join-Path $programs 'Backups Pro.lnk'
+
+# Remove legacy Backup Bridge shortcut and any stale auto-created Electron.lnk that
+# claimed BackupsPro.Desktop or this checkout's electron.exe (otherwise Windows 11
+# Start Menu deduplicates by AppUserModelID and hides Backups Pro under "Electron").
 $legacyLnk = Join-Path $programs 'Backup Bridge.lnk'
 if (Test-Path -LiteralPath $legacyLnk) { Remove-Item -LiteralPath $legacyLnk -Force -ErrorAction SilentlyContinue }
 
-$shortcutPath = Join-Path $programs 'Backups Pro.lnk'
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+$shellApp = New-Object -ComObject Shell.Application
+$programsNs = $shellApp.NameSpace($programs)
+$wshShell = New-Object -ComObject WScript.Shell
+foreach ($existing in Get-ChildItem -LiteralPath $programs -Filter '*.lnk' -File -ErrorAction SilentlyContinue) {
+    if ($existing.Name -ieq 'Backups Pro.lnk') { continue }
+    $existingAumid = ''
+    try {
+        $shellItem = $programsNs.ParseName($existing.Name)
+        if ($null -ne $shellItem) {
+            $existingAumid = [string]$shellItem.ExtendedProperty('System.AppUserModel.ID')
+        }
+    } catch { }
+    $existingTarget = ''
+    try {
+        $existingTarget = [string]($wshShell.CreateShortcut($existing.FullName).TargetPath)
+    } catch { }
+    if ($existingAumid -ieq $appUserModelId -or $existingTarget -ieq $electron) {
+        Remove-Item -LiteralPath $existing.FullName -Force -ErrorAction SilentlyContinue
+        Write-Output "Removed conflicting Start menu shortcut: $($existing.Name)"
+    }
+}
+
+$link = $wshShell.CreateShortcut($shortcutPath)
 $link.TargetPath = $electron
 $link.Arguments = '"' + $appDir + '"'
 $link.WorkingDirectory = $root
