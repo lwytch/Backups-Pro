@@ -309,9 +309,12 @@ function checkMultiAgentParity() {
     'docs/PUBLIC-OSS-FIREWALL.md',
     '.githooks/pre-commit',
     '.github/copilot-instructions.md',
+    '.github/dependabot.yml',
     '.github/PULL_REQUEST_TEMPLATE.md',
     '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/ISSUE_TEMPLATE/feature_task.yml',
+    '.github/workflows/ci.yml',
+    '.github/workflows/hygiene-and-gitleaks.yml',
   ];
 
   for (const rel of requiredFiles) {
