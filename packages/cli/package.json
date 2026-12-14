@@ -1,6 +1,6 @@
 {
   "name": "@backups-pro/cli",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "./dist/index.js",
@@ -8,7 +8,7 @@
     "backups-pro": "./dist/index.js"
   },
   "dependencies": {
-    "@backups-pro/core": "1.1.2"
+    "@backups-pro/core": "1.1.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

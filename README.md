@@ -7,7 +7,7 @@
   <a href="#architecture"><img src="docs/badges/native-deps.svg" alt="Native C++ Deps: None" height="20"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="License: GPLv3" height="20"></a>
   <a href="SECURITY.md"><img src="docs/badges/security.svg" alt="Security: SECURITY.md" height="20"></a>
-  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.2" height="20"></a>
+  <a href="#release-notes"><img src="docs/badges/release.svg" alt="Release: v1.1.3" height="20"></a>
 </p>
 
 **Backups Pro** is a cross-platform (**Windows & Linux**) encrypted backup engine, headless CLI, and developer desktop application for Git repositories, local folders, cloud sync drives, and external USB drives. It encrypts archives locally before they ever reach cloud folders, stays **strictly read-only** on your Git repositories, tracks USB drives across drive-letter and mount changes, evaluates **3-2-1 compliance per backup group**, and syncs settings conflict-free across unlimited Windows and Linux machines — using pure Node.js built-ins (`node:crypto`, `node:sqlite`, `node:zlib`) with zero native C++ build toolchains.
@@ -363,7 +363,7 @@ npm run test             # Run unit & integration test suites (isolated in os.tm
 npm run build            # Build core, cli, and desktop bundles
 npm run verify:all       # Full gate: hygiene + typecheck + build + test
 npm run dev:desktop      # Launch Electron + Vite with hot reload
-npm run release:public -- --version v1.1.2   # Export clean squashed public snapshot
+npm run release:public -- --version v1.1.3   # Export clean squashed public snapshot
 ```
 
 ---
@@ -402,8 +402,9 @@ Backups Pro does **not** bundle, statically link, or redistribute any of the fol
 <details>
 <summary><strong>Release Notes</strong></summary>
 
-### Unreleased
+### Release v1.1.3 (2026-12-14)
 
+- **Windows Taskbar & Start Menu `B` Icon Fix:** Switched Windows `BrowserWindow` and tray icon loading to `assets/backups-pro.ico`, bound Electron's Windows taskbar `AppUserModelID` (`BackupsPro.Desktop`) and icon via `mainWindow.setAppDetails(...)`, stamped `System.AppUserModel.ID = BackupsPro.Desktop` onto `Backups Pro.lnk` in `scripts/install-start-menu.ps1` with a Windows Shell icon refresh, and added a matching `B` favicon in `index.html` so the taskbar icon never reverts to `electron.exe`'s logo on launch.
 - **Vite `CVE-2026-140097` Hardening & Electron Dev-Server Guards:** Raised `@backups-pro/desktop`'s Vite floor to `^6.4.6` (matching the locked patched `6.4.6` release), pinned `vite --host 127.0.0.1` with `server.fs.strict: true` and loopback `allowedHosts`, added strict loopback origin validation and navigation origin equality in Electron (`dev-server-guard.ts` + desktop unit tests), and removed silent dev-server fallback when `dist/index.html` is missing.
 - **Automated Dependabot, Gitleaks & Dual-OS CI Standards:** Added `.github/dependabot.yml` (`github-actions` + `npm` workspaces), `.github/workflows/hygiene-and-gitleaks.yml` (full-history Gitleaks + repo hygiene gate), upgraded `.github/workflows/ci.yml` to dual-OS (`ubuntu-latest` + `windows-latest`) with Dependency Review on PRs, strengthened `.githooks/pre-commit`, `scripts/check-repo-hygiene.mjs`, `scripts/setup-hooks.mjs`, `scripts/release-public.mjs`, `.gitignore`, `.gitattributes`, and `SECURITY.md`, and added `REPO_MAP.md`, `docs/PUBLIC-OSS-FIREWALL.md`, `.github/copilot-instructions.md`, and PR/Issue templates.
 

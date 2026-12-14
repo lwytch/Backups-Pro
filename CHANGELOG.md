@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ## [Unreleased]
 
+## [v1.1.3] - 2026-12-14
+
+### Fixed
+
+- **Windows Taskbar & Start Menu `B` Icon Binding (`packages/desktop` & `scripts/install-start-menu.ps1`)**:
+  - Updated `packages/desktop/electron/main.ts` to use `assets/backups-pro.ico` on Windows (`BrowserWindow` icon, `setIcon()`, `Tray`), call `app.setName('Backups Pro')`, and call `mainWindow.setAppDetails(...)` with `appId: 'BackupsPro.Desktop'`, `appIconPath: backups-pro.ico`, and relaunch details so Windows Taskbar no longer reverts to `electron.exe`'s embedded icon on startup or tray restore.
+  - Updated `scripts/install-start-menu.ps1` to stamp `System.AppUserModel.ID = BackupsPro.Desktop` onto `Backups Pro.lnk` (matching Electron's `AppUserModelId`) and notify Windows Shell so Start Menu and Taskbar icons bind cleanly, and added an inline `B` favicon in `packages/desktop/index.html`.
+
 ### Security
 
 - **Vite `CVE-2026-140097` Floor & Electron Dev-Server Hardening (`@backups-pro/desktop`)**:
