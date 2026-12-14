@@ -14,9 +14,13 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { WorkerResult } from './backup-worker.js';
+import {
+  isAllowedRendererNavigation,
+  resolveLoopbackDevServerUrl,
+  shouldUseDevServer,
+} from './dev-server-guard.js';
 import {
   BackupCatalog,
   applyRetentionNowForDestination,
@@ -277,28 +281,34 @@ function createWindow(): void {
     mainWindow.removeMenu();
   }
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
+  const devUrl = resolveLoopbackDevServerUrl(process.env.VITE_DEV_SERVER_URL);
   const prodHtml = path.resolve(import.meta.dirname, '..', 'dist', 'index.html');
 
-  const useDevServer = process.argv.includes('--dev-renderer') || process.env.NODE_ENV === 'development' || !fs.existsSync(prodHtml);
+  const useDevServer = shouldUseDevServer(process.argv, process.env);
   if (!app.isPackaged && useDevServer) {
     void mainWindow.loadURL(devUrl);
-  } else {
+  } else if (fs.existsSync(prodHtml)) {
     void mainWindow.loadFile(prodHtml);
+  } else {
+    const missingMessage = `Missing built renderer bundle at ${prodHtml}. Run "npm run build" first (or "npm run dev:desktop" for development).`;
+    console.error(`[Backups Pro] ${missingMessage}`);
+    dialog.showErrorBox('Backups Pro — Renderer Build Missing', missingMessage);
+    app.quit();
+    return;
   }
 
   // Electron security hardening: never allow popups or navigation away from the local app renderer
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    try {
-      const parsed = new URL(targetUrl);
-      if (!app.isPackaged && useDevServer && targetUrl.startsWith(devUrl)) return;
-      if (parsed.protocol === 'file:') {
-        const expected = pathToFileURL(prodHtml);
-        if (parsed.href === expected.href || parsed.pathname === expected.pathname) return;
-      }
-    } catch {
-      // invalid URL -> block
+    if (
+      isAllowedRendererNavigation(targetUrl, {
+        isPackaged: app.isPackaged,
+        useDevServer,
+        devUrl,
+        prodHtml,
+      })
+    ) {
+      return;
     }
     event.preventDefault();
   });

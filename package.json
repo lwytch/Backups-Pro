@@ -31,7 +31,7 @@
     "build:cli": "npm run build -w @backups-pro/cli",
     "build:desktop": "npm run build -w @backups-pro/desktop",
     "dev:desktop": "npm run build:core && npm run build:cli && npm run dev -w @backups-pro/desktop",
-    "test": "npm run test -w @backups-pro/core && npm run test -w @backups-pro/cli",
+    "test": "npm run test -w @backups-pro/core && npm run test -w @backups-pro/cli && npm run test -w @backups-pro/desktop",
     "typecheck": "npm run build:core && npm run typecheck -w @backups-pro/cli && npm run typecheck -w @backups-pro/desktop",
     "verify:hygiene": "node scripts/check-repo-hygiene.mjs",
     "verify:all": "npm run verify:hygiene && npm run typecheck && npm run build && npm run test",

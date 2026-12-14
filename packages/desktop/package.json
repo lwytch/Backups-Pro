@@ -21,15 +21,16 @@
     "concurrently": "^9.1.2",
     "electron": "^45.6.1",
     "tailwindcss": "^4.1.7",
-    "vite": "^6.3.5",
+    "vite": "^6.4.6",
     "wait-on": "^8.0.3"
   },
   "scripts": {
-    "dev:renderer": "vite",
+    "dev:renderer": "vite --host 127.0.0.1",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:renderer": "vite build",
     "build": "npm run build:electron && npm run build:renderer",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "node --test dist-electron/*.test.js",
     "dev": "concurrently -k \"npm run dev:renderer\" \"npm run build:electron && wait-on http://127.0.0.1:5173 && node launch.mjs . --dev-renderer\"",
     "start": "npm run build && node launch.mjs ."
   }
