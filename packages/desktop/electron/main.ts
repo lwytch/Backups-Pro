@@ -86,8 +86,11 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+const WIN_APP_USER_MODEL_ID = 'BackupsPro.Desktop';
+
+app.setName('Backups Pro');
 if (process.platform === 'win32') {
-  app.setAppUserModelId('BackupsPro.Desktop');
+  app.setAppUserModelId(WIN_APP_USER_MODEL_ID);
 } else if (process.platform === 'linux') {
   process.env.CHROME_DESKTOP = 'backups-pro.desktop';
   app.commandLine.appendSwitch('class', 'backups-pro');
@@ -130,7 +133,18 @@ const EXTERNAL_LINKS = {
 
 type ExternalLinkId = keyof typeof EXTERNAL_LINKS;
 
+function getWindowIconPath(): string {
+  const assetsDir = path.join(import.meta.dirname, '..', 'assets');
+  if (process.platform === 'win32') {
+    const icoPath = path.join(assetsDir, 'backups-pro.ico');
+    if (fs.existsSync(icoPath)) return icoPath;
+  }
+  return path.join(assetsDir, 'backups-pro.png');
+}
+
 function createTrayIcon(): Electron.NativeImage {
+  const preferred = nativeImage.createFromPath(getWindowIconPath());
+  if (!preferred.isEmpty()) return preferred;
   return nativeImage.createFromPath(path.join(import.meta.dirname, '..', 'assets', 'backups-pro.png'));
 }
 
@@ -151,6 +165,9 @@ async function validateLocalLogPath(logPath: string): Promise<void> {
 
 function showWindow(): void {
   if (mainWindow?.isMinimized()) mainWindow.restore();
+  if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setIcon(getWindowIconPath());
+  }
   mainWindow?.show();
   mainWindow?.focus();
   sendWindowState(true);
@@ -255,6 +272,7 @@ async function getOrSetTrayAutostart(enabled?: boolean): Promise<boolean> {
 
 function createWindow(): void {
   lastSentWindowState = '';
+  const windowIconPath = getWindowIconPath();
   mainWindow = new BrowserWindow({
     show: !process.argv.includes('--start-in-tray'),
     width: 1360,
@@ -267,7 +285,7 @@ function createWindow(): void {
     hasShadow: true,
     backgroundColor: '#0a0c10',
     title: 'Backups Pro',
-    icon: createTrayIcon(),
+    icon: windowIconPath,
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -275,6 +293,17 @@ function createWindow(): void {
       sandbox: true,
     },
   });
+
+  if (process.platform === 'win32') {
+    mainWindow.setIcon(windowIconPath);
+    mainWindow.setAppDetails({
+      appId: WIN_APP_USER_MODEL_ID,
+      appIconPath: windowIconPath,
+      appIconIndex: 0,
+      relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`,
+      relaunchDisplayName: 'Backups Pro',
+    });
+  }
 
   mainWindow.setMenuBarVisibility(false);
   if (process.platform !== 'darwin') {
