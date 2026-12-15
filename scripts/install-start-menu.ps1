@@ -4,9 +4,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $appDir = Join-Path $root 'packages/desktop'
 $electron = Join-Path $root 'node_modules/electron/dist/electron.exe'
 $iconPath = Join-Path $appDir 'assets/backups-pro.ico'
+$pngIconPath = Join-Path $appDir 'assets/backups-pro.png'
 $appUserModelId = 'BackupsPro.Desktop'
 
-foreach ($file in $electron, $iconPath, (Join-Path $appDir 'dist/index.html'), (Join-Path $appDir 'dist-electron/main.js'), (Join-Path $appDir 'dist-electron/backup-worker.js')) {
+foreach ($file in $electron, $iconPath, $pngIconPath, (Join-Path $appDir 'dist/index.html'), (Join-Path $appDir 'dist-electron/main.js'), (Join-Path $appDir 'dist-electron/backup-worker.js')) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Run npm ci and npm run build before installing the shortcut.' }
 }
 
@@ -148,4 +149,13 @@ public static class BackupsProShellProps
 }
 
 [BackupsProShellProps]::SetAppUserModelId($shortcutPath, $appUserModelId)
+
+# Register per-user AppUserModelId display name & icon for native Windows toast notifications
+# so toasts show "Backups Pro" with the B logo without creating a conflicting Electron.lnk shortcut.
+$aumidRegPath = "HKCU:\Software\Classes\AppUserModelId\$appUserModelId"
+if (!(Test-Path -LiteralPath $aumidRegPath)) { New-Item -Path $aumidRegPath -Force | Out-Null }
+Set-ItemProperty -Path $aumidRegPath -Name 'DisplayName' -Value 'Backups Pro' -Type String
+Set-ItemProperty -Path $aumidRegPath -Name 'IconUri' -Value $pngIconPath -Type String
+Set-ItemProperty -Path $aumidRegPath -Name 'IconBackgroundColor' -Value 'FF0A0C10' -Type String
+
 Write-Output "Installed Backups Pro in the current user Start menu (AppUserModelID: $appUserModelId)."

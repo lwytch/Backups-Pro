@@ -9,9 +9,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Con
 
 ### Fixed
 
-- **Windows Taskbar & Start Menu `B` Icon Binding (`packages/desktop` & `scripts/install-start-menu.ps1`)**:
+- **Windows Taskbar, Start Menu `B` Icon & Notification Binding (`packages/desktop`, `packages/core` & `scripts/install-start-menu.ps1`)**:
   - Updated `packages/desktop/electron/main.ts` to use `assets/backups-pro.ico` on Windows (`BrowserWindow` icon, `setIcon()`, `Tray`), call `app.setName('Backups Pro')`, and call `mainWindow.setAppDetails(...)` with `appId: 'BackupsPro.Desktop'`, `appIconPath: backups-pro.ico`, and relaunch details so Windows Taskbar no longer reverts to `electron.exe`'s embedded icon on startup or tray restore.
-  - Updated `scripts/install-start-menu.ps1` to stamp `System.AppUserModel.ID = BackupsPro.Desktop` onto `Backups Pro.lnk` (matching Electron's `AppUserModelId`), remove any conflicting stale `Electron.lnk` shortcut claiming `BackupsPro.Desktop` or this checkout's `electron.exe` (which caused Windows 11 Start Menu to deduplicate and hide `Backups Pro` under `Electron`), and notify Windows Shell so Start Menu and Taskbar icons bind cleanly, plus added an inline `B` favicon in `packages/desktop/index.html`.
+  - Replaced Electron's built-in `new Notification(...)` on unpackaged Windows with a registry-backed WinRT toast (`HKCU\Software\Classes\AppUserModelId\BackupsPro.Desktop`, with `tray.displayBalloon` fallback) and startup self-healing cleanup, permanently preventing Electron's WinToast handler from auto-creating `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Electron.lnk` with `BackupsPro.Desktop` and hiding `Backups Pro` in Windows 11 Start Menu; updated `packages/core/src/notifications.ts` to also use `BackupsPro.Desktop` when registered.
+  - Updated `scripts/install-start-menu.ps1` to stamp `System.AppUserModel.ID = BackupsPro.Desktop` onto `Backups Pro.lnk`, register `HKCU\Software\Classes\AppUserModelId\BackupsPro.Desktop`, remove any conflicting stale `Electron.lnk` shortcut, and notify Windows Shell so Start Menu and Taskbar icons bind cleanly, plus added an inline `B` favicon in `packages/desktop/index.html`.
 
 ### Security
 

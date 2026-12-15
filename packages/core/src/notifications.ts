@@ -6,15 +6,6 @@ import type { NotificationSettings } from './types.js';
 
 export type ToastSeverity = 'success' | 'warning' | 'error' | 'info';
 
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
 /**
  * Fires a native OS toast notification from headless CLI or background scheduled tasks.
  * Never throws (notification failure must never abort a backup).
@@ -28,17 +19,18 @@ export async function sendOsToastNotification(
 
   try {
     if (process.platform === 'win32') {
-      const safeTitle = escapeXml(title.slice(0, 120));
-      const safeBody = escapeXml(body.slice(0, 300));
       const iconKind = severity === 'error' ? 'Error' : severity === 'warning' ? 'Warning' : 'Info';
       const psScript = `
         try {
           [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
           [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+          $t = [System.Security.SecurityElement]::Escape($env:BB_TOAST_TITLE)
+          $b = [System.Security.SecurityElement]::Escape($env:BB_TOAST_BODY)
           $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-          $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>${safeTitle}</text><text>${safeBody}</text></binding></visual></toast>')
+          $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
           $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-          $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe')
+          $appId = if (Test-Path -LiteralPath 'HKCU:\\Software\\Classes\\AppUserModelId\\BackupsPro.Desktop') { 'BackupsPro.Desktop' } else { '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe' }
+          $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId)
           $notifier.Show($toast)
         } catch {
           try {
@@ -57,7 +49,7 @@ export async function sendOsToastNotification(
         execFile(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-          { windowsHide: true, timeout: 8000, env: { ...process.env, BB_TOAST_TITLE: title, BB_TOAST_BODY: body } },
+          { windowsHide: true, timeout: 8000, env: { ...process.env, BB_TOAST_TITLE: title.slice(0, 120), BB_TOAST_BODY: body.slice(0, 300) } },
           () => resolve()
         );
       });

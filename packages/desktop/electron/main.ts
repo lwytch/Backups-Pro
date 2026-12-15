@@ -173,8 +173,113 @@ function showWindow(): void {
   sendWindowState(true);
 }
 
+let winToastAumidRegistered = false;
+
+function getWindowsPngIconPath(): string {
+  return path.join(import.meta.dirname, '..', 'assets', 'backups-pro.png');
+}
+
+function showWindowsUnpackagedToast(
+  title: string,
+  body: string,
+  severity: 'success' | 'warning' | 'error' | 'info',
+): void {
+  const iconPng = getWindowsPngIconPath();
+  const psScript = `
+    $ErrorActionPreference = 'Stop'
+    $appId = 'BackupsPro.Desktop'
+    $regPath = "HKCU:\\Software\\Classes\\AppUserModelId\\$appId"
+    if (!(Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+    Set-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'Backups Pro' -Type String
+    if ($env:BB_TOAST_ICON -and (Test-Path -LiteralPath $env:BB_TOAST_ICON)) {
+      Set-ItemProperty -Path $regPath -Name 'IconUri' -Value $env:BB_TOAST_ICON -Type String
+      Set-ItemProperty -Path $regPath -Name 'IconBackgroundColor' -Value 'FF0A0C10' -Type String
+    }
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+    $t = [System.Security.SecurityElement]::Escape($env:BB_TOAST_TITLE)
+    $b = [System.Security.SecurityElement]::Escape($env:BB_TOAST_BODY)
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+    $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+    $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId)
+    $notifier.Show($toast)
+  `;
+  const skipReg = winToastAumidRegistered;
+  const scriptToRun = skipReg
+    ? psScript.replace(/\$regPath[\s\S]*?IconBackgroundColor[^\n]*\n\s*\}\n/, '')
+    : psScript;
+
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', scriptToRun],
+    {
+      windowsHide: true,
+      timeout: 8000,
+      env: {
+        ...process.env,
+        BB_TOAST_TITLE: title.slice(0, 120),
+        BB_TOAST_BODY: body.slice(0, 300),
+        BB_TOAST_ICON: iconPng,
+      },
+    },
+    (err) => {
+      if (!err) {
+        winToastAumidRegistered = true;
+        return;
+      }
+      if (tray && !tray.isDestroyed()) {
+        tray.displayBalloon({
+          icon: createTrayIcon(),
+          iconType: severity === 'error' ? 'error' : severity === 'warning' ? 'warning' : 'info',
+          title: title.slice(0, 64),
+          content: body.slice(0, 250),
+        });
+      }
+    },
+  );
+}
+
+function cleanupStaleWindowsElectronShortcut(): void {
+  if (process.platform !== 'win32' || app.isPackaged) return;
+  const appData = process.env.APPDATA;
+  if (!appData) return;
+  const staleElectronLnk = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Electron.lnk');
+  if (!fs.existsSync(staleElectronLnk)) return;
+  const psScript = `
+    $lnk = $env:BB_STALE_LNK
+    $exe = $env:BB_ELECTRON_EXE
+    if (!(Test-Path -LiteralPath $lnk)) { exit 0 }
+    try {
+      $wsh = New-Object -ComObject WScript.Shell
+      $target = [string]($wsh.CreateShortcut($lnk).TargetPath)
+      $shell = New-Object -ComObject Shell.Application
+      $item = $shell.NameSpace((Split-Path -Parent $lnk)).ParseName((Split-Path -Leaf $lnk))
+      $aumid = if ($null -ne $item) { [string]$item.ExtendedProperty('System.AppUserModel.ID') } else { '' }
+      if ($aumid -ieq 'BackupsPro.Desktop' -or $target -ieq $exe) {
+        Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+      }
+    } catch {}
+  `;
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+    {
+      windowsHide: true,
+      timeout: 6000,
+      env: { ...process.env, BB_STALE_LNK: staleElectronLnk, BB_ELECTRON_EXE: process.execPath },
+    },
+    () => {},
+  );
+}
+
 function showDesktopToast(title: string, body: string, severity: 'success' | 'warning' | 'error' | 'info' = 'info'): void {
-  if (Notification.isSupported()) {
+  if (process.platform === 'win32' && !app.isPackaged) {
+    // Avoid Electron's built-in Notification on unpackaged Windows: its WinToast handler
+    // auto-creates Start Menu\Programs\Electron.lnk with BackupsPro.Desktop, causing
+    // Windows 11 Start Menu to hide Backups Pro under "Electron".
+    showWindowsUnpackagedToast(title, body, severity);
+  } else if (Notification.isSupported()) {
     const n = new Notification({ title, body, icon: createTrayIcon() });
     n.on('click', () => {
       showWindow();
@@ -1142,6 +1247,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    cleanupStaleWindowsElectronShortcut();
     registerIpcHandlers();
     setupTray();
     createWindow();
