@@ -20,4 +20,5 @@ export * from './cloud-pull.js';
 export * from './notifications.js';
 export * from './scheduler.js';
 export * from './staging.js';
+export * from './plain-copy.js';
 export * from './orchestrator.js';

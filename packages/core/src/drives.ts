@@ -23,6 +23,7 @@ export interface MountedVolumeInfo {
   label: string;
   driveType: 'removable' | 'fixed' | 'network' | 'unknown';
   filesystem: string;
+  allocationUnitSize?: number;
   totalBytes: number;
   freeBytes: number;
   volumeSerial?: string;
@@ -68,81 +69,56 @@ export async function listMountedVolumes(): Promise<MountedVolumeInfo[]> {
   const volumes: MountedVolumeInfo[] = [];
 
   if (process.platform === 'win32') {
-    const psScript = `
-      $drives = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady }
-      $out = foreach ($d in $drives) {
-        $serial = ''
-        try {
-          $volOut = cmd /c "vol $($d.Name.TrimEnd('\\'))" 2>$null | Out-String
-          if ($volOut -match '([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4})') { $serial = $Matches[1].ToUpper() }
-        } catch {}
-        [PSCustomObject]@{
-          mountPoint = $d.Name
-          label = [string]$d.VolumeLabel
-          driveType = [string]$d.DriveType
-          filesystem = [string]$d.DriveFormat
-          totalBytes = [int64]$d.TotalSize
-          freeBytes = [int64]$d.AvailableFreeSpace
-          volumeSerial = $serial
-        }
+    // Use Node's built-in libuv fs.statfsSync (Win32 GetDiskFreeSpaceW — 100% in-process, zero PowerShell/cmd spawns!)
+    // and read optional volume metadata cleanly via native signed fsutil.exe when available.
+    for (let code = 67; code <= 90; code++) {
+      const root = `${String.fromCharCode(code)}:\\`;
+      if (!fs.existsSync(root)) continue;
+      let totalBytes = 0;
+      let freeBytes = 0;
+      let allocationUnitSize: number | undefined;
+      try {
+        const st = fs.statfsSync(root);
+        allocationUnitSize = Number(st.bsize) || undefined;
+        totalBytes = Number(st.blocks) * Number(st.bsize);
+        freeBytes = Number(st.bavail) * Number(st.bsize);
+      } catch {
+        continue;
       }
-      $out | ConvertTo-Json -Compress
-    `;
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', psScript],
-        { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }
-      );
-      const trimmed = stdout.trim();
-      if (trimmed) {
-        const parsed = JSON.parse(trimmed) as Array<Record<string, unknown>> | Record<string, unknown>;
-        const rows = Array.isArray(parsed) ? parsed : [parsed];
-        for (const row of rows) {
-          const mountPoint = String(row.mountPoint ?? '');
-          if (!mountPoint) continue;
-          const rawType = String(row.driveType ?? '').toLowerCase();
-          const driveType: MountedVolumeInfo['driveType'] =
-            rawType === 'removable'
-              ? 'removable'
-              : rawType === 'fixed'
-                ? 'fixed'
-                : rawType === 'network'
-                  ? 'network'
-                  : 'unknown';
-          const fsName = String(row.filesystem ?? '');
-          const marker = await readDriveMarker(mountPoint);
-          volumes.push({
-            mountPoint,
-            label: String(row.label ?? ''),
-            driveType,
-            filesystem: fsName,
-            totalBytes: Number(row.totalBytes ?? 0),
-            freeBytes: Number(row.freeBytes ?? 0),
-            volumeSerial: row.volumeSerial ? String(row.volumeSerial) : undefined,
-            marker,
-            isFat32: fsName.toUpperCase().includes('FAT'),
-          });
+      let label = '';
+      let fsName = '';
+      let volumeSerial: string | undefined;
+      let driveType: MountedVolumeInfo['driveType'] = code === 67 ? 'fixed' : 'unknown';
+      try {
+        const { stdout } = await execFileAsync('fsutil.exe', ['fsinfo', 'volumeinfo', root], { timeout: 3000 });
+        const labelMatch = stdout.match(/Volume Name\s*:\s*(.+)/i);
+        const serialMatch = stdout.match(/Volume Serial Number\s*:\s*0x([0-9A-Fa-f]{1,8})/i);
+        const fsMatch = stdout.match(/File System Name\s*:\s*(.+)/i);
+        if (labelMatch) label = labelMatch[1]!.trim();
+        if (fsMatch) fsName = fsMatch[1]!.trim();
+        if (serialMatch) {
+          const hex = serialMatch[1]!.padStart(8, '0').toUpperCase();
+          volumeSerial = `${hex.slice(0, 4)}-${hex.slice(4)}`;
         }
+      } catch {
+        // fsutil may require elevation on restricted environments; fall back gracefully with statfsSync metrics intact.
       }
-    } catch {
-      // Fallback: basic C..Z scan
-      for (let code = 67; code <= 90; code++) {
-        const root = `${String.fromCharCode(code)}:\\`;
-        if (fs.existsSync(root)) {
-          const marker = await readDriveMarker(root);
-          volumes.push({
-            mountPoint: root,
-            label: '',
-            driveType: 'unknown',
-            filesystem: '',
-            totalBytes: 0,
-            freeBytes: 0,
-            marker,
-            isFat32: false,
-          });
-        }
-      }
+      const marker = await readDriveMarker(root);
+      if (marker && driveType === 'unknown') driveType = 'removable';
+      const upperFs = fsName.toUpperCase();
+      volumes.push({
+        mountPoint: root,
+        label,
+        driveType,
+        filesystem: fsName,
+        allocationUnitSize,
+        totalBytes,
+        freeBytes,
+        volumeSerial,
+        marker,
+        // Strictly distinguish FAT/FAT32 (4 GB file-size limit) from exFAT (no 4 GB limit; large cluster slack handled separately!)
+        isFat32: upperFs === 'FAT32' || upperFs === 'FAT',
+      });
     }
     return volumes;
   }

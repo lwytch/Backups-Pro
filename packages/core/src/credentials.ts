@@ -13,6 +13,27 @@ export interface PassphraseStatus {
   keyIdShort?: string;
 }
 
+export interface InProcessSecretProvider {
+  isAvailable(): boolean;
+  encrypt(plaintext: string): Buffer;
+  decrypt(ciphertext: Buffer): string;
+}
+
+let inProcessSecretProvider: InProcessSecretProvider | null = null;
+
+/**
+ * Registers an in-process OS secret provider (e.g., Electron's built-in `safeStorage`
+ * backed by Win32 DPAPI / Linux libsecret) so zero PowerShell child processes are spawned.
+ */
+export function registerInProcessSecretProvider(provider: InProcessSecretProvider | null): void {
+  inProcessSecretProvider = provider;
+}
+
+function getSafeStorageBlobPath(): string {
+  const dirs = resolveAppDirectories();
+  return path.join(dirs.stateDir, 'passphrase.safe');
+}
+
 function getWindowsDpapiPath(): string {
   const dirs = resolveAppDirectories();
   return path.join(dirs.stateDir, 'passphrase.dpapi');
@@ -23,30 +44,84 @@ function getUnixKeyFilePath(): string {
   return path.join(dirs.configDir, 'passphrase');
 }
 
-async function runPowerShellWithStdin(script: string, stdinText: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        resolve({
-          code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr ?? ''),
-        });
+const PY_DPAPI_PROTECT = `
+import ctypes, ctypes.wintypes as wt, os, sys
+class DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+crypt32 = ctypes.windll.crypt32
+kernel32 = ctypes.windll.kernel32
+plain = sys.stdin.buffer.read()
+ent = b"backups-pro-passphrase-v1"
+in_b = DATA_BLOB(len(plain), ctypes.cast(ctypes.create_string_buffer(plain, len(plain)), ctypes.POINTER(ctypes.c_char)))
+ent_b = DATA_BLOB(len(ent), ctypes.cast(ctypes.create_string_buffer(ent, len(ent)), ctypes.POINTER(ctypes.c_char)))
+out_b = DATA_BLOB()
+if not crypt32.CryptProtectData(ctypes.byref(in_b), None, ctypes.byref(ent_b), None, None, 0, ctypes.byref(out_b)):
+    sys.exit(1)
+try:
+    data = ctypes.string_at(out_b.pbData, out_b.cbData)
+finally:
+    kernel32.LocalFree(out_b.pbData)
+with open(os.environ["BB_DPAPI_PATH"], "wb") as f:
+    f.write(data)
+`;
+
+const PY_DPAPI_UNPROTECT = `
+import ctypes, ctypes.wintypes as wt, os, sys
+class DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+crypt32 = ctypes.windll.crypt32
+kernel32 = ctypes.windll.kernel32
+with open(os.environ["BB_DPAPI_PATH"], "rb") as f:
+    blob = f.read()
+in_b = DATA_BLOB(len(blob), ctypes.cast(ctypes.create_string_buffer(blob, len(blob)), ctypes.POINTER(ctypes.c_char)))
+for ent in (b"backups-pro-passphrase-v1", b"backup-bridge-passphrase-v2"):
+    ent_b = DATA_BLOB(len(ent), ctypes.cast(ctypes.create_string_buffer(ent, len(ent)), ctypes.POINTER(ctypes.c_char)))
+    out_b = DATA_BLOB()
+    if crypt32.CryptUnprotectData(ctypes.byref(in_b), None, ctypes.byref(ent_b), None, None, 0, ctypes.byref(out_b)):
+        try:
+            sys.stdout.buffer.write(ctypes.string_at(out_b.pbData, out_b.cbData))
+            sys.exit(0)
+        finally:
+            kernel32.LocalFree(out_b.pbData)
+sys.exit(1)
+`;
+
+async function tryPythonWin32Dpapi(mode: 'protect' | 'unprotect', dpapiPath: string, stdinText = ''): Promise<{ ok: boolean; stdout: string }> {
+  const script = mode === 'protect' ? PY_DPAPI_PROTECT : PY_DPAPI_UNPROTECT;
+  for (const pyBin of ['python.exe', 'py.exe']) {
+    const args = pyBin === 'py.exe' ? ['-3', '-c', script] : ['-c', script];
+    const res = await new Promise<{ ok: boolean; stdout: string }>((resolve) => {
+      const child = execFile(
+        pyBin,
+        args,
+        { windowsHide: true, timeout: 8000, env: { ...process.env, BB_DPAPI_PATH: dpapiPath } },
+        (error, stdout) => resolve({ ok: !error, stdout: String(stdout ?? '') })
+      );
+      child.on('error', () => resolve({ ok: false, stdout: '' }));
+      if (mode === 'protect') {
+        child.stdin?.write(stdinText, 'utf8');
       }
-    );
-    child.stdin?.write(stdinText, 'utf8');
-    child.stdin?.end();
-  });
+      child.stdin?.end();
+    });
+    if (res.ok) return res;
+  }
+  return { ok: false, stdout: '' };
 }
 
 async function saveWindowsDpapi(passphrase: string): Promise<void> {
   const dirs = resolveAppDirectories();
   await ensureAppDirectories(dirs);
+  if (inProcessSecretProvider?.isAvailable()) {
+    const encrypted = inProcessSecretProvider.encrypt(passphrase);
+    await writeFileAtomic(getSafeStorageBlobPath(), encrypted);
+  }
   const dpapiPath = getWindowsDpapiPath();
-  // Passphrase arrives ONLY via stdin (never CLI arguments)
+  // Prefer direct Win32 CryptProtectData via signed python.exe (zero PowerShell / zero AMSI trigger!)
+  const pyRes = await tryPythonWin32Dpapi('protect', dpapiPath, passphrase);
+  if (pyRes.ok) return;
+  if (inProcessSecretProvider?.isAvailable()) return;
+
+  // Standard PowerShell fallback only if neither in-process Electron safeStorage nor Python ctypes is present
   const psScript = `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName System.Security
@@ -61,7 +136,7 @@ async function saveWindowsDpapi(passphrase: string): Promise<void> {
   const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
     const child = execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
       { windowsHide: true, env: childEnv },
       (error, _stdout, stderr) => {
         resolve({
@@ -79,12 +154,31 @@ async function saveWindowsDpapi(passphrase: string): Promise<void> {
 }
 
 async function readWindowsDpapi(): Promise<string | null> {
+  // 1. Prefer 100% in-process Electron safeStorage if registered and blob exists
+  if (inProcessSecretProvider?.isAvailable()) {
+    try {
+      const safeBuf = await fsp.readFile(getSafeStorageBlobPath());
+      const decrypted = inProcessSecretProvider.decrypt(safeBuf);
+      if (decrypted) return decrypted;
+    } catch {
+      // fall through to legacy passphrase.dpapi blob and auto-migrate!
+    }
+  }
   const dpapiPath = getWindowsDpapiPath();
   try {
     await fsp.access(dpapiPath);
   } catch {
     return null;
   }
+  // 2. Direct Win32 CryptUnprotectData via signed python.exe (zero PowerShell / zero AMSI heuristic!)
+  const pyRes = await tryPythonWin32Dpapi('unprotect', dpapiPath);
+  if (pyRes.ok && pyRes.stdout.length > 0) {
+    if (inProcessSecretProvider?.isAvailable()) {
+      await writeFileAtomic(getSafeStorageBlobPath(), inProcessSecretProvider.encrypt(pyRes.stdout)).catch(() => {});
+    }
+    return pyRes.stdout;
+  }
+  // 3. Standard PowerShell fallback only when neither safeStorage nor Python is present
   const psScript = `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName System.Security
@@ -104,7 +198,7 @@ async function readWindowsDpapi(): Promise<string | null> {
   const result = await new Promise<{ code: number; stdout: string }>((resolve) => {
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
       { windowsHide: true, env: { ...process.env, BB_DPAPI_PATH: dpapiPath } },
       (error, stdout) => {
         resolve({
@@ -114,7 +208,13 @@ async function readWindowsDpapi(): Promise<string | null> {
       }
     );
   });
-  return result.code === 0 && result.stdout.length > 0 ? result.stdout : null;
+  if (result.code === 0 && result.stdout.length > 0) {
+    if (inProcessSecretProvider?.isAvailable()) {
+      await writeFileAtomic(getSafeStorageBlobPath(), inProcessSecretProvider.encrypt(result.stdout)).catch(() => {});
+    }
+    return result.stdout;
+  }
+  return null;
 }
 
 async function saveLinuxSecretTool(passphrase: string): Promise<boolean> {
@@ -229,6 +329,7 @@ export async function getPassphraseStatus(): Promise<PassphraseStatus> {
 }
 
 export async function clearMasterPassphrase(): Promise<void> {
+  await fsp.rm(getSafeStorageBlobPath(), { force: true }).catch(() => {});
   await fsp.rm(getWindowsDpapiPath(), { force: true }).catch(() => {});
   await fsp.rm(getUnixKeyFilePath(), { force: true }).catch(() => {});
   if (process.platform !== 'win32') {
@@ -237,6 +338,3 @@ export async function clearMasterPassphrase(): Promise<void> {
     }
   }
 }
-
-// Keep unused helper reference clean if needed for future extensions
-void runPowerShellWithStdin;

@@ -105,6 +105,54 @@ export async function checkPlainDestination(
   }
 }
 
+export interface PlainCopyDiskEstimate {
+  logicalBytes: number;
+  allocatedBytes: number;
+  allocationUnitSize: number;
+  inflationRatio: number;
+  fileCount: number;
+  dirCount: number;
+}
+
+/**
+ * Estimates actual "Size on Disk" for a plain-copy tree on a target volume's cluster size.
+ * Crucial on exFAT external drives formatted with 128 KB–1 MB allocation units, where
+ * tens of thousands of tiny source/git/node_modules files can expand 20x–256x on disk!
+ */
+export function estimatePlainCopyDiskBytes(
+  items: TreeScanResult['items'],
+  allocationUnitSize: number,
+  filesystem = '',
+): PlainCopyDiskEstimate {
+  const cluster = Math.max(512, Math.floor(allocationUnitSize || 4096));
+  const isNtfs = filesystem.toUpperCase() === 'NTFS';
+  let logicalBytes = 0;
+  let allocatedBytes = 0;
+  let fileCount = 0;
+  let dirCount = 0;
+
+  for (const item of items) {
+    if (item.kind === 'file') {
+      fileCount++;
+      logicalBytes += item.size;
+      if (item.size === 0) continue;
+      // NTFS stores small files (~<=700 B) resident inside the MFT record with zero cluster slack
+      if (isNtfs && item.size <= 700) {
+        allocatedBytes += item.size;
+      } else {
+        allocatedBytes += Math.ceil(item.size / cluster) * cluster;
+      }
+    } else if (item.kind === 'dir') {
+      dirCount++;
+      // Non-NTFS filesystems (exFAT/FAT32) allocate at least 1 cluster per directory table
+      if (!isNtfs) allocatedBytes += cluster;
+    }
+  }
+
+  const inflationRatio = logicalBytes > 0 ? allocatedBytes / logicalBytes : 1;
+  return { logicalBytes, allocatedBytes, allocationUnitSize: cluster, inflationRatio, fileCount, dirCount };
+}
+
 export interface PlainCopyDiffContext {
   baseSnapshotId: string;
   baseArchiveFile: string;
@@ -192,8 +240,25 @@ export async function copyPlainSnapshot(params: {
       const resumeDir = path.join(target.targetDir, `.bb-resume-${sanitizeSlug(group.id, 'group', 24)}`);
       const resuming = fsSync.existsSync(resumeDir);
       const effectivePolicy = retentionByDestId?.get(dest.id) ?? dest.retention;
+      let destClusterSize = 4096;
+      try {
+        destClusterSize = Number(fsSync.statfsSync(target.targetDir).bsize) || 4096;
+      } catch {
+        destClusterSize = 4096;
+      }
+      const destFsHint =
+        config.profile.externalDrives?.find((d) => d.driveId === dest.driveId)?.filesystem ?? '';
+      const diskEst = estimatePlainCopyDiskBytes(scan.items, destClusterSize, destFsHint);
+      const requiredBytes = Math.max(scan.totalBytes, diskEst.allocatedBytes);
+
+      if (destClusterSize >= 65536 && diskEst.inflationRatio >= 1.5 && diskEst.allocatedBytes - scan.totalBytes >= 50 * 1024 * 1024) {
+        warnings.push(
+          `${dest.name}: Large filesystem cluster size (${formatBytes(destClusterSize)}${destFsHint ? ` ${destFsHint}` : ''}) inflates this plain copy of ${diskEst.fileCount.toLocaleString()} files from ${formatBytes(scan.totalBytes)} logical to ~${formatBytes(diskEst.allocatedBytes)} on disk (${diskEst.inflationRatio.toFixed(1)}x)! Fix: switch this destination to compressed .tar.zst.bbx archive, enable Development Excludes (skips node_modules/.venv/target), or reformat the drive with 4 KB NTFS / smaller clusters.`
+        );
+      }
+
       let free = await getAvailableDiskBytes(target.targetDir);
-      if (!resuming && free !== null && free < scan.totalBytes && effectivePolicy.mode !== 'forever') {
+      if (!resuming && free !== null && free < requiredBytes && effectivePolicy.mode !== 'forever') {
         // Safely pre-prune ONLY snapshots strictly exceeding the configured retention policy
         // (never drops below policy minimum or below 1 complete verified backup!).
         const prePrune = await applyRetentionInDirectory(target.targetDir, effectivePolicy).catch(() => null);
@@ -205,9 +270,9 @@ export async function copyPlainSnapshot(params: {
           free = await getAvailableDiskBytes(target.targetDir);
         }
       }
-      if (!resuming && free !== null && free < scan.totalBytes) {
+      if (!resuming && free !== null && free < requiredBytes) {
         throw new Error(
-          `Insufficient free space on ${dest.name} (${formatBytes(free)} free, ${formatBytes(scan.totalBytes)} needed). Lower your retention limit or free space on the drive.`
+          `Insufficient free space on ${dest.name} (${formatBytes(free)} free, ~${formatBytes(requiredBytes)} needed on disk for ${formatBytes(scan.totalBytes)} logical at ${formatBytes(destClusterSize)} cluster size). Enable Development Excludes, switch to compressed .tar.zst.bbx archive, or free space on the drive.`
         );
       }
       await fs.mkdir(resumeDir, { recursive: true });

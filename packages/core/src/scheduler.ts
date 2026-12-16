@@ -129,7 +129,8 @@ export async function inspectExternalSchedules(
           const enabled = Boolean(row.enabled);
           const cmd = `${String(row.execute ?? '')} ${String(row.arguments ?? '')}`.trim();
           const lastResult = String(row.lastResult ?? '');
-          const silentBackground = String(row.execute ?? '').toLowerCase().includes('wscript');
+          const usesLegacyVbs = String(row.execute ?? '').toLowerCase().includes('wscript') || cmd.toLowerCase().includes('.vbs');
+          const silentBackground = !usesLegacyVbs;
           const rawTriggerSummary = String(row.triggerSummary ?? '').trim();
           const primaryTime = String(row.primaryTime ?? '').trim();
           const primaryCadence = String(row.primaryCadence ?? '').trim();
@@ -147,8 +148,8 @@ export async function inspectExternalSchedules(
           if (expectedCliPath && isManaged && !cmd.toLowerCase().includes(path.resolve(expectedCliPath).toLowerCase())) {
             issues.push('Registered CLI path differs from this Backups Pro checkout — click "Save & apply jobs" to update.');
           }
-          if (isManaged && !silentBackground) {
-            issues.push('Task still uses the old visible Command Prompt launcher — click "Save & apply jobs" to switch to silent background mode.');
+          if (isManaged && usesLegacyVbs) {
+            issues.push('Task uses legacy VBScript (wscript.exe) launcher which triggers Windows Defender heuristics — click "Save & apply jobs" to switch to direct native execution.');
           }
           if (isManaged && expectedSchedules) {
             const matchedSched = expectedSchedules.find((s) => getWindowsTaskName(s.id) === taskName);
@@ -288,27 +289,100 @@ export function validateSchedule(job: ScheduleConfig): void {
   }
 }
 
-async function ensureWindowsHiddenLauncherScript(): Promise<string> {
-  const dirs = resolveAppDirectories();
-  await ensureAppDirectories(dirs);
-  const vbsPath = path.join(dirs.stateDir, 'run-scheduled-hidden.vbs');
-  const script = [
-    "' Backups Pro silent Windows Task Scheduler launcher (zero console window flash)",
-    'Option Explicit',
-    'Dim sh, args, i, cmd, rc',
-    'Set sh = CreateObject("WScript.Shell")',
-    'Set args = WScript.Arguments',
-    'If args.Count < 1 Then WScript.Quit 2',
-    'cmd = """" & Replace(args(0), """", """""") & """"',
-    'For i = 1 To args.Count - 1',
-    '  cmd = cmd & " """ & Replace(args(i), """", """""") & """"',
-    'Next',
-    'rc = sh.Run(cmd, 0, True)',
-    'WScript.Quit rc',
-    '',
-  ].join('\r\n');
-  await writeFileAtomic(vbsPath, script);
-  return vbsPath;
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Builds standard Windows Task Scheduler 1.2 XML invoking node.exe (or packaged BackupsPro.exe) directly.
+ * Strictly ZERO VBScript / wscript.exe wrappers and ZERO PowerShell policy-bypass invocations
+ * (eliminates MITRE T1059.005 / Windows Defender ASR heuristics while keeping Hidden=true).
+ */
+export function buildWindowsTaskXml(params: {
+  schedule: ScheduleConfig;
+  executable: string;
+  argumentsStr: string;
+  workingDirectory: string;
+  userId: string;
+}): string {
+  const { schedule, executable, argumentsStr, workingDirectory, userId } = params;
+  const dayName = DAY_NAMES[schedule.dayOfWeek ?? 0] ?? 'Sunday';
+  const effectiveCadence = schedule.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : schedule.cadence;
+  const startBoundary = `2026-01-01T${schedule.time}:00`;
+  const scheduleBlock =
+    effectiveCadence === 'weekly'
+      ? `<ScheduleByWeek><DaysOfWeek><${dayName} /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>`
+      : `<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>`;
+
+  const triggers: string[] = [
+    `    <CalendarTrigger>
+      <StartBoundary>${startBoundary}</StartBoundary>
+      <Enabled>true</Enabled>
+      ${scheduleBlock}
+    </CalendarTrigger>`,
+  ];
+  if (schedule.catchUpOnLogon) {
+    triggers.push(`    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>${escapeXml(userId)}</UserId>
+      <Delay>PT2M</Delay>
+    </LogonTrigger>`);
+  }
+  if (schedule.catchUpOnUnlock) {
+    triggers.push(`    <SessionStateChangeTrigger>
+      <Enabled>true</Enabled>
+      <StateChange>SessionUnlock</StateChange>
+      <UserId>${escapeXml(userId)}</UserId>
+      <Delay>PT1M</Delay>
+    </SessionStateChangeTrigger>`);
+  }
+
+  const maxHours = Math.max(1, schedule.maxRuntimeHours || 6);
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Backups Pro native background snapshot schedule (direct execution, zero VBScript wrapper)</Description>
+  </RegistrationInfo>
+  <Triggers>
+${triggers.join('\n')}
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>${escapeXml(userId)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT${maxHours}H</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT15M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>${escapeXml(executable)}</Command>
+      <Arguments>${escapeXml(argumentsStr)}</Arguments>
+      <WorkingDirectory>${escapeXml(workingDirectory)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+`;
 }
 
 export async function syncSchedulesToOs(
@@ -328,77 +402,40 @@ export async function syncSchedulesToOs(
   const notes: string[] = [];
 
   if (platform === 'windows') {
-    const hiddenLauncherVbs = await ensureWindowsHiddenLauncherScript();
-    const wscriptBin = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+    const dirs = resolveAppDirectories();
+    await ensureAppDirectories(dirs);
+    // Clean up any legacy VBScript wrapper dropped by earlier versions
+    await fsp.rm(path.join(dirs.stateDir, 'run-scheduled-hidden.vbs'), { force: true }).catch(() => {});
+    const userDomain = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\` : '';
+    const userId = `${userDomain}${process.env.USERNAME || os.userInfo().username}`;
+    const workDir = path.dirname(resolvedCli);
+
     for (const sched of schedules) {
       const taskName = getWindowsTaskName(sched.id);
       if (!sched.enabled) {
-        await execFileAsync(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; if (Get-ScheduledTask -TaskName '${taskName}' -TaskPath '\\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName '${taskName}' -TaskPath '\\' -Confirm:$false }`],
-          { timeout: 10_000 }
-        );
+        await execFileAsync('schtasks.exe', ['/Delete', '/TN', taskName, '/F'], { timeout: 10_000 }).catch(() => {});
         continue;
       }
 
       const groupArg = sched.sourceGroupIds.length > 0 ? ` --groups "${sched.sourceGroupIds.join(',')}"` : '';
-      const args = `//B //NoLogo "${hiddenLauncherVbs}" "${nodeBin}" "${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
-      const dayName = DAY_NAMES[sched.dayOfWeek ?? 0] ?? 'Sunday';
-      const effectiveCadence = sched.backupModeOverride === 'weekly-full-daily-diff' ? 'daily' : sched.cadence;
-      const primaryTrigger =
-        effectiveCadence === 'weekly'
-          ? `New-ScheduledTaskTrigger -Weekly -DaysOfWeek ${dayName} -At '${sched.time}'`
-          : `New-ScheduledTaskTrigger -Daily -At '${sched.time}'`;
-
-      const psScript = `
-        $ErrorActionPreference = 'Stop'
-        $action = New-ScheduledTaskAction -Execute $env:BB_EXEC -Argument $env:BB_ARGS
-        $triggers = @()
-        $triggers += (${primaryTrigger})
-        if ($env:BB_LOGON -eq '1') {
-          $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-          $logon.Delay = 'PT2M'
-          $triggers += $logon
-        }
-        if ($env:BB_UNLOCK -eq '1') {
-          try {
-            $cim = Get-CimClass -ClassName MSFT_TaskSessionStateChangeTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
-            $unlock = New-CimInstance -CimClass $cim -ClientOnly
-            $unlock.StateChange = 8
-            $unlock.UserId = $env:USERNAME
-            $unlock.Delay = 'PT1M'
-            $triggers += $unlock
-          } catch {}
-        }
-        $settings = New-ScheduledTaskSettingsSet \`
-          -StartWhenAvailable \`
-          -AllowStartIfOnBatteries \`
-          -DontStopIfGoingOnBatteries \`
-          -MultipleInstances IgnoreNew \`
-          -RestartCount 3 \`
-          -RestartInterval (New-TimeSpan -Minutes 15) \`
-          -ExecutionTimeLimit (New-TimeSpan -Hours ${Math.max(1, sched.maxRuntimeHours || 6)})
-        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskName $env:BB_TASK -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description 'Backups Pro silent background snapshot schedule (traceable in Backups Pro GUI & tray)' -Force | Out-Null
-      `;
-      await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        {
-          timeout: 15_000,
-          env: {
-            ...process.env,
-            BB_EXEC: wscriptBin,
-            BB_ARGS: args,
-            BB_TASK: taskName,
-            BB_LOGON: sched.catchUpOnLogon ? '1' : '0',
-            BB_UNLOCK: sched.catchUpOnUnlock ? '1' : '0',
-          },
-        }
-      );
+      const args = `"${resolvedCli}" run --scheduled --schedule-id "${sched.id}"${groupArg}`;
+      const xml = buildWindowsTaskXml({
+        schedule: sched,
+        executable: nodeBin,
+        argumentsStr: args,
+        workingDirectory: workDir,
+        userId,
+      });
+      const tmpXml = path.join(dirs.stateDir, `task-${sanitizeSlug(sched.id, 'job', 24)}.xml`);
+      await fsp.writeFile(tmpXml, Buffer.from(`\ufeff${xml}`, 'utf16le'));
+      try {
+        await execFileAsync('schtasks.exe', ['/Create', '/TN', taskName, '/XML', tmpXml, '/F'], { timeout: 15_000 });
+      } finally {
+        await fsp.rm(tmpXml, { force: true }).catch(() => {});
+      }
       synced.push(taskName);
     }
-    notes.push('Registered silent Windows Task Scheduler tasks (hidden background execution, live-traceable in Backups Pro app & tray).');
+    notes.push('Registered native Windows Task Scheduler jobs directly (zero VBScript/wscript.exe wrappers, zero PowerShell Bypass).');
     return { synced, engine: 'windows-task-scheduler', notes };
   }
 
@@ -528,11 +565,7 @@ export async function syncSchedulesToOs(
 export async function triggerOsScheduleNow(scheduleId: string): Promise<{ started: boolean; taskName: string }> {
   if (getPlatformOS() === 'windows') {
     const taskName = getWindowsTaskName(scheduleId);
-    await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', `Start-ScheduledTask -TaskName '${taskName}'`],
-      { timeout: 10_000 }
-    );
+    await execFileAsync('schtasks.exe', ['/Run', '/TN', taskName], { timeout: 10_000 });
     return { started: true, taskName };
   }
   const stem = getLinuxUnitStem(scheduleId);

@@ -84,45 +84,27 @@ export async function detectAvailableDestinations(
       }
     }
 
-    // 2. OneDrive Personal & OneDrive for Business via Registry
-    try {
-      const psScript = `
-        $items = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\OneDrive\\Accounts\\*' -ErrorAction SilentlyContinue
-        $out = foreach ($i in $items) {
-          if ($i.UserFolder) {
-            [PSCustomObject]@{
-              key = $i.PSChildName
-              folder = [string]$i.UserFolder
-              displayName = [string]$i.DisplayName
-              business = [int]($i.Business)
-            }
-          }
-        }
-        $out | ConvertTo-Json -Compress
-      `;
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
-        timeout: 6000,
+    // 2. OneDrive Personal & OneDrive for Business via native OS environment variables + profile folders
+    //    (100% in-process — zero powershell.exe registry spawns!)
+    const oneDriveEnvCandidates: Array<{ envKey: string; biz: boolean }> = [
+      { envKey: 'OneDriveCommercial', biz: true },
+      { envKey: 'OneDriveConsumer', biz: false },
+      { envKey: 'OneDrive', biz: false },
+    ];
+    for (const c of oneDriveEnvCandidates) {
+      const folder = process.env[c.envKey];
+      if (!folder || !fs.existsSync(folder)) continue;
+      const base = path.basename(folder);
+      const isBiz = c.biz || base.startsWith('OneDrive - ');
+      const displayName = base.startsWith('OneDrive - ') ? base.slice('OneDrive - '.length) : '';
+      addUnique({
+        type: isBiz ? 'onedrive-business' : 'onedrive-personal',
+        suggestedName: isBiz ? (displayName ? `OneDrive Business (${displayName})` : 'OneDrive for Business') : 'OneDrive Personal',
+        rootPath: folder,
+        available: true,
+        accountHint: displayName || undefined,
+        notes: 'Files On-Demand safe (Backups Pro never hydrates historical cloud placeholders).',
       });
-      if (stdout.trim()) {
-        const parsed = JSON.parse(stdout.trim()) as Array<Record<string, unknown>> | Record<string, unknown>;
-        const rows = Array.isArray(parsed) ? parsed : [parsed];
-        for (const row of rows) {
-          const folder = String(row.folder ?? '');
-          if (!folder || !fs.existsSync(folder)) continue;
-          const isBiz = Number(row.business) === 1 || String(row.key ?? '').toLowerCase().startsWith('business');
-          const displayName = String(row.displayName ?? '');
-          addUnique({
-            type: isBiz ? 'onedrive-business' : 'onedrive-personal',
-            suggestedName: isBiz ? (displayName ? `OneDrive Business (${displayName})` : 'OneDrive for Business') : 'OneDrive Personal',
-            rootPath: folder,
-            available: true,
-            accountHint: displayName || undefined,
-            notes: 'Files On-Demand safe (Backups Pro never hydrates historical cloud placeholders).',
-          });
-        }
-      }
-    } catch {
-      // Fallback home scan below
     }
 
     // Fallback OneDrive scan in user profile

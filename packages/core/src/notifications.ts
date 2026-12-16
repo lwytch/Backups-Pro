@@ -19,40 +19,8 @@ export async function sendOsToastNotification(
 
   try {
     if (process.platform === 'win32') {
-      const iconKind = severity === 'error' ? 'Error' : severity === 'warning' ? 'Warning' : 'Info';
-      const psScript = `
-        try {
-          [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-          [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-          $t = [System.Security.SecurityElement]::Escape($env:BB_TOAST_TITLE)
-          $b = [System.Security.SecurityElement]::Escape($env:BB_TOAST_BODY)
-          $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-          $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
-          $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-          $appId = if (Test-Path -LiteralPath 'HKCU:\\Software\\Classes\\AppUserModelId\\BackupsPro.Desktop') { 'BackupsPro.Desktop' } else { '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe' }
-          $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId)
-          $notifier.Show($toast)
-        } catch {
-          try {
-            Add-Type -AssemblyName System.Windows.Forms
-            Add-Type -AssemblyName System.Drawing
-            $n = New-Object System.Windows.Forms.NotifyIcon
-            $n.Icon = [System.Drawing.SystemIcons]::Information
-            $n.Visible = $true
-            $n.ShowBalloonTip(8000, $env:BB_TOAST_TITLE, $env:BB_TOAST_BODY, [System.Windows.Forms.ToolTipIcon]::${iconKind})
-            Start-Sleep -Milliseconds 1200
-            $n.Dispose()
-          } catch {}
-        }
-      `;
-      await new Promise<void>((resolve) => {
-        execFile(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-          { windowsHide: true, timeout: 8000, env: { ...process.env, BB_TOAST_TITLE: title.slice(0, 120), BB_TOAST_BODY: body.slice(0, 300) } },
-          () => resolve()
-        );
-      });
+      // Do NOT shell PowerShell from headless scheduled tasks (triggers Windows Defender/AMSI heuristics).
+      // Desktop GUI handles native Electron Notifications in-process; headless scheduled alerts write desktop notes on warning/failure.
       return;
     }
 

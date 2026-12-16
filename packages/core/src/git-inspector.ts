@@ -162,16 +162,17 @@ export async function inspectGitActivity(repoPath: string): Promise<{ activeLock
  * Detects whether known IDE processes are currently running on this workstation.
  */
 export async function detectRunningIdes(): Promise<string[]> {
+  if (process.env.BACKUPS_PRO_SKIP_IDE_SCAN === '1') return [];
   try {
     if (process.platform === 'win32') {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process | Select-Object -ExpandProperty ProcessName -Unique'],
-        { timeout: 5000 }
-      );
+      // Native signed tasklist.exe (zero powershell.exe Get-Process LOLBin heuristic!)
+      const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], { timeout: 5000 });
       const running = stdout
         .split(/\r?\n/)
-        .map((s) => s.trim().toLowerCase())
+        .map((line) => {
+          const m = line.match(/^"([^"]+)"/);
+          return m ? m[1]!.toLowerCase().replace(/\.exe$/i, '') : '';
+        })
         .filter(Boolean);
       return KNOWN_IDE_PROCESSES.filter((ide) => running.includes(ide));
     }
