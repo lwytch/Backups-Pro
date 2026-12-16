@@ -72,3 +72,21 @@ __pycache__/
 .vscode/*.log
 *.swp
 *.swo
+
+# >>> RUL-51 MANAGED BLOCK (DO NOT REMOVE) >>>
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.dpapi
+*.bbx
+author_personal.json
+HANDOFF.md
+# <<< RUL-51 MANAGED BLOCK <<<

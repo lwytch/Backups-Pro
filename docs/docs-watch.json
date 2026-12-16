@@ -1,0 +1,8 @@
+{
+  "max_runbook_bytes": 6144,
+  "rules": [
+    { "code_globs": ["backend/api/**", "src/routes/**"], "required_docs": ["docs/help/manifest.json", "docs/runbooks/"] },
+    { "code_globs": ["packages/cli/**", "backend/cli/**"], "required_docs": ["docs/runbooks/setup-and-dev.md", "README.md"] },
+    { "code_globs": ["scripts/**"], "required_docs": ["REPO_MAP.md"] }
+  ]
+}
