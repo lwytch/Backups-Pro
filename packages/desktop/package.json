@@ -22,7 +22,7 @@
     "electron": "^45.6.1",
     "tailwindcss": "^4.1.7",
     "vite": "^6.4.6",
-    "wait-on": "^8.0.3"
+    "wait-on": "^9.5.1"
   },
   "scripts": {
     "dev:renderer": "vite --host 127.0.0.1",
