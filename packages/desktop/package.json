@@ -15,13 +15,13 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@types/react": "^19.1.4",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.2",
+    "vite": "^8.4.5",
     "wait-on": "^9.5.1"
   },
   "scripts": {
